@@ -313,7 +313,7 @@ export function showEditCellModal({ title = '编辑单元格内容', initialValu
                     <span>${escapeHtml(title)}</span>
                 </div>
                 <div class="acu-edit-body">
-                    <textarea class="acu-edit-textarea" spellcheck="false"></textarea>
+                    <textarea class="acu-edit-textarea" rows="1" spellcheck="false"></textarea>
                 </div>
                 <div class="acu-dialog-btns">
                     <button type="button" class="acu-dialog-btn" id="dlg-cancel"><i class="fa-solid fa-times"></i> 取消</button>
@@ -325,6 +325,29 @@ export function showEditCellModal({ title = '编辑单元格内容', initialValu
     const $textarea = $dialog.find('.acu-edit-textarea');
     $textarea.val(initialValue);
     $('body').append($dialog);
+
+    const adjustTextareaHeight = () => {
+        const el = $textarea[0];
+        if (!el || !el.style) return;
+        const hostWin = getHostWindow();
+        const vw = (hostWin && hostWin.innerWidth) || 1024;
+        const vh = (hostWin && hostWin.visualViewport && hostWin.visualViewport.height)
+            || (hostWin && hostWin.innerHeight)
+            || 768;
+        const isNarrow = vw <= 640;
+        const minH = isNarrow ? 42 : 44;
+        const maxH = isNarrow ? Math.min(220, Math.round(vh * 0.36)) : Math.min(340, Math.round(vh * 0.46));
+        el.style.height = 'auto';
+        const measured = Number(el.scrollHeight) || 0;
+        const nextH = measured > 0 ? Math.min(maxH, Math.max(minH, measured + 2)) : minH;
+        el.style.height = `${nextH}px`;
+    };
+    adjustTextareaHeight();
+    const hostWinForRaf = getHostWindow();
+    if (hostWinForRaf && typeof hostWinForRaf.requestAnimationFrame === 'function') {
+        hostWinForRaf.requestAnimationFrame(adjustTextareaHeight);
+    }
+    $textarea.on('input', adjustTextareaHeight);
 
     let unbindEsc = () => {};
     const close = () => {
@@ -471,6 +494,10 @@ export function showAddRowModal(table, { onSubmit }) {
         </div>
     `.trim());
     $('body').append($dialog);
+    $dialog.find('.acu-card-edit-input').on('input', function () {
+        this.style.height = 'auto';
+        this.style.height = `${Math.min(220, Math.max(36, this.scrollHeight + 4))}px`;
+    });
 
     let unbindEsc = () => {};
     const close = () => {
@@ -565,16 +592,31 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
 
     const mWidth = $menu.outerWidth() || 170;
     const mHeight = $menu.outerHeight() || 220;
-    const winW = (hostWin && hostWin.innerWidth) || $(window).width() || 1024;
-    const winH = (hostWin && hostWin.innerHeight) || $(window).height() || 768;
+    const vv = hostWin && hostWin.visualViewport;
+    const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+    const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+    const winW = (vv && vv.width) || (hostWin && hostWin.innerWidth) || $(window).width() || 1024;
+    const winH = (vv && vv.height) || (hostWin && hostWin.innerHeight) || $(window).height() || 768;
 
-    let left = (e.clientX || 100) + 6;
-    let top = (e.clientY || 100) + 6;
-    if (left + mWidth > winW - 8) left = (e.clientX || 100) - mWidth - 6;
-    if (top + mHeight > winH - 8) top = (e.clientY || 100) - mHeight - 6;
-    left = Math.max(8, left);
-    top = Math.max(8, top);
-    $menu.css({ top: `${top}px`, left: `${left}px` });
+    const origEv = e && (e.originalEvent || e);
+    const touchPt = (origEv && origEv.touches && origEv.touches[0])
+        || (origEv && origEv.changedTouches && origEv.changedTouches[0])
+        || (e && e.changedTouches && e.changedTouches[0])
+        || null;
+    const rawX = (e && typeof e.clientX === 'number' && Number.isFinite(e.clientX))
+        ? e.clientX
+        : (touchPt && typeof touchPt.clientX === 'number' ? touchPt.clientX : (vvLeft + winW / 2));
+    const rawY = (e && typeof e.clientY === 'number' && Number.isFinite(e.clientY))
+        ? e.clientY
+        : (touchPt && typeof touchPt.clientY === 'number' ? touchPt.clientY : (vvTop + winH / 2));
+
+    let left = rawX + 6;
+    let top = rawY + 6;
+    if (left + mWidth > vvLeft + winW - 8) left = rawX - mWidth - 6;
+    if (top + mHeight > vvTop + winH - 8) top = rawY - mHeight - 6;
+    left = Math.max(vvLeft + 8, Math.min(left, vvLeft + winW - mWidth - 8));
+    top = Math.max(vvTop + 8, Math.min(top, vvTop + winH - mHeight - 8));
+    $menu.css({ top: `${Math.round(top)}px`, left: `${Math.round(left)}px` });
 
     let unbindEsc = () => {};
     const closeAll = () => {
@@ -2200,7 +2242,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     </div>
                                     <div class="acu-setting-row">
                                         <div class="acu-setting-info"><span class="acu-setting-label">卡片宽度</span></div>
-                                        <div class="acu-stepper" data-key="cardWidth" data-min="220" data-max="520" data-step="10" data-unit="px">
+                                        <div class="acu-stepper" data-key="cardWidth" data-min="200" data-max="520" data-step="10" data-unit="px">
                                             <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
                                             <span class="acu-stepper-value" id="val-cardWidth">${config.cardWidth || 280}px</span>
                                             <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
@@ -2208,7 +2250,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     </div>
                                     <div class="acu-setting-row">
                                         <div class="acu-setting-info"><span class="acu-setting-label">每页卡片数</span></div>
-                                        <div class="acu-stepper" data-key="itemsPerPage" data-min="5" data-max="100" data-step="5" data-unit="">
+                                        <div class="acu-stepper" data-key="itemsPerPage" data-min="5" data-max="200" data-step="5" data-unit="">
                                             <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
                                             <span class="acu-stepper-value" id="val-itemsPerPage">${config.itemsPerPage || 20}</span>
                                             <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>

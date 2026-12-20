@@ -107,12 +107,9 @@ export function clearStorageCacheForTests() {
 }
 
 export function getConfig() {
-    const hostWin = getHostWindow();
-    const isNarrow = hostWin && typeof hostWin.innerWidth === 'number' && hostWin.innerWidth <= 768;
     const saved = readJson(STORAGE_KEYS.UI_CONFIG, null);
     const base = {
         ...DEFAULT_CONFIG,
-        gridColumns: isNarrow ? 4 : DEFAULT_CONFIG.gridColumns,
     };
     if (!saved || typeof saved !== 'object') return base;
 

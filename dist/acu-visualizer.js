@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.86 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.87 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.86';
+    const SCRIPT_VERSION = '14.87';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -3097,12 +3097,9 @@
     }
 
     function getConfig() {
-        const hostWin = getHostWindow();
-        const isNarrow = hostWin && typeof hostWin.innerWidth === 'number' && hostWin.innerWidth <= 768;
         const saved = readJson(STORAGE_KEYS.UI_CONFIG, null);
         const base = {
             ...DEFAULT_CONFIG,
-            gridColumns: isNarrow ? 4 : DEFAULT_CONFIG.gridColumns,
         };
         if (!saved || typeof saved !== 'object') return base;
 
@@ -7646,17 +7643,27 @@
         };
     }
 
-    function buildCssVarsObject(config, extra = {}) {
+    function computeSmartMobileGridCols(tabCount) {
+        const n = Number(tabCount);
+        if (!Number.isFinite(n) || n <= 0) return 3;
+        if (n <= 4) return Math.max(2, Math.floor(n));
+        const empty3 = Math.ceil(n / 3) * 3 - n;
+        const empty4 = Math.ceil(n / 4) * 4 - n;
+        return empty4 <= empty3 ? 4 : 3;
+    }
+
+    function buildCssVarsObject(config, extra = {}, options = {}) {
         const rawHighlight = config.highlightColor === 'theme' ? 'cyan' : (config.highlightColor || 'cyan');
         const colorVal = resolveColor(rawHighlight, 'cyan');
         const titleColorVal = resolveTitleColor(config);
-        const parsedGridCols = Number(config.gridColumns) || 0;
+        const parsedGridCols = config.gridColumns === 'auto' ? 0 : (Number(config.gridColumns) || 0);
+        const smartMobileCols = parsedGridCols > 0
+            ? parsedGridCols
+            : computeSmartMobileGridCols(options.navTabCount);
         const gridCols = parsedGridCols > 0
             ? `repeat(${parsedGridCols}, minmax(0, 1fr))`
             : 'repeat(auto-fill, minmax(112px, 1fr))';
-        const mobileNavCols = parsedGridCols > 0
-            ? `repeat(${parsedGridCols}, minmax(0, 1fr))`
-            : 'repeat(auto-fill, minmax(96px, 1fr))';
+        const mobileNavCols = `repeat(${smartMobileCols}, minmax(0, 1fr))`;
         const navMetrics = getNavigationFontMetrics(config.navFontSize);
         const limitLongText = Boolean(config.limitLongText);
 
@@ -7672,6 +7679,7 @@
             '--acu-highlight': colorVal.main,
             '--acu-highlight-bg': colorVal.bg,
             '--acu-title-color': titleColorVal,
+            '--acu-grid-cols': String(smartMobileCols),
             '--acu-nav-cols': gridCols,
             '--acu-mobile-nav-cols': mobileNavCols,
             '--acu-text-max-height': limitLongText ? '96px' : 'none',
@@ -8466,7 +8474,9 @@
         }
 
         if ($) {
-            const cssProps = buildCssVarsObject(config);
+            const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+            const navTabCount = $wrapper.length ? $wrapper.find('.acu-nav-tabs-area .acu-nav-btn').length : 0;
+            const cssProps = buildCssVarsObject(config, {}, navTabCount > 0 ? { navTabCount } : {});
             const themeClass = `acu-theme-${config.theme}`;
 
             $(`.${ROOT_CLASS}`).each(function () {
@@ -8476,7 +8486,6 @@
                 $el.attr('class', stripped ? `${stripped} ${themeClass}` : themeClass).css(cssProps);
             });
 
-            const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
             if ($wrapper.length) {
                 $wrapper
                     .removeClass('acu-layout-vertical acu-layout-horizontal')
@@ -9160,14 +9169,18 @@
                 display: inline-flex !important;
                 align-items: center !important;
                 justify-content: center !important;
-                width: 28px !important;
-                height: 28px !important;
-                flex: 0 0 28px !important;
+                width: 32px !important;
+                height: 32px !important;
+                min-width: 32px !important;
+                min-height: 32px !important;
+                flex: 0 0 32px !important;
                 border-radius: 6px !important;
                 border: 1px solid transparent !important;
                 color: var(--acu-text-sub) !important;
                 cursor: ns-resize !important;
                 touch-action: none !important;
+                user-select: none !important;
+                -webkit-user-select: none !important;
                 transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard);
             }
             .acu-wrapper${R} .acu-height-control:hover,
@@ -9185,6 +9198,9 @@
                 font-size: 13px !important;
                 cursor: ns-resize !important;
                 touch-action: none !important;
+                user-select: none !important;
+                -webkit-user-select: none !important;
+                pointer-events: none;
             }
             .acu-wrapper${R} button.acu-close-btn,
             ${R} button.acu-close-btn {
@@ -9259,7 +9275,9 @@
                 background: transparent !important;
                 overflow-x: auto;
                 overflow-y: hidden;
-                overscroll-behavior: contain;
+                overscroll-behavior-x: contain;
+                overscroll-behavior-y: contain;
+                touch-action: pan-x pan-y;
                 -webkit-overflow-scrolling: touch;
             }
             /* 横向布局默认显示无箭头的主题细横滚动条（Chrome 121+ 须设 scrollbar-width: auto 以启用自定义 ::-webkit-scrollbar 避免弹出原生带箭头滚动条） */
@@ -9338,8 +9356,8 @@
             .acu-wrapper${R} .acu-layout-vertical .acu-card-grid {
                 flex-direction: row !important;
                 flex-wrap: wrap !important;
-                justify-content: flex-start !important;
-                padding-bottom: 6px;
+                justify-content: center !important;
+                padding-bottom: 12px;
             }
             .acu-wrapper${R} .acu-data-display.acu-manual-mode:not(.acu-layout-vertical) .acu-panel-content > .acu-card-grid {
                 height: 100%;
@@ -9400,10 +9418,12 @@
                 border: 1px solid var(--acu-border) !important;
                 border-radius: 8px !important;
                 height: auto;
-                max-height: min(62vh, calc(var(--acu-panel-avail-h, calc(100dvh - 190px)) - 92px));
+                max-height: min(56vh, 520px, calc(var(--acu-panel-avail-h, calc(100dvh - 170px)) - 76px));
                 overflow-y: auto;
                 overflow-x: hidden;
                 overscroll-behavior-y: contain;
+                touch-action: pan-x pan-y;
+                -webkit-overflow-scrolling: touch;
                 display: flex !important;
                 flex-direction: column !important;
                 position: relative !important;
@@ -10590,12 +10610,15 @@
                 box-shadow: 0 8px 24px var(--acu-shadow) !important;
                 z-index: 31100 !important;
                 border-radius: 8px !important;
-                overflow: hidden;
-                min-width: 165px;
-                padding: 4px 0;
+                overflow-x: hidden;
+                overflow-y: auto;
+                max-height: min(76dvh, calc(100dvh - 16px));
+                -webkit-overflow-scrolling: touch;
+                min-width: 162px;
+                padding: 4px;
             }
             .acu-cell-menu${R} .acu-cell-menu-item {
-                padding: 9px 14px;
+                padding: 9px 12px;
                 cursor: pointer;
                 font-size: 13px;
                 display: flex;
@@ -10603,15 +10626,22 @@
                 align-items: center;
                 color: var(--acu-menu-text, var(--acu-text-main)) !important;
                 font-weight: 500;
+                border-radius: 6px;
+                touch-action: manipulation;
+                user-select: none;
                 transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
             }
             .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; opacity: 0.85; color: inherit !important; }
-            .acu-cell-menu${R} .acu-cell-menu-item:hover { background-color: var(--acu-table-hover); }
+            .acu-cell-menu${R} .acu-cell-menu-item:active { background-color: var(--acu-table-hover); }
             .acu-cell-menu${R} .acu-cell-menu-item.is-disabled { opacity: 0.45; cursor: not-allowed; }
             .acu-cell-menu${R} .acu-cell-menu-item.is-danger { color: var(--acu-error-text, #ff6b6b) !important; }
-            .acu-cell-menu${R} .acu-cell-menu-item.is-danger:hover { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
+            .acu-cell-menu${R} .acu-cell-menu-item.is-danger:active { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
             .acu-cell-menu${R} .acu-cell-menu-item.is-muted { color: var(--acu-text-sub) !important; }
-            .acu-cell-menu${R} .acu-cell-menu-sep { height: 1px; background: var(--acu-border); margin: 4px 0; opacity: 0.6; }
+            @media (hover: hover) and (pointer: fine) {
+                .acu-cell-menu${R} .acu-cell-menu-item:hover { background-color: var(--acu-table-hover); }
+                .acu-cell-menu${R} .acu-cell-menu-item.is-danger:hover { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
+            }
+            .acu-cell-menu${R} .acu-cell-menu-sep { height: 1px; background: var(--acu-border); margin: 4px 2px; opacity: 0.6; }
 
             /* ========== 遮罩、编辑弹窗、卡片预览与骰子风格设置面板 ========== */
             .acu-edit-overlay${R},
@@ -12425,16 +12455,18 @@
             }
             .acu-edit-overlay${R} textarea.acu-edit-textarea {
                 width: 100% !important;
-                min-height: 200px;
-                max-height: 55vh;
-                padding: 10px !important;
+                height: auto;
+                min-height: 44px;
+                max-height: min(48dvh, 360px);
+                padding: 10px 12px !important;
                 border: 1px solid var(--acu-border) !important;
                 background: var(--acu-input-bg) !important;
                 color: var(--acu-text-main) !important;
                 border-radius: 6px !important;
                 resize: vertical;
-                font-size: 13.5px !important;
-                line-height: 1.5 !important;
+                font-size: 14px !important;
+                line-height: 1.55 !important;
+                overflow-y: auto !important;
             }
             .acu-edit-overlay${R} .acu-card-edit-field { margin-bottom: 11px; }
             .acu-edit-overlay${R} .acu-card-edit-label {
@@ -13939,24 +13971,70 @@
                 margin-top: 8px;
             }
 
-            /* ========== 平板与手机端响应式适配 ========== */
+            /* ========== 平板与手机端响应式适配（1:1 对齐骰子前端页面逻辑与参数表现） ========== */
             @media (max-width: 768px) {
                 .acu-wrapper${R} .acu-nav-tabs-area {
-                    grid-template-columns: var(--acu-mobile-nav-cols, repeat(auto-fill, minmax(96px, 1fr))) !important;
+                    grid-template-columns: var(--acu-mobile-nav-cols, repeat(var(--acu-grid-cols, 3), minmax(0, 1fr))) !important;
                 }
                 .acu-wrapper${R} button.acu-nav-btn {
-                    padding: 4px !important;
-                    font-size: max(11px, calc(var(--acu-nav-font-size, 13px) - 1px)) !important;
+                    padding: 4px 6px !important;
+                    font-size: var(--acu-nav-font-size, 13px) !important;
+                    touch-action: manipulation;
+                }
+                .acu-wrapper${R} button.acu-nav-btn:hover,
+                .acu-wrapper${R} button.acu-action-btn:hover {
+                    transform: none !important;
+                }
+                /* 对齐骰子前端 .acu-has-visible-panel：移动端展开数据面板时，导航栏限高内部纵向滚动并锚定功能区，将主体空间完整还给数据面板 */
+                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) {
+                    display: flex !important;
+                    flex-direction: column !important;
+                    align-items: stretch !important;
+                    max-height: clamp(152px, 28dvh, 196px) !important;
+                    overflow: hidden !important;
+                    overscroll-behavior: contain;
+                }
+                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-tabs-area {
+                    flex: 1 1 auto !important;
+                    min-height: 0 !important;
+                    align-content: start !important;
+                    overflow-x: hidden !important;
+                    overflow-y: auto !important;
+                    overscroll-behavior-y: contain;
+                    -webkit-overflow-scrolling: touch;
+                    scrollbar-width: none !important;
+                }
+                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-separator,
+                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-actions-area {
+                    flex: 0 0 auto !important;
+                }
+                .acu-wrapper${R} .acu-data-card,
+                .acu-preview-overlay${R} .acu-data-card {
+                    box-shadow: none !important;
+                }
+                .acu-wrapper${R} .acu-data-card:hover,
+                .acu-preview-overlay${R} .acu-data-card:hover {
+                    transform: none !important;
+                    box-shadow: none !important;
+                }
+                .acu-wrapper${R} .acu-panel-header button.acu-view-btn,
+                .acu-wrapper${R} .acu-panel-header button.acu-close-btn,
+                .acu-wrapper${R} .acu-panel-header .acu-height-control {
+                    width: 34px !important;
+                    height: 34px !important;
+                    min-width: 34px !important;
+                    min-height: 34px !important;
+                    flex: 0 0 34px !important;
                 }
                 ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
                     column-count: 1 !important;
                     column-width: auto !important;
                 }
                 .acu-wrapper${R} input.acu-search-input {
-                    width: 96px !important;
+                    width: 108px !important;
                 }
                 .acu-wrapper${R} input.acu-search-input:focus {
-                    width: 130px !important;
+                    width: 136px !important;
                 }
                 .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog {
                     width: 96vw !important;
@@ -14016,14 +14094,14 @@
                 }
             }
 
-            /* 手机端全屏设置工作区、面板顶栏双行防挤压与触控适配（≤640px） */
+            /* 手机端全屏设置工作区、紧凑顶栏与触控适配（≤640px） */
             @media (max-width: 640px) {
                 .acu-wrapper${R} .acu-panel-header {
                     flex-wrap: wrap !important;
                     align-items: center !important;
-                    row-gap: 6px !important;
+                    row-gap: 5px !important;
                     column-gap: 6px !important;
-                    padding: 8px 10px !important;
+                    padding: 7px 10px !important;
                 }
                 .acu-wrapper${R} .acu-panel-title {
                     order: 1 !important;
@@ -14040,14 +14118,23 @@
                     margin-left: auto !important;
                     padding-left: 0 !important;
                     border-left: none !important;
+                    gap: 4px !important;
                 }
                 .acu-wrapper${R} .acu-table-action-set {
                     order: 3 !important;
                     flex: 1 0 100% !important;
                     width: 100% !important;
                     justify-content: flex-start !important;
-                    padding-top: 5px !important;
-                    border-top: 1px solid color-mix(in srgb, var(--acu-border) 55%, transparent) !important;
+                    gap: 4px !important;
+                    padding-top: 4px !important;
+                    border-top: 1px solid color-mix(in srgb, var(--acu-border) 48%, transparent) !important;
+                }
+                .acu-wrapper${R} .acu-table-action-set button.acu-view-btn {
+                    width: 32px !important;
+                    height: 32px !important;
+                    min-width: 32px !important;
+                    min-height: 32px !important;
+                    flex: 0 0 32px !important;
                 }
                 .acu-wrapper${R} .acu-table-action-set .acu-search-wrapper {
                     flex: 1 1 auto !important;
@@ -14057,6 +14144,10 @@
                 .acu-wrapper${R} .acu-table-action-set input.acu-search-input:focus {
                     width: 100% !important;
                     max-width: none !important;
+                    height: 30px !important;
+                }
+                .acu-wrapper${R} .acu-panel-content {
+                    padding: 10px 12px !important;
                 }
                 .acu-wrapper${R} .acu-dash-kv-grid {
                     grid-template-columns: 1fr !important;
@@ -14065,7 +14156,19 @@
                     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
                 }
                 .acu-edit-overlay${R} {
+                    padding: 12px !important;
+                }
+                .acu-edit-overlay${R}:has(.acu-settings-dialog, .acu-theme-studio-dialog, .acu-spec-editor-dialog, .acu-icon-manager-dialog, .acu-regex-manager-dialog, .acu-debug-console-dialog) {
                     padding: 0 !important;
+                }
+                .acu-edit-overlay${R} .acu-edit-dialog {
+                    width: min(94vw, 500px);
+                    max-height: min(82dvh, calc(100dvh - 24px));
+                }
+                .acu-edit-overlay${R} textarea.acu-edit-textarea {
+                    min-height: 42px;
+                    max-height: min(36dvh, 220px);
+                    font-size: 14px !important;
                 }
                 .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog,
                 .acu-edit-overlay${R} .acu-edit-dialog.acu-theme-studio-dialog,
@@ -14244,12 +14347,17 @@
                 .acu-edit-overlay${R} .acu-spec-icon-grid {
                     grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)) !important;
                 }
-                /* 手机端表格卡片、特化视图、仪表盘与更新审核全量防溢出适配 */
+                /* 手机端表格卡片忠实遵循用户 cardWidth 参数（仅在超出视口宽时温和限宽防溢出），特化网格与审核面板保持自适应 */
                 .acu-wrapper${R} .acu-data-card {
-                    flex: 0 0 min(86vw, var(--acu-card-width, 280px)) !important;
-                    width: min(86vw, var(--acu-card-width, 280px)) !important;
+                    flex: 0 0 min(calc(100vw - 32px), var(--acu-card-width, 280px)) !important;
+                    width: min(calc(100vw - 32px), var(--acu-card-width, 280px)) !important;
                 }
-                .acu-wrapper${R} .acu-layout-vertical .acu-data-card,
+                .acu-wrapper${R} .acu-layout-vertical .acu-data-card {
+                    flex: 0 0 min(100%, var(--acu-card-width, 280px)) !important;
+                    width: min(100%, var(--acu-card-width, 280px)) !important;
+                    min-width: 0 !important;
+                    max-width: 100% !important;
+                }
                 .acu-wrapper${R} .acu-spec-arrange-grid > .acu-data-card,
                 .acu-wrapper${R} .acu-spec-arrange-full > .acu-data-card,
                 .acu-wrapper${R} .acu-spec-catalog-grid > .acu-data-card {
@@ -14331,7 +14439,7 @@
         if (v2Root) v2Root.style.removeProperty('color-scheme');
     }
 
-    Object.assign(exports, { STYLE_IDS, getNavigationFontMetrics, buildCssVarsObject, cssVarsToInlineStyle, resolveEffectiveDbThemeId, softenBubbleAccentColor, buildNoticeBubbleAppearance, syncDatabaseNoticeBubble, discoverNoticeBubbleWhiteBevelSelectors, discoverNoticeBubbleDotSelectors, buildDatabaseThemeCss, applyDatabaseToastMute, injectDatabaseStyles, applyConfigStyles, buildMainStylesText, installMainStyles, uninstallAllStyles });
+    Object.assign(exports, { STYLE_IDS, getNavigationFontMetrics, computeSmartMobileGridCols, buildCssVarsObject, cssVarsToInlineStyle, resolveEffectiveDbThemeId, softenBubbleAccentColor, buildNoticeBubbleAppearance, syncDatabaseNoticeBubble, discoverNoticeBubbleWhiteBevelSelectors, discoverNoticeBubbleDotSelectors, buildDatabaseThemeCss, applyDatabaseToastMute, injectDatabaseStyles, applyConfigStyles, buildMainStylesText, installMainStyles, uninstallAllStyles });
   },
   './changesPanel.js': function (exports, __require) {
     /**
@@ -17567,7 +17675,7 @@
                         <span>${escapeHtml(title)}</span>
                     </div>
                     <div class="acu-edit-body">
-                        <textarea class="acu-edit-textarea" spellcheck="false"></textarea>
+                        <textarea class="acu-edit-textarea" rows="1" spellcheck="false"></textarea>
                     </div>
                     <div class="acu-dialog-btns">
                         <button type="button" class="acu-dialog-btn" id="dlg-cancel"><i class="fa-solid fa-times"></i> 取消</button>
@@ -17579,6 +17687,29 @@
         const $textarea = $dialog.find('.acu-edit-textarea');
         $textarea.val(initialValue);
         $('body').append($dialog);
+
+        const adjustTextareaHeight = () => {
+            const el = $textarea[0];
+            if (!el || !el.style) return;
+            const hostWin = getHostWindow();
+            const vw = (hostWin && hostWin.innerWidth) || 1024;
+            const vh = (hostWin && hostWin.visualViewport && hostWin.visualViewport.height)
+                || (hostWin && hostWin.innerHeight)
+                || 768;
+            const isNarrow = vw <= 640;
+            const minH = isNarrow ? 42 : 44;
+            const maxH = isNarrow ? Math.min(220, Math.round(vh * 0.36)) : Math.min(340, Math.round(vh * 0.46));
+            el.style.height = 'auto';
+            const measured = Number(el.scrollHeight) || 0;
+            const nextH = measured > 0 ? Math.min(maxH, Math.max(minH, measured + 2)) : minH;
+            el.style.height = `${nextH}px`;
+        };
+        adjustTextareaHeight();
+        const hostWinForRaf = getHostWindow();
+        if (hostWinForRaf && typeof hostWinForRaf.requestAnimationFrame === 'function') {
+            hostWinForRaf.requestAnimationFrame(adjustTextareaHeight);
+        }
+        $textarea.on('input', adjustTextareaHeight);
 
         let unbindEsc = () => {};
         const close = () => {
@@ -17725,6 +17856,10 @@
             </div>
         `.trim());
         $('body').append($dialog);
+        $dialog.find('.acu-card-edit-input').on('input', function () {
+            this.style.height = 'auto';
+            this.style.height = `${Math.min(220, Math.max(36, this.scrollHeight + 4))}px`;
+        });
 
         let unbindEsc = () => {};
         const close = () => {
@@ -17819,16 +17954,31 @@
 
         const mWidth = $menu.outerWidth() || 170;
         const mHeight = $menu.outerHeight() || 220;
-        const winW = (hostWin && hostWin.innerWidth) || $(window).width() || 1024;
-        const winH = (hostWin && hostWin.innerHeight) || $(window).height() || 768;
+        const vv = hostWin && hostWin.visualViewport;
+        const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+        const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+        const winW = (vv && vv.width) || (hostWin && hostWin.innerWidth) || $(window).width() || 1024;
+        const winH = (vv && vv.height) || (hostWin && hostWin.innerHeight) || $(window).height() || 768;
 
-        let left = (e.clientX || 100) + 6;
-        let top = (e.clientY || 100) + 6;
-        if (left + mWidth > winW - 8) left = (e.clientX || 100) - mWidth - 6;
-        if (top + mHeight > winH - 8) top = (e.clientY || 100) - mHeight - 6;
-        left = Math.max(8, left);
-        top = Math.max(8, top);
-        $menu.css({ top: `${top}px`, left: `${left}px` });
+        const origEv = e && (e.originalEvent || e);
+        const touchPt = (origEv && origEv.touches && origEv.touches[0])
+            || (origEv && origEv.changedTouches && origEv.changedTouches[0])
+            || (e && e.changedTouches && e.changedTouches[0])
+            || null;
+        const rawX = (e && typeof e.clientX === 'number' && Number.isFinite(e.clientX))
+            ? e.clientX
+            : (touchPt && typeof touchPt.clientX === 'number' ? touchPt.clientX : (vvLeft + winW / 2));
+        const rawY = (e && typeof e.clientY === 'number' && Number.isFinite(e.clientY))
+            ? e.clientY
+            : (touchPt && typeof touchPt.clientY === 'number' ? touchPt.clientY : (vvTop + winH / 2));
+
+        let left = rawX + 6;
+        let top = rawY + 6;
+        if (left + mWidth > vvLeft + winW - 8) left = rawX - mWidth - 6;
+        if (top + mHeight > vvTop + winH - 8) top = rawY - mHeight - 6;
+        left = Math.max(vvLeft + 8, Math.min(left, vvLeft + winW - mWidth - 8));
+        top = Math.max(vvTop + 8, Math.min(top, vvTop + winH - mHeight - 8));
+        $menu.css({ top: `${Math.round(top)}px`, left: `${Math.round(left)}px` });
 
         let unbindEsc = () => {};
         const closeAll = () => {
@@ -19454,7 +19604,7 @@
                                         </div>
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">卡片宽度</span></div>
-                                            <div class="acu-stepper" data-key="cardWidth" data-min="220" data-max="520" data-step="10" data-unit="px">
+                                            <div class="acu-stepper" data-key="cardWidth" data-min="200" data-max="520" data-step="10" data-unit="px">
                                                 <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
                                                 <span class="acu-stepper-value" id="val-cardWidth">${config.cardWidth || 280}px</span>
                                                 <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
@@ -19462,7 +19612,7 @@
                                         </div>
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">每页卡片数</span></div>
-                                            <div class="acu-stepper" data-key="itemsPerPage" data-min="5" data-max="100" data-step="5" data-unit="">
+                                            <div class="acu-stepper" data-key="itemsPerPage" data-min="5" data-max="200" data-step="5" data-unit="">
                                                 <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
                                                 <span class="acu-stepper-value" id="val-itemsPerPage">${config.itemsPerPage || 20}</span>
                                                 <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
@@ -21308,24 +21458,31 @@
 
             if (!isViewportOverlayActive(config)) return;
 
-            const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
-            const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
-            const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
-            let left = 0;
-            let width = vw;
-            if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
-                const r = anchorEl.getBoundingClientRect();
-                if (r.width > 120) {
-                    left = Math.max(0, Math.round(r.left));
-                    width = Math.max(260, Math.min(vw - left, Math.round(r.width)));
+            const vv = hostWin && hostWin.visualViewport;
+            const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+            const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+            const vw = (vv && vv.width) || (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
+            const vh = (vv && vv.height) || (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
+            const viewportBottom = vvTop + vh;
+
+            let left = Math.round(vvLeft);
+            let width = Math.max(280, Math.round(vw));
+            if (vw > 768) {
+                const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
+                if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+                    const r = anchorEl.getBoundingClientRect();
+                    if (r.width > 120) {
+                        left = Math.max(0, Math.round(r.left));
+                        width = Math.max(260, Math.min(Math.round(vw) - left, Math.round(r.width)));
+                    }
                 }
             }
             let bottomOffset = 10;
             const sendForm = doc.querySelector('#send_form');
             if (sendForm && typeof sendForm.getBoundingClientRect === 'function') {
                 const sr = sendForm.getBoundingClientRect();
-                if (sr.height > 10 && sr.top > vh * 0.45 && sr.top < vh) {
-                    bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(vh - sr.top + 8)));
+                if (sr.height > 10 && sr.top > vvTop + vh * 0.4 && sr.top < viewportBottom) {
+                    bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(viewportBottom - sr.top + 8)));
                 }
             }
             el.style.setProperty('left', `${left}px`, 'important');
@@ -21530,10 +21687,11 @@
                     state.lastOptionSignature = optionSig;
                 }
                 const optCols = computeOptionGridColumns(optionItems.length);
+                const visibleNavKeys = orderedNavKeys.filter(key => isSystemTab(key) || !hiddenTables.includes(key));
 
                 const cssVarsObj = buildCssVarsObject(config, {
                     '--acu-opt-cols': `repeat(${optCols}, minmax(0, 1fr))`,
-                });
+                }, { navTabCount: visibleNavKeys.length });
                 const cssVarsInline = cssVarsToInlineStyle(cssVarsObj);
                 const themeClass = `acu-theme-${config.theme}`;
                 const layoutClass = `acu-layout-${config.layout === 'vertical' ? 'vertical' : 'horizontal'}`;
@@ -21581,8 +21739,7 @@
                        </div>`
                     : '<div class="acu-order-controls" id="acu-order-hint"></div>';
 
-                const navTabBtns = orderedNavKeys
-                    .filter(key => isSystemTab(key) || !hiddenTables.includes(key))
+                const navTabBtns = visibleNavKeys
                     .map(key => {
                         const activeCls = currentTabName === key ? 'active' : '';
                         if (key === TAB_DASHBOARD) {
@@ -21621,7 +21778,7 @@
                     : '<div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i><span>展开数据面板</span></div>';
 
                 const wrapperInnerHtml = `
-                    <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
+                    <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" ${customH ? `data-acu-requested-height="${escapeAttr(String(customH))}"` : ''} style="${styleHeight}">
                         ${panelHtml}
                     </div>
                     <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${actionsPosCls} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} ${config.actionsBottomRight && config.diceNavAligned ? 'acu-nav-aligned' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
@@ -21642,7 +21799,8 @@
 
                 let $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
                 const hideHScrollCls = config.showHorizontalScrollbar === false ? 'acu-hide-horizontal-scrollbar' : '';
-                const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls} ${hideHScrollCls}`.trim();
+                const visiblePanelCls = showPanel ? 'acu-has-visible-panel' : '';
+                const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls} ${visiblePanelCls} ${hideHScrollCls}`.replace(/\s+/g, ' ').trim();
                 if ($wrapper.length) {
                     $wrapper
                         .attr('class', wrapperClassStr)
@@ -21701,6 +21859,7 @@
             const prevScroll = $chat.length ? $chat.scrollTop() : 0;
 
             $('#acu-data-area').removeClass('visible');
+            $(`.acu-wrapper.${ROOT_CLASS}`).removeClass('acu-has-visible-panel');
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
             state.isMultiSelectMode = false;
             state.isDashEditing = false;
@@ -21773,12 +21932,18 @@
                 return;
             }
 
+            if (customH) {
+                $area.attr('data-acu-requested-height', String(customH));
+            } else {
+                $area.removeAttr('data-acu-requested-height');
+            }
             $area
                 .toggleClass('acu-manual-mode', Boolean(customH))
                 .css({
                     height: customH ? `${customH}px` : 'auto',
                 })
                 .addClass('visible');
+            $(`.acu-wrapper.${ROOT_CLASS}`).addClass('acu-has-visible-panel');
             schedulePanelBoundsSync();
             hydrateCustomIconsIn($area[0]);
 
@@ -22322,6 +22487,7 @@
                 if (hostWin.visualViewport && typeof hostWin.visualViewport.addEventListener === 'function') {
                     resizeBoundViewport = hostWin.visualViewport;
                     resizeBoundViewport.addEventListener('resize', onViewportResize);
+                    resizeBoundViewport.addEventListener('scroll', onViewportResize);
                 }
             }
 
@@ -22899,62 +23065,141 @@
                 });
             });
 
-            // 高度拖拽与双击重置
-            $body.on(`pointerdown${EVENT_NS}`, `${rootSel} .acu-height-drag-handle`, function (e) {
-                if (e.button !== 0) return;
+            // 高度拖拽与双击/双点重置（兼容 jQuery originalEvent + 文档级指针追踪 + rAF 平滑缩放 + 移动端双点重置）
+            let lastHeightControlTapTs = 0;
+            const resetActivePanelHeight = explicitTableName => {
+                const targetTab = explicitTableName || getActiveTabState();
+                if (!targetTab) return;
+                const heights = getTableHeights();
+                delete heights[targetTab];
+                saveTableHeights(heights);
+                $('#acu-data-area')
+                    .removeClass('acu-manual-mode')
+                    .removeAttr('data-acu-requested-height')
+                    .css({ height: 'auto' });
+                schedulePanelBoundsSync();
+                showToast('info', '已重置面板为自适应高度');
+            };
+
+            $body.on(`pointerdown${EVENT_NS}`, `${rootSel} .acu-height-control`, function (e) {
+                const pe = e.originalEvent || e;
+                if (!pe || typeof pe.clientY !== 'number') return;
+                if (pe.pointerType === 'mouse' && pe.button !== 0) return;
+
                 e.preventDefault();
                 e.stopPropagation();
-                const handle = this;
-                if (handle.setPointerCapture) {
-                    try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-                }
-                $(handle).closest('.acu-height-control').addClass('active');
-                const $panel = $('#acu-data-area');
-                const startHeight = $panel.height() || 360;
-                const startY = e.clientY;
-                const tName = $(handle).attr('data-table');
-                const isOpenDown = $panel.hasClass('acu-open-down');
 
-                $panel.addClass('acu-manual-mode');
-                const onMove = moveE => {
-                    const delta = moveE.clientY - startY;
-                    const liveMax = computePanelAvailableBounds().maxHeight;
-                    const nextH = Math.min(liveMax, Math.max(180, isOpenDown ? startHeight + delta : startHeight - delta));
-                    $panel.css('height', `${nextH}px`);
+                const controlEl = this;
+                const $control = $(controlEl);
+                const tName = $control.find('.acu-height-drag-handle').attr('data-table')
+                    || $control.attr('data-table')
+                    || getActiveTabState()
+                    || '';
+                const pointerId = pe.pointerId;
+                if (typeof pointerId === 'number' && typeof controlEl.setPointerCapture === 'function') {
+                    try { controlEl.setPointerCapture(pointerId); } catch { /* ignore */ }
+                }
+                $control.addClass('active');
+
+                const $panel = $('#acu-data-area');
+                const panelEl = $panel[0];
+                const rectH = panelEl && typeof panelEl.getBoundingClientRect === 'function'
+                    ? Math.round(panelEl.getBoundingClientRect().height)
+                    : 0;
+                const reqH = parseInt($panel.attr('data-acu-requested-height'), 10);
+                const startHeight = rectH > 0
+                    ? rectH
+                    : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360));
+                const startY = pe.clientY;
+                const isOpenDown = $panel.hasClass('acu-open-down');
+                const liveMax = computePanelAvailableBounds().maxHeight;
+                const win = getHostWindow();
+                let currentH = startHeight;
+                let moved = false;
+                let dragRaf = 0;
+                const dragNs = `${EVENT_NS}_hdrag_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+
+                const applyHeight = nextH => {
+                    currentH = nextH;
+                    $panel
+                        .addClass('acu-manual-mode')
+                        .attr('data-acu-requested-height', String(nextH))
+                        .css('height', `${nextH}px`);
                 };
-                const onEnd = upE => {
-                    $(handle).closest('.acu-height-control').removeClass('active');
-                    if (handle.releasePointerCapture) {
-                        try { handle.releasePointerCapture(upE.pointerId); } catch { /* ignore */ }
+
+                const onMove = moveEv => {
+                    const me = moveEv.originalEvent || moveEv;
+                    if (!me || typeof me.clientY !== 'number') return;
+                    if (typeof pointerId === 'number' && typeof me.pointerId === 'number' && me.pointerId !== pointerId) return;
+                    const delta = me.clientY - startY;
+                    if (!moved) {
+                        if (Math.abs(delta) < 4) return;
+                        moved = true;
                     }
-                    handle.removeEventListener('pointermove', onMove);
-                    handle.removeEventListener('pointerup', onEnd);
-                    handle.removeEventListener('pointercancel', onEnd);
-                    if (tName) {
-                        const heights = getTableHeights();
-                        heights[tName] = Math.round($panel.height() || 360);
-                        saveTableHeights(heights);
+                    moveEv.preventDefault();
+                    const targetH = Math.round(Math.min(liveMax, Math.max(160, isOpenDown ? startHeight + delta : startHeight - delta)));
+                    if (win && typeof win.requestAnimationFrame === 'function') {
+                        if (dragRaf && typeof win.cancelAnimationFrame === 'function') {
+                            win.cancelAnimationFrame(dragRaf);
+                        }
+                        dragRaf = win.requestAnimationFrame(() => {
+                            dragRaf = 0;
+                            applyHeight(targetH);
+                        });
+                    } else {
+                        applyHeight(targetH);
                     }
                 };
-                handle.addEventListener('pointermove', onMove);
-                handle.addEventListener('pointerup', onEnd);
-                handle.addEventListener('pointercancel', onEnd);
+
+                const onEnd = upEv => {
+                    const ue = upEv && (upEv.originalEvent || upEv);
+                    if (typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
+                    $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                    if (dragRaf && win && typeof win.cancelAnimationFrame === 'function') {
+                        win.cancelAnimationFrame(dragRaf);
+                        dragRaf = 0;
+                    }
+                    $control.removeClass('active');
+                    if (typeof pointerId === 'number' && typeof controlEl.releasePointerCapture === 'function') {
+                        try { controlEl.releasePointerCapture(pointerId); } catch { /* ignore */ }
+                    }
+
+                    if (moved) {
+                        lastHeightControlTapTs = 0;
+                        if (tName) {
+                            const heights = getTableHeights();
+                            heights[tName] = Math.round(currentH || startHeight);
+                            saveTableHeights(heights);
+                        }
+                    } else if (!upEv || upEv.type !== 'pointercancel') {
+                        // 触屏双点 ↕ 图标快速重置高度（移动端浏览器在 touch-action:none 下不派发 dblclick）
+                        const now = Date.now();
+                        if (lastHeightControlTapTs > 0 && (now - lastHeightControlTapTs) <= 340) {
+                            lastHeightControlTapTs = 0;
+                            resetActivePanelHeight(tName);
+                        } else {
+                            lastHeightControlTapTs = now;
+                        }
+                    }
+                };
+
+                $(doc)
+                    .on(`pointermove${dragNs}`, onMove)
+                    .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+            });
+
+            $body.on(`dblclick${EVENT_NS}`, `${rootSel} .acu-height-control`, function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                const tName = $(this).find('.acu-height-drag-handle').attr('data-table') || $(this).attr('data-table');
+                resetActivePanelHeight(tName);
             });
 
             $body.on(`dblclick${EVENT_NS}`, `${rootSel} .acu-panel-header`, function (e) {
                 if ($(e.target).closest('button, input, .acu-height-control').length) return;
                 e.preventDefault();
                 e.stopPropagation();
-                const activeTab = getActiveTabState();
-                if (!activeTab) return;
-                const heights = getTableHeights();
-                delete heights[activeTab];
-                saveTableHeights(heights);
-                $('#acu-data-area')
-                    .removeClass('acu-manual-mode')
-                    .css({ height: 'auto' });
-                schedulePanelBoundsSync();
-                showToast('info', '已重置面板为自适应高度');
+                resetActivePanelHeight(null);
             });
 
             // 仪表盘实时筛选（IME 安全）
@@ -23368,6 +23613,7 @@
             }
             if (resizeBoundViewport && typeof resizeBoundViewport.removeEventListener === 'function') {
                 resizeBoundViewport.removeEventListener('resize', onViewportResize);
+                resizeBoundViewport.removeEventListener('scroll', onViewportResize);
                 resizeBoundViewport = null;
             }
 

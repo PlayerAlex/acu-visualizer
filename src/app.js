@@ -573,24 +573,31 @@ export function createVisualizerApp() {
 
         if (!isViewportOverlayActive(config)) return;
 
-        const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
-        const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
-        const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
-        let left = 0;
-        let width = vw;
-        if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
-            const r = anchorEl.getBoundingClientRect();
-            if (r.width > 120) {
-                left = Math.max(0, Math.round(r.left));
-                width = Math.max(260, Math.min(vw - left, Math.round(r.width)));
+        const vv = hostWin && hostWin.visualViewport;
+        const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+        const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+        const vw = (vv && vv.width) || (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
+        const vh = (vv && vv.height) || (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
+        const viewportBottom = vvTop + vh;
+
+        let left = Math.round(vvLeft);
+        let width = Math.max(280, Math.round(vw));
+        if (vw > 768) {
+            const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
+            if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+                const r = anchorEl.getBoundingClientRect();
+                if (r.width > 120) {
+                    left = Math.max(0, Math.round(r.left));
+                    width = Math.max(260, Math.min(Math.round(vw) - left, Math.round(r.width)));
+                }
             }
         }
         let bottomOffset = 10;
         const sendForm = doc.querySelector('#send_form');
         if (sendForm && typeof sendForm.getBoundingClientRect === 'function') {
             const sr = sendForm.getBoundingClientRect();
-            if (sr.height > 10 && sr.top > vh * 0.45 && sr.top < vh) {
-                bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(vh - sr.top + 8)));
+            if (sr.height > 10 && sr.top > vvTop + vh * 0.4 && sr.top < viewportBottom) {
+                bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(viewportBottom - sr.top + 8)));
             }
         }
         el.style.setProperty('left', `${left}px`, 'important');
@@ -795,10 +802,11 @@ export function createVisualizerApp() {
                 state.lastOptionSignature = optionSig;
             }
             const optCols = computeOptionGridColumns(optionItems.length);
+            const visibleNavKeys = orderedNavKeys.filter(key => isSystemTab(key) || !hiddenTables.includes(key));
 
             const cssVarsObj = buildCssVarsObject(config, {
                 '--acu-opt-cols': `repeat(${optCols}, minmax(0, 1fr))`,
-            });
+            }, { navTabCount: visibleNavKeys.length });
             const cssVarsInline = cssVarsToInlineStyle(cssVarsObj);
             const themeClass = `acu-theme-${config.theme}`;
             const layoutClass = `acu-layout-${config.layout === 'vertical' ? 'vertical' : 'horizontal'}`;
@@ -846,8 +854,7 @@ export function createVisualizerApp() {
                    </div>`
                 : '<div class="acu-order-controls" id="acu-order-hint"></div>';
 
-            const navTabBtns = orderedNavKeys
-                .filter(key => isSystemTab(key) || !hiddenTables.includes(key))
+            const navTabBtns = visibleNavKeys
                 .map(key => {
                     const activeCls = currentTabName === key ? 'active' : '';
                     if (key === TAB_DASHBOARD) {
@@ -886,7 +893,7 @@ export function createVisualizerApp() {
                 : '<div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i><span>展开数据面板</span></div>';
 
             const wrapperInnerHtml = `
-                <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
+                <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" ${customH ? `data-acu-requested-height="${escapeAttr(String(customH))}"` : ''} style="${styleHeight}">
                     ${panelHtml}
                 </div>
                 <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${actionsPosCls} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} ${config.actionsBottomRight && config.diceNavAligned ? 'acu-nav-aligned' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
@@ -907,7 +914,8 @@ export function createVisualizerApp() {
 
             let $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
             const hideHScrollCls = config.showHorizontalScrollbar === false ? 'acu-hide-horizontal-scrollbar' : '';
-            const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls} ${hideHScrollCls}`.trim();
+            const visiblePanelCls = showPanel ? 'acu-has-visible-panel' : '';
+            const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls} ${visiblePanelCls} ${hideHScrollCls}`.replace(/\s+/g, ' ').trim();
             if ($wrapper.length) {
                 $wrapper
                     .attr('class', wrapperClassStr)
@@ -966,6 +974,7 @@ export function createVisualizerApp() {
         const prevScroll = $chat.length ? $chat.scrollTop() : 0;
 
         $('#acu-data-area').removeClass('visible');
+        $(`.acu-wrapper.${ROOT_CLASS}`).removeClass('acu-has-visible-panel');
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
         state.isMultiSelectMode = false;
         state.isDashEditing = false;
@@ -1038,12 +1047,18 @@ export function createVisualizerApp() {
             return;
         }
 
+        if (customH) {
+            $area.attr('data-acu-requested-height', String(customH));
+        } else {
+            $area.removeAttr('data-acu-requested-height');
+        }
         $area
             .toggleClass('acu-manual-mode', Boolean(customH))
             .css({
                 height: customH ? `${customH}px` : 'auto',
             })
             .addClass('visible');
+        $(`.acu-wrapper.${ROOT_CLASS}`).addClass('acu-has-visible-panel');
         schedulePanelBoundsSync();
         hydrateCustomIconsIn($area[0]);
 
@@ -1587,6 +1602,7 @@ export function createVisualizerApp() {
             if (hostWin.visualViewport && typeof hostWin.visualViewport.addEventListener === 'function') {
                 resizeBoundViewport = hostWin.visualViewport;
                 resizeBoundViewport.addEventListener('resize', onViewportResize);
+                resizeBoundViewport.addEventListener('scroll', onViewportResize);
             }
         }
 
@@ -2164,62 +2180,141 @@ export function createVisualizerApp() {
             });
         });
 
-        // 高度拖拽与双击重置
-        $body.on(`pointerdown${EVENT_NS}`, `${rootSel} .acu-height-drag-handle`, function (e) {
-            if (e.button !== 0) return;
+        // 高度拖拽与双击/双点重置（兼容 jQuery originalEvent + 文档级指针追踪 + rAF 平滑缩放 + 移动端双点重置）
+        let lastHeightControlTapTs = 0;
+        const resetActivePanelHeight = explicitTableName => {
+            const targetTab = explicitTableName || getActiveTabState();
+            if (!targetTab) return;
+            const heights = getTableHeights();
+            delete heights[targetTab];
+            saveTableHeights(heights);
+            $('#acu-data-area')
+                .removeClass('acu-manual-mode')
+                .removeAttr('data-acu-requested-height')
+                .css({ height: 'auto' });
+            schedulePanelBoundsSync();
+            showToast('info', '已重置面板为自适应高度');
+        };
+
+        $body.on(`pointerdown${EVENT_NS}`, `${rootSel} .acu-height-control`, function (e) {
+            const pe = e.originalEvent || e;
+            if (!pe || typeof pe.clientY !== 'number') return;
+            if (pe.pointerType === 'mouse' && pe.button !== 0) return;
+
             e.preventDefault();
             e.stopPropagation();
-            const handle = this;
-            if (handle.setPointerCapture) {
-                try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-            }
-            $(handle).closest('.acu-height-control').addClass('active');
-            const $panel = $('#acu-data-area');
-            const startHeight = $panel.height() || 360;
-            const startY = e.clientY;
-            const tName = $(handle).attr('data-table');
-            const isOpenDown = $panel.hasClass('acu-open-down');
 
-            $panel.addClass('acu-manual-mode');
-            const onMove = moveE => {
-                const delta = moveE.clientY - startY;
-                const liveMax = computePanelAvailableBounds().maxHeight;
-                const nextH = Math.min(liveMax, Math.max(180, isOpenDown ? startHeight + delta : startHeight - delta));
-                $panel.css('height', `${nextH}px`);
+            const controlEl = this;
+            const $control = $(controlEl);
+            const tName = $control.find('.acu-height-drag-handle').attr('data-table')
+                || $control.attr('data-table')
+                || getActiveTabState()
+                || '';
+            const pointerId = pe.pointerId;
+            if (typeof pointerId === 'number' && typeof controlEl.setPointerCapture === 'function') {
+                try { controlEl.setPointerCapture(pointerId); } catch { /* ignore */ }
+            }
+            $control.addClass('active');
+
+            const $panel = $('#acu-data-area');
+            const panelEl = $panel[0];
+            const rectH = panelEl && typeof panelEl.getBoundingClientRect === 'function'
+                ? Math.round(panelEl.getBoundingClientRect().height)
+                : 0;
+            const reqH = parseInt($panel.attr('data-acu-requested-height'), 10);
+            const startHeight = rectH > 0
+                ? rectH
+                : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360));
+            const startY = pe.clientY;
+            const isOpenDown = $panel.hasClass('acu-open-down');
+            const liveMax = computePanelAvailableBounds().maxHeight;
+            const win = getHostWindow();
+            let currentH = startHeight;
+            let moved = false;
+            let dragRaf = 0;
+            const dragNs = `${EVENT_NS}_hdrag_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+
+            const applyHeight = nextH => {
+                currentH = nextH;
+                $panel
+                    .addClass('acu-manual-mode')
+                    .attr('data-acu-requested-height', String(nextH))
+                    .css('height', `${nextH}px`);
             };
-            const onEnd = upE => {
-                $(handle).closest('.acu-height-control').removeClass('active');
-                if (handle.releasePointerCapture) {
-                    try { handle.releasePointerCapture(upE.pointerId); } catch { /* ignore */ }
+
+            const onMove = moveEv => {
+                const me = moveEv.originalEvent || moveEv;
+                if (!me || typeof me.clientY !== 'number') return;
+                if (typeof pointerId === 'number' && typeof me.pointerId === 'number' && me.pointerId !== pointerId) return;
+                const delta = me.clientY - startY;
+                if (!moved) {
+                    if (Math.abs(delta) < 4) return;
+                    moved = true;
                 }
-                handle.removeEventListener('pointermove', onMove);
-                handle.removeEventListener('pointerup', onEnd);
-                handle.removeEventListener('pointercancel', onEnd);
-                if (tName) {
-                    const heights = getTableHeights();
-                    heights[tName] = Math.round($panel.height() || 360);
-                    saveTableHeights(heights);
+                moveEv.preventDefault();
+                const targetH = Math.round(Math.min(liveMax, Math.max(160, isOpenDown ? startHeight + delta : startHeight - delta)));
+                if (win && typeof win.requestAnimationFrame === 'function') {
+                    if (dragRaf && typeof win.cancelAnimationFrame === 'function') {
+                        win.cancelAnimationFrame(dragRaf);
+                    }
+                    dragRaf = win.requestAnimationFrame(() => {
+                        dragRaf = 0;
+                        applyHeight(targetH);
+                    });
+                } else {
+                    applyHeight(targetH);
                 }
             };
-            handle.addEventListener('pointermove', onMove);
-            handle.addEventListener('pointerup', onEnd);
-            handle.addEventListener('pointercancel', onEnd);
+
+            const onEnd = upEv => {
+                const ue = upEv && (upEv.originalEvent || upEv);
+                if (typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
+                $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                if (dragRaf && win && typeof win.cancelAnimationFrame === 'function') {
+                    win.cancelAnimationFrame(dragRaf);
+                    dragRaf = 0;
+                }
+                $control.removeClass('active');
+                if (typeof pointerId === 'number' && typeof controlEl.releasePointerCapture === 'function') {
+                    try { controlEl.releasePointerCapture(pointerId); } catch { /* ignore */ }
+                }
+
+                if (moved) {
+                    lastHeightControlTapTs = 0;
+                    if (tName) {
+                        const heights = getTableHeights();
+                        heights[tName] = Math.round(currentH || startHeight);
+                        saveTableHeights(heights);
+                    }
+                } else if (!upEv || upEv.type !== 'pointercancel') {
+                    // 触屏双点 ↕ 图标快速重置高度（移动端浏览器在 touch-action:none 下不派发 dblclick）
+                    const now = Date.now();
+                    if (lastHeightControlTapTs > 0 && (now - lastHeightControlTapTs) <= 340) {
+                        lastHeightControlTapTs = 0;
+                        resetActivePanelHeight(tName);
+                    } else {
+                        lastHeightControlTapTs = now;
+                    }
+                }
+            };
+
+            $(doc)
+                .on(`pointermove${dragNs}`, onMove)
+                .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+        });
+
+        $body.on(`dblclick${EVENT_NS}`, `${rootSel} .acu-height-control`, function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const tName = $(this).find('.acu-height-drag-handle').attr('data-table') || $(this).attr('data-table');
+            resetActivePanelHeight(tName);
         });
 
         $body.on(`dblclick${EVENT_NS}`, `${rootSel} .acu-panel-header`, function (e) {
             if ($(e.target).closest('button, input, .acu-height-control').length) return;
             e.preventDefault();
             e.stopPropagation();
-            const activeTab = getActiveTabState();
-            if (!activeTab) return;
-            const heights = getTableHeights();
-            delete heights[activeTab];
-            saveTableHeights(heights);
-            $('#acu-data-area')
-                .removeClass('acu-manual-mode')
-                .css({ height: 'auto' });
-            schedulePanelBoundsSync();
-            showToast('info', '已重置面板为自适应高度');
+            resetActivePanelHeight(null);
         });
 
         // 仪表盘实时筛选（IME 安全）
@@ -2633,6 +2728,7 @@ export function createVisualizerApp() {
         }
         if (resizeBoundViewport && typeof resizeBoundViewport.removeEventListener === 'function') {
             resizeBoundViewport.removeEventListener('resize', onViewportResize);
+            resizeBoundViewport.removeEventListener('scroll', onViewportResize);
             resizeBoundViewport = null;
         }
 

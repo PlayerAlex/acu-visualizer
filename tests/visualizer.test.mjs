@@ -30,6 +30,7 @@ import {
     buildDatabaseThemeCss,
     buildMainStylesText,
     buildNoticeBubbleAppearance,
+    computeSmartMobileGridCols,
     discoverNoticeBubbleDotSelectors,
     discoverNoticeBubbleWhiteBevelSelectors,
     getNavigationFontMetrics,
@@ -162,12 +163,13 @@ import {
 } from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
 import { createVisualizerApp } from '../src/app.js';
-import { showCellContextMenu, showSettingsModal } from '../src/modals.js';
+import { showCellContextMenu, showEditCellModal, showSettingsModal } from '../src/modals.js';
 import {
     clearLocalFrontendCache,
     clearStorageCacheForTests,
     getConfig,
     getDashConfig,
+    getTableHeights,
     loadContextSnapshot,
     saveContextSnapshot,
 } from '../src/storage.js';
@@ -2738,6 +2740,346 @@ test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、�
         const cssText = buildMainStylesText();
         assert.ok(cssText.includes('.acu-spec-section-header') && cssText.includes('grid-template-columns: repeat(2, minmax(0, 1fr)) !important;'), '手机端特化顶栏应采用独立标题行 + 对称 2x2 工具栏按钮网格');
         assert.ok(cssText.includes('@keyframes acuNavExpandPop') && cssText.includes('.acu-floating-expanded'), '浮球展开应具备显眼动效与悬浮层样式');
+
+        app.dispose();
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        invalidateAllCaches({ keepSnapshots: false });
+        resetKvStoreForTests();
+    }
+});
+
+test('V14.87 移动端骰子前端1:1参数与页面逻辑对齐：智能列数、限高导航、文档级触屏高度拖拽、触控右键菜单与紧凑自适应编辑框', () => {
+    // 1. computeSmartMobileGridCols 与骰子前端自动列数算法 1:1 一致
+    assert.equal(computeSmartMobileGridCols(1), 2);
+    assert.equal(computeSmartMobileGridCols(2), 2);
+    assert.equal(computeSmartMobileGridCols(3), 3);
+    assert.equal(computeSmartMobileGridCols(4), 4);
+    assert.equal(computeSmartMobileGridCols(6), 3);
+    assert.equal(computeSmartMobileGridCols(7), 4);
+    assert.equal(computeSmartMobileGridCols(8), 4);
+    assert.equal(computeSmartMobileGridCols(9), 3);
+    assert.equal(computeSmartMobileGridCols(12), 4);
+    assert.equal(computeSmartMobileGridCols(18), 3);
+
+    const varsAuto18 = buildCssVarsObject({ ...DEFAULT_CONFIG, gridColumns: 0 }, {}, { navTabCount: 18 });
+    assert.equal(varsAuto18['--acu-grid-cols'], '3');
+    assert.equal(varsAuto18['--acu-mobile-nav-cols'], 'repeat(3, minmax(0, 1fr))');
+    const varsExplicit4 = buildCssVarsObject({ ...DEFAULT_CONFIG, gridColumns: 4 }, {}, { navTabCount: 18 });
+    assert.equal(varsExplicit4['--acu-grid-cols'], '4');
+    assert.equal(varsExplicit4['--acu-mobile-nav-cols'], 'repeat(4, minmax(0, 1fr))');
+
+    // 2. 样式系统断言：限高导航、真实参数还原、防粘连右键菜单与紧凑编辑框
+    const cssText = buildMainStylesText();
+    assert.ok(cssText.includes('.acu-has-visible-panel .acu-nav-container:not(.collapsed)') && cssText.includes('max-height: clamp(152px, 28dvh, 196px) !important;'), '移动端展开面板时应限高导航栏并允许标签区内部纵向滚动');
+    assert.ok(!cssText.includes('max(11px, calc(var(--acu-nav-font-size, 13px) - 1px))'), '移动端导航按钮不应偷偷缩小 navFontSize 1px');
+    assert.ok(cssText.includes('min(calc(100vw - 32px), var(--acu-card-width, 280px))') && cssText.includes('justify-content: center !important;'), '移动端卡片应严格按用户 cardWidth 渲染且竖向布局居中对齐');
+    assert.ok(!cssText.includes('min-height: 200px;'), '单元格编辑框严禁写死 200px 超高底高');
+    assert.ok(cssText.includes('min-height: 44px;') && cssText.includes('max-height: min(36dvh, 220px);'), '单元格编辑框应采用紧凑自适应高度与移动端软键盘安全上限');
+    assert.ok(cssText.includes('@media (hover: hover) and (pointer: fine)') && cssText.includes('max-height: min(76dvh, calc(100dvh - 16px));'), '单元格菜单应区分悬停指针并限高防裁切');
+    assert.ok(cssText.includes('.acu-panel-header .acu-height-control') && cssText.includes('width: 34px !important;'), '移动端顶栏高度拖拽与控制按钮应具备 34px 触控热区');
+
+    // 3. 运行时测试：窄屏 getConfig 不篡改 gridColumns、触屏高度拖拽跟手不丢帧 + 双点重置、触控坐标右键菜单与自适应编辑框
+    const prevWin = globalThis.window;
+    const lsStore = new Map();
+    const delegatedHandlers = [];
+    const docHandlers = [];
+    let wrapperClasses = new Set(['acu-wrapper', ROOT_CLASS]);
+    let panelHeightCss = '360px';
+    let panelRequestedH = null;
+    let panelManualMode = false;
+    let panelVisible = false;
+    let lastMenuCss = null;
+    let lastTextareaStyleHeight = null;
+    let lastTextareaEl = null;
+    let capturedPointerId = null;
+    let releasedPointerId = null;
+
+    const mockPanelDom = {
+        style: {
+            setProperty() {},
+            removeProperty() {},
+            height: '360px',
+        },
+        getBoundingClientRect: () => ({ height: parseInt(panelHeightCss, 10) || 360, top: 100, bottom: 460, left: 0, right: 390, width: 390 }),
+    };
+
+    const makeMockJqObj = (sel, meta = {}) => {
+        const obj = {
+            length: meta.length ?? 1,
+            0: meta.el || (sel === '#acu-data-area' ? mockPanelDom : { style: { setProperty() {}, removeProperty() {} }, getBoundingClientRect: () => ({ top: 520, bottom: 680, left: 0, right: 390, width: 390, height: 160 }) }),
+            on(ev, a, b) {
+                if (typeof a === 'string' && typeof b === 'function') {
+                    delegatedHandlers.push({ target: sel, ev, sel: a, fn: b });
+                } else if (typeof a === 'function') {
+                    const names = String(ev).split(/\s+/).filter(Boolean);
+                    for (const name of names) {
+                        docHandlers.push({ target: sel, ev: name, fn: a });
+                    }
+                }
+                return obj;
+            },
+            off(ev) {
+                const names = String(ev || '').split(/\s+/).filter(Boolean);
+                for (let i = docHandlers.length - 1; i >= 0; i--) {
+                    if (names.some(n => docHandlers[i].ev === n || docHandlers[i].ev.endsWith(n))) {
+                        docHandlers.splice(i, 1);
+                    }
+                }
+                return obj;
+            },
+            addClass(cls) {
+                if (sel === '#acu-data-area') {
+                    if (cls.includes('acu-manual-mode')) panelManualMode = true;
+                    if (cls.includes('visible')) panelVisible = true;
+                }
+                if (sel === `.acu-wrapper.${ROOT_CLASS}`) {
+                    String(cls).split(/\s+/).filter(Boolean).forEach(c => wrapperClasses.add(c));
+                }
+                return obj;
+            },
+            removeClass(cls) {
+                if (sel === '#acu-data-area') {
+                    if (cls.includes('acu-manual-mode')) panelManualMode = false;
+                    if (cls.includes('visible')) panelVisible = false;
+                }
+                if (sel === `.acu-wrapper.${ROOT_CLASS}`) {
+                    String(cls).split(/\s+/).filter(Boolean).forEach(c => wrapperClasses.delete(c));
+                }
+                return obj;
+            },
+            toggleClass(cls, force) {
+                if (sel === '#acu-data-area' && cls === 'acu-manual-mode') panelManualMode = Boolean(force);
+                return obj;
+            },
+            hasClass(cls) {
+                if (sel === '#acu-data-area') {
+                    if (cls === 'visible') return panelVisible;
+                    if (cls === 'acu-manual-mode') return panelManualMode;
+                    if (cls === 'acu-open-down') return false;
+                }
+                if (typeof sel === 'string' && sel.includes('.acu-wrapper')) return wrapperClasses.has(cls);
+                return false;
+            },
+            attr(k, v) {
+                if (sel === '#acu-data-area' && k === 'data-acu-requested-height') {
+                    if (v === undefined) return panelRequestedH;
+                    panelRequestedH = v;
+                    return obj;
+                }
+                if (meta.attrs && v === undefined) return meta.attrs[k];
+                if (typeof sel === 'string' && sel.includes('.acu-wrapper') && k === 'class' && typeof v === 'string') {
+                    wrapperClasses = new Set(v.split(/\s+/).filter(Boolean));
+                }
+                return v === undefined ? '' : obj;
+            },
+            removeAttr(k) {
+                if (sel === '#acu-data-area' && k === 'data-acu-requested-height') panelRequestedH = null;
+                return obj;
+            },
+            css(k, v) {
+                if (sel === '#acu-data-area') {
+                    if (typeof k === 'string' && k === 'height' && v !== undefined) panelHeightCss = String(v);
+                    else if (k && typeof k === 'object' && k.height !== undefined) panelHeightCss = String(k.height);
+                }
+                if (meta.isMenu && k && typeof k === 'object') lastMenuCss = { ...k };
+                return obj;
+            },
+            html() { return obj; },
+            val(v) {
+                if (v !== undefined) {
+                    meta.val = v;
+                    return obj;
+                }
+                return meta.val ?? '';
+            },
+            focus() { return obj; },
+            find(childSel) {
+                if (childSel === '.acu-height-drag-handle') {
+                    return makeMockJqObj(childSel, { attrs: { 'data-table': '物品表' } });
+                }
+                if (childSel === '.acu-edit-textarea') {
+                    lastTextareaEl = {
+                        scrollHeight: meta.mockScrollHeight ?? 30,
+                        style: {
+                            set height(val) { lastTextareaStyleHeight = val; },
+                            get height() { return lastTextareaStyleHeight; },
+                        },
+                    };
+                    return makeMockJqObj(childSel, { el: lastTextareaEl });
+                }
+                return makeMockJqObj(childSel);
+            },
+            filter() { return obj; },
+            each() { return obj; },
+            not() { return makeMockJqObj('', { length: 0 }); },
+            last() { return obj; },
+            text() { return obj; },
+            closest() { return makeMockJqObj('', { length: 0 }); },
+            parent() { return makeMockJqObj('', { length: 0 }); },
+            append() { return obj; },
+            remove() { return obj; },
+            outerWidth() { return meta.isMenu ? 170 : 390; },
+            outerHeight() { return meta.isMenu ? 260 : (parseInt(panelHeightCss, 10) || 360); },
+            height() { return parseInt(panelHeightCss, 10) || 360; },
+            width() { return 390; },
+            scrollTop() { return 0; },
+        };
+        return obj;
+    };
+
+    const mockDoc = {
+        head: { appendChild() {} },
+        body: { appendChild() {} },
+        documentElement: { clientWidth: 390, clientHeight: 700 },
+        getElementById: () => null,
+        querySelector: () => null,
+        createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+    };
+
+    let currentMockScrollHeight = 30;
+    const mockJQ = sel => {
+        if (typeof sel === 'string' && sel.trim().startsWith('<')) {
+            const isMenu = sel.includes('acu-cell-menu');
+            return makeMockJqObj(sel, { isMenu, mockScrollHeight: currentMockScrollHeight });
+        }
+        if (sel && typeof sel === 'object' && sel.__isControl) {
+            return makeMockJqObj('.acu-height-control', { el: sel, attrs: { 'data-table': '物品表' } });
+        }
+        if (sel && typeof sel === 'object' && sel.__isNav) {
+            return makeMockJqObj('.acu-nav-btn', { el: sel, attrs: { 'data-table': sel.tableName || '物品表' } });
+        }
+        return makeMockJqObj(sel);
+    };
+
+    const mockWin = {
+        innerWidth: 390,
+        innerHeight: 700,
+        visualViewport: { width: 390, height: 700, offsetLeft: 0, offsetTop: 0, addEventListener() {}, removeEventListener() {} },
+        document: mockDoc,
+        jQuery: mockJQ,
+        $: mockJQ,
+        toastr: { info() {}, success() {}, warning() {}, error() {} },
+        localStorage: {
+            getItem: k => (lsStore.has(k) ? lsStore.get(k) : null),
+            setItem: (k, v) => lsStore.set(k, String(v)),
+            removeItem: k => lsStore.delete(k),
+        },
+        AutoCardUpdaterAPI: {
+            exportTableAsJson: () => ({
+                sheet_items: {
+                    name: '物品表',
+                    orderNo: 0,
+                    content: [['row_id', '名称', '说明'], ['1', '怀表', '旧银怀表']],
+                },
+            }),
+        },
+        addEventListener() {},
+        removeEventListener() {},
+    };
+    mockWin.parent = mockWin;
+    mockWin.top = mockWin;
+
+    try {
+        globalThis.window = mockWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+
+        // 3a. 窄屏下默认 gridColumns 保持 0（auto），不再偷偷覆盖为 4
+        assert.equal(getConfig().gridColumns, 0, '移动端默认 gridColumns 应与桌面端统一保持 0 (auto)');
+
+        // 3b. 挂载 app，切入标签页验证 .acu-has-visible-panel 与文档级触屏高度拖拽 + 双点重置
+        const app = createVisualizerApp();
+        app.mount();
+        const navBtnHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-nav-btn'));
+        assert.ok(navBtnHandler);
+        // 打开「物品表」面板，验证 wrapper 获得 .acu-has-visible-panel
+        const { tablesByName } = processJsonData(mockWin.AutoCardUpdaterAPI.exportTableAsJson(), mockWin.AutoCardUpdaterAPI);
+        assert.ok(tablesByName['物品表']);
+        // 触发 switchTab（通过点击对应标签）
+        const fakeNavBtn = { __isNav: true, tableName: '物品表' };
+        navBtnHandler.fn.call(fakeNavBtn, { stopPropagation() {} });
+        assert.equal(wrapperClasses.has('acu-has-visible-panel'), true, '打开表格面板后 wrapper 应具备 .acu-has-visible-panel 类');
+
+        // 触发触屏高度拖拽：模拟 jQuery 包装事件（e.pointerId 为 undefined，真实值在 e.originalEvent 上）
+        const heightDownHandler = delegatedHandlers.find(h => h.ev.startsWith('pointerdown') && h.sel.includes('.acu-height-control'));
+        assert.ok(heightDownHandler, '高度拖拽应绑定在 .acu-height-control 整个触控热区上');
+        const controlDom = {
+            __isControl: true,
+            setPointerCapture(id) { capturedPointerId = id; },
+            releasePointerCapture(id) { releasedPointerId = id; },
+        };
+        panelHeightCss = '360px';
+        heightDownHandler.fn.call(controlDom, {
+            pointerId: undefined,
+            clientY: undefined,
+            button: undefined,
+            preventDefault() {},
+            stopPropagation() {},
+            originalEvent: { pointerType: 'touch', pointerId: 7, clientY: 500, button: 0 },
+        });
+        assert.equal(capturedPointerId, 7, '应从 originalEvent 正确读取 pointerId 并捕获指针');
+        const docMove = docHandlers.find(h => h.ev.startsWith('pointermove'));
+        const docUp = docHandlers.find(h => h.ev.startsWith('pointerup'));
+        assert.ok(docMove && docUp, '高度拖拽应在 document 级追踪 pointermove/pointerup，滑出小图标也不丢手');
+        // 手指向上拖动 120px（面板从底部向上展开，高度应增至 480px）
+        docMove.fn({
+            preventDefault() {},
+            originalEvent: { pointerType: 'touch', pointerId: 7, clientY: 380 },
+        });
+        assert.equal(panelHeightCss, '480px');
+        assert.equal(panelManualMode, true);
+        docUp.fn({
+            type: 'pointerup',
+            originalEvent: { pointerType: 'touch', pointerId: 7, clientY: 380 },
+        });
+        assert.equal(releasedPointerId, 7);
+        assert.equal(getTableHeights()['物品表'], 480, '松手后应持久化拖动后的面板高度');
+
+        // 触屏双点 .acu-height-control 快速重置高度为 auto
+        for (let tap = 0; tap < 2; tap++) {
+            heightDownHandler.fn.call(controlDom, {
+                preventDefault() {},
+                stopPropagation() {},
+                originalEvent: { pointerType: 'touch', pointerId: 8 + tap, clientY: 500 },
+            });
+            const tapUp = docHandlers.find(h => h.ev.startsWith('pointerup'));
+            tapUp.fn({
+                type: 'pointerup',
+                originalEvent: { pointerType: 'touch', pointerId: 8 + tap, clientY: 500 },
+            });
+        }
+        assert.equal(panelHeightCss, 'auto', '移动端双点 ↕ 图标应将面板高度重置为自适应');
+        assert.equal(panelManualMode, false);
+        assert.equal(getTableHeights()['物品表'], undefined);
+
+        // 3c. showEditCellModal：短文本紧凑显示（42px，不再 200px），超长文本受移动端安全上限裁切（220px）
+        currentMockScrollHeight = 30;
+        showEditCellModal({ title: '编辑：姓名', initialValue: '白辞' });
+        assert.equal(lastTextareaStyleHeight, '42px', '移动端编辑短字段时输入框应贴合内容保持紧凑单行高度');
+        currentMockScrollHeight = 900;
+        showEditCellModal({ title: '编辑：经历', initialValue: '很长的一段文字'.repeat(60) });
+        assert.equal(lastTextareaStyleHeight, '220px', '移动端编辑超长文本时输入框应受软键盘安全上限约束');
+
+        // 3d. showCellContextMenu：支持触摸事件坐标并在 390×700 visualViewport 内安全防裁切
+        lastMenuCss = null;
+        showCellContextMenu(
+            { originalEvent: { touches: [{ clientX: 380, clientY: 680 }] } },
+            null,
+            {
+                table: tablesByName['物品表'],
+                row: tablesByName['物品表'].rows[0],
+                colIdx: 1,
+                state: { pendingDeletes: new Map() },
+                actions: {},
+            }
+        );
+        assert.ok(lastMenuCss, '应成功定位并显示单元格菜单');
+        const menuLeft = parseInt(lastMenuCss.left, 10);
+        const menuTop = parseInt(lastMenuCss.top, 10);
+        assert.ok(menuLeft >= 8 && menuLeft + 170 <= 390 - 8, `菜单横坐标应在移动端视口安全区内 (left=${menuLeft})`);
+        assert.ok(menuTop >= 8 && menuTop + 260 <= 700 - 8, `菜单纵坐标应在移动端视口安全区内 (top=${menuTop})`);
 
         app.dispose();
     } finally {

@@ -44,17 +44,27 @@ export function getNavigationFontMetrics(size) {
     };
 }
 
-export function buildCssVarsObject(config, extra = {}) {
+export function computeSmartMobileGridCols(tabCount) {
+    const n = Number(tabCount);
+    if (!Number.isFinite(n) || n <= 0) return 3;
+    if (n <= 4) return Math.max(2, Math.floor(n));
+    const empty3 = Math.ceil(n / 3) * 3 - n;
+    const empty4 = Math.ceil(n / 4) * 4 - n;
+    return empty4 <= empty3 ? 4 : 3;
+}
+
+export function buildCssVarsObject(config, extra = {}, options = {}) {
     const rawHighlight = config.highlightColor === 'theme' ? 'cyan' : (config.highlightColor || 'cyan');
     const colorVal = resolveColor(rawHighlight, 'cyan');
     const titleColorVal = resolveTitleColor(config);
-    const parsedGridCols = Number(config.gridColumns) || 0;
+    const parsedGridCols = config.gridColumns === 'auto' ? 0 : (Number(config.gridColumns) || 0);
+    const smartMobileCols = parsedGridCols > 0
+        ? parsedGridCols
+        : computeSmartMobileGridCols(options.navTabCount);
     const gridCols = parsedGridCols > 0
         ? `repeat(${parsedGridCols}, minmax(0, 1fr))`
         : 'repeat(auto-fill, minmax(112px, 1fr))';
-    const mobileNavCols = parsedGridCols > 0
-        ? `repeat(${parsedGridCols}, minmax(0, 1fr))`
-        : 'repeat(auto-fill, minmax(96px, 1fr))';
+    const mobileNavCols = `repeat(${smartMobileCols}, minmax(0, 1fr))`;
     const navMetrics = getNavigationFontMetrics(config.navFontSize);
     const limitLongText = Boolean(config.limitLongText);
 
@@ -70,6 +80,7 @@ export function buildCssVarsObject(config, extra = {}) {
         '--acu-highlight': colorVal.main,
         '--acu-highlight-bg': colorVal.bg,
         '--acu-title-color': titleColorVal,
+        '--acu-grid-cols': String(smartMobileCols),
         '--acu-nav-cols': gridCols,
         '--acu-mobile-nav-cols': mobileNavCols,
         '--acu-text-max-height': limitLongText ? '96px' : 'none',
@@ -864,7 +875,9 @@ export function applyConfigStyles(config) {
     }
 
     if ($) {
-        const cssProps = buildCssVarsObject(config);
+        const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+        const navTabCount = $wrapper.length ? $wrapper.find('.acu-nav-tabs-area .acu-nav-btn').length : 0;
+        const cssProps = buildCssVarsObject(config, {}, navTabCount > 0 ? { navTabCount } : {});
         const themeClass = `acu-theme-${config.theme}`;
 
         $(`.${ROOT_CLASS}`).each(function () {
@@ -874,7 +887,6 @@ export function applyConfigStyles(config) {
             $el.attr('class', stripped ? `${stripped} ${themeClass}` : themeClass).css(cssProps);
         });
 
-        const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
         if ($wrapper.length) {
             $wrapper
                 .removeClass('acu-layout-vertical acu-layout-horizontal')
@@ -1558,14 +1570,18 @@ export function buildMainStylesText() {
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
-            width: 28px !important;
-            height: 28px !important;
-            flex: 0 0 28px !important;
+            width: 32px !important;
+            height: 32px !important;
+            min-width: 32px !important;
+            min-height: 32px !important;
+            flex: 0 0 32px !important;
             border-radius: 6px !important;
             border: 1px solid transparent !important;
             color: var(--acu-text-sub) !important;
             cursor: ns-resize !important;
             touch-action: none !important;
+            user-select: none !important;
+            -webkit-user-select: none !important;
             transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard);
         }
         .acu-wrapper${R} .acu-height-control:hover,
@@ -1583,6 +1599,9 @@ export function buildMainStylesText() {
             font-size: 13px !important;
             cursor: ns-resize !important;
             touch-action: none !important;
+            user-select: none !important;
+            -webkit-user-select: none !important;
+            pointer-events: none;
         }
         .acu-wrapper${R} button.acu-close-btn,
         ${R} button.acu-close-btn {
@@ -1657,7 +1676,9 @@ export function buildMainStylesText() {
             background: transparent !important;
             overflow-x: auto;
             overflow-y: hidden;
-            overscroll-behavior: contain;
+            overscroll-behavior-x: contain;
+            overscroll-behavior-y: contain;
+            touch-action: pan-x pan-y;
             -webkit-overflow-scrolling: touch;
         }
         /* 横向布局默认显示无箭头的主题细横滚动条（Chrome 121+ 须设 scrollbar-width: auto 以启用自定义 ::-webkit-scrollbar 避免弹出原生带箭头滚动条） */
@@ -1736,8 +1757,8 @@ export function buildMainStylesText() {
         .acu-wrapper${R} .acu-layout-vertical .acu-card-grid {
             flex-direction: row !important;
             flex-wrap: wrap !important;
-            justify-content: flex-start !important;
-            padding-bottom: 6px;
+            justify-content: center !important;
+            padding-bottom: 12px;
         }
         .acu-wrapper${R} .acu-data-display.acu-manual-mode:not(.acu-layout-vertical) .acu-panel-content > .acu-card-grid {
             height: 100%;
@@ -1798,10 +1819,12 @@ export function buildMainStylesText() {
             border: 1px solid var(--acu-border) !important;
             border-radius: 8px !important;
             height: auto;
-            max-height: min(62vh, calc(var(--acu-panel-avail-h, calc(100dvh - 190px)) - 92px));
+            max-height: min(56vh, 520px, calc(var(--acu-panel-avail-h, calc(100dvh - 170px)) - 76px));
             overflow-y: auto;
             overflow-x: hidden;
             overscroll-behavior-y: contain;
+            touch-action: pan-x pan-y;
+            -webkit-overflow-scrolling: touch;
             display: flex !important;
             flex-direction: column !important;
             position: relative !important;
@@ -2988,12 +3011,15 @@ export function buildMainStylesText() {
             box-shadow: 0 8px 24px var(--acu-shadow) !important;
             z-index: 31100 !important;
             border-radius: 8px !important;
-            overflow: hidden;
-            min-width: 165px;
-            padding: 4px 0;
+            overflow-x: hidden;
+            overflow-y: auto;
+            max-height: min(76dvh, calc(100dvh - 16px));
+            -webkit-overflow-scrolling: touch;
+            min-width: 162px;
+            padding: 4px;
         }
         .acu-cell-menu${R} .acu-cell-menu-item {
-            padding: 9px 14px;
+            padding: 9px 12px;
             cursor: pointer;
             font-size: 13px;
             display: flex;
@@ -3001,15 +3027,22 @@ export function buildMainStylesText() {
             align-items: center;
             color: var(--acu-menu-text, var(--acu-text-main)) !important;
             font-weight: 500;
+            border-radius: 6px;
+            touch-action: manipulation;
+            user-select: none;
             transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
         }
         .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; opacity: 0.85; color: inherit !important; }
-        .acu-cell-menu${R} .acu-cell-menu-item:hover { background-color: var(--acu-table-hover); }
+        .acu-cell-menu${R} .acu-cell-menu-item:active { background-color: var(--acu-table-hover); }
         .acu-cell-menu${R} .acu-cell-menu-item.is-disabled { opacity: 0.45; cursor: not-allowed; }
         .acu-cell-menu${R} .acu-cell-menu-item.is-danger { color: var(--acu-error-text, #ff6b6b) !important; }
-        .acu-cell-menu${R} .acu-cell-menu-item.is-danger:hover { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
+        .acu-cell-menu${R} .acu-cell-menu-item.is-danger:active { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
         .acu-cell-menu${R} .acu-cell-menu-item.is-muted { color: var(--acu-text-sub) !important; }
-        .acu-cell-menu${R} .acu-cell-menu-sep { height: 1px; background: var(--acu-border); margin: 4px 0; opacity: 0.6; }
+        @media (hover: hover) and (pointer: fine) {
+            .acu-cell-menu${R} .acu-cell-menu-item:hover { background-color: var(--acu-table-hover); }
+            .acu-cell-menu${R} .acu-cell-menu-item.is-danger:hover { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
+        }
+        .acu-cell-menu${R} .acu-cell-menu-sep { height: 1px; background: var(--acu-border); margin: 4px 2px; opacity: 0.6; }
 
         /* ========== 遮罩、编辑弹窗、卡片预览与骰子风格设置面板 ========== */
         .acu-edit-overlay${R},
@@ -4823,16 +4856,18 @@ export function buildMainStylesText() {
         }
         .acu-edit-overlay${R} textarea.acu-edit-textarea {
             width: 100% !important;
-            min-height: 200px;
-            max-height: 55vh;
-            padding: 10px !important;
+            height: auto;
+            min-height: 44px;
+            max-height: min(48dvh, 360px);
+            padding: 10px 12px !important;
             border: 1px solid var(--acu-border) !important;
             background: var(--acu-input-bg) !important;
             color: var(--acu-text-main) !important;
             border-radius: 6px !important;
             resize: vertical;
-            font-size: 13.5px !important;
-            line-height: 1.5 !important;
+            font-size: 14px !important;
+            line-height: 1.55 !important;
+            overflow-y: auto !important;
         }
         .acu-edit-overlay${R} .acu-card-edit-field { margin-bottom: 11px; }
         .acu-edit-overlay${R} .acu-card-edit-label {
@@ -6337,24 +6372,70 @@ export function buildMainStylesText() {
             margin-top: 8px;
         }
 
-        /* ========== 平板与手机端响应式适配 ========== */
+        /* ========== 平板与手机端响应式适配（1:1 对齐骰子前端页面逻辑与参数表现） ========== */
         @media (max-width: 768px) {
             .acu-wrapper${R} .acu-nav-tabs-area {
-                grid-template-columns: var(--acu-mobile-nav-cols, repeat(auto-fill, minmax(96px, 1fr))) !important;
+                grid-template-columns: var(--acu-mobile-nav-cols, repeat(var(--acu-grid-cols, 3), minmax(0, 1fr))) !important;
             }
             .acu-wrapper${R} button.acu-nav-btn {
-                padding: 4px !important;
-                font-size: max(11px, calc(var(--acu-nav-font-size, 13px) - 1px)) !important;
+                padding: 4px 6px !important;
+                font-size: var(--acu-nav-font-size, 13px) !important;
+                touch-action: manipulation;
+            }
+            .acu-wrapper${R} button.acu-nav-btn:hover,
+            .acu-wrapper${R} button.acu-action-btn:hover {
+                transform: none !important;
+            }
+            /* 对齐骰子前端 .acu-has-visible-panel：移动端展开数据面板时，导航栏限高内部纵向滚动并锚定功能区，将主体空间完整还给数据面板 */
+            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) {
+                display: flex !important;
+                flex-direction: column !important;
+                align-items: stretch !important;
+                max-height: clamp(152px, 28dvh, 196px) !important;
+                overflow: hidden !important;
+                overscroll-behavior: contain;
+            }
+            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-tabs-area {
+                flex: 1 1 auto !important;
+                min-height: 0 !important;
+                align-content: start !important;
+                overflow-x: hidden !important;
+                overflow-y: auto !important;
+                overscroll-behavior-y: contain;
+                -webkit-overflow-scrolling: touch;
+                scrollbar-width: none !important;
+            }
+            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-separator,
+            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-actions-area {
+                flex: 0 0 auto !important;
+            }
+            .acu-wrapper${R} .acu-data-card,
+            .acu-preview-overlay${R} .acu-data-card {
+                box-shadow: none !important;
+            }
+            .acu-wrapper${R} .acu-data-card:hover,
+            .acu-preview-overlay${R} .acu-data-card:hover {
+                transform: none !important;
+                box-shadow: none !important;
+            }
+            .acu-wrapper${R} .acu-panel-header button.acu-view-btn,
+            .acu-wrapper${R} .acu-panel-header button.acu-close-btn,
+            .acu-wrapper${R} .acu-panel-header .acu-height-control {
+                width: 34px !important;
+                height: 34px !important;
+                min-width: 34px !important;
+                min-height: 34px !important;
+                flex: 0 0 34px !important;
             }
             ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
                 column-count: 1 !important;
                 column-width: auto !important;
             }
             .acu-wrapper${R} input.acu-search-input {
-                width: 96px !important;
+                width: 108px !important;
             }
             .acu-wrapper${R} input.acu-search-input:focus {
-                width: 130px !important;
+                width: 136px !important;
             }
             .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog {
                 width: 96vw !important;
@@ -6414,14 +6495,14 @@ export function buildMainStylesText() {
             }
         }
 
-        /* 手机端全屏设置工作区、面板顶栏双行防挤压与触控适配（≤640px） */
+        /* 手机端全屏设置工作区、紧凑顶栏与触控适配（≤640px） */
         @media (max-width: 640px) {
             .acu-wrapper${R} .acu-panel-header {
                 flex-wrap: wrap !important;
                 align-items: center !important;
-                row-gap: 6px !important;
+                row-gap: 5px !important;
                 column-gap: 6px !important;
-                padding: 8px 10px !important;
+                padding: 7px 10px !important;
             }
             .acu-wrapper${R} .acu-panel-title {
                 order: 1 !important;
@@ -6438,14 +6519,23 @@ export function buildMainStylesText() {
                 margin-left: auto !important;
                 padding-left: 0 !important;
                 border-left: none !important;
+                gap: 4px !important;
             }
             .acu-wrapper${R} .acu-table-action-set {
                 order: 3 !important;
                 flex: 1 0 100% !important;
                 width: 100% !important;
                 justify-content: flex-start !important;
-                padding-top: 5px !important;
-                border-top: 1px solid color-mix(in srgb, var(--acu-border) 55%, transparent) !important;
+                gap: 4px !important;
+                padding-top: 4px !important;
+                border-top: 1px solid color-mix(in srgb, var(--acu-border) 48%, transparent) !important;
+            }
+            .acu-wrapper${R} .acu-table-action-set button.acu-view-btn {
+                width: 32px !important;
+                height: 32px !important;
+                min-width: 32px !important;
+                min-height: 32px !important;
+                flex: 0 0 32px !important;
             }
             .acu-wrapper${R} .acu-table-action-set .acu-search-wrapper {
                 flex: 1 1 auto !important;
@@ -6455,6 +6545,10 @@ export function buildMainStylesText() {
             .acu-wrapper${R} .acu-table-action-set input.acu-search-input:focus {
                 width: 100% !important;
                 max-width: none !important;
+                height: 30px !important;
+            }
+            .acu-wrapper${R} .acu-panel-content {
+                padding: 10px 12px !important;
             }
             .acu-wrapper${R} .acu-dash-kv-grid {
                 grid-template-columns: 1fr !important;
@@ -6463,7 +6557,19 @@ export function buildMainStylesText() {
                 grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
             }
             .acu-edit-overlay${R} {
+                padding: 12px !important;
+            }
+            .acu-edit-overlay${R}:has(.acu-settings-dialog, .acu-theme-studio-dialog, .acu-spec-editor-dialog, .acu-icon-manager-dialog, .acu-regex-manager-dialog, .acu-debug-console-dialog) {
                 padding: 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-edit-dialog {
+                width: min(94vw, 500px);
+                max-height: min(82dvh, calc(100dvh - 24px));
+            }
+            .acu-edit-overlay${R} textarea.acu-edit-textarea {
+                min-height: 42px;
+                max-height: min(36dvh, 220px);
+                font-size: 14px !important;
             }
             .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog,
             .acu-edit-overlay${R} .acu-edit-dialog.acu-theme-studio-dialog,
@@ -6642,12 +6748,17 @@ export function buildMainStylesText() {
             .acu-edit-overlay${R} .acu-spec-icon-grid {
                 grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)) !important;
             }
-            /* 手机端表格卡片、特化视图、仪表盘与更新审核全量防溢出适配 */
+            /* 手机端表格卡片忠实遵循用户 cardWidth 参数（仅在超出视口宽时温和限宽防溢出），特化网格与审核面板保持自适应 */
             .acu-wrapper${R} .acu-data-card {
-                flex: 0 0 min(86vw, var(--acu-card-width, 280px)) !important;
-                width: min(86vw, var(--acu-card-width, 280px)) !important;
+                flex: 0 0 min(calc(100vw - 32px), var(--acu-card-width, 280px)) !important;
+                width: min(calc(100vw - 32px), var(--acu-card-width, 280px)) !important;
             }
-            .acu-wrapper${R} .acu-layout-vertical .acu-data-card,
+            .acu-wrapper${R} .acu-layout-vertical .acu-data-card {
+                flex: 0 0 min(100%, var(--acu-card-width, 280px)) !important;
+                width: min(100%, var(--acu-card-width, 280px)) !important;
+                min-width: 0 !important;
+                max-width: 100% !important;
+            }
             .acu-wrapper${R} .acu-spec-arrange-grid > .acu-data-card,
             .acu-wrapper${R} .acu-spec-arrange-full > .acu-data-card,
             .acu-wrapper${R} .acu-spec-catalog-grid > .acu-data-card {
