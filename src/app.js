@@ -107,6 +107,9 @@ export function createVisualizerApp() {
         isCollapsed: getUiCollapsed(),
         isEditingOrder: false,
         isDashEditing: false,
+        dashActiveTabs: {},
+        dashSearchTerm: '',
+        isComposingDashSearch: false,
         isMultiSelectMode: false,
         isFillBusy: false,
         manualCallPending: false,
@@ -168,6 +171,8 @@ export function createVisualizerApp() {
         state.pendingDeletes.clear();
         state.isMultiSelectMode = false;
         state.isDashEditing = false;
+        state.dashActiveTabs = {};
+        state.dashSearchTerm = '';
         state.searchTerm = '';
         state.currentPage = 1;
         state.panelScrollTop = 0;
@@ -314,6 +319,8 @@ export function createVisualizerApp() {
                 config,
                 isEditing: state.isDashEditing,
                 diffMap: state.diffMap,
+                activeTabs: state.dashActiveTabs,
+                searchTerm: state.dashSearchTerm,
             }));
         } else if (state.regularTables[activeTab]) {
             $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
@@ -376,6 +383,8 @@ export function createVisualizerApp() {
                     config,
                     isEditing: state.isDashEditing,
                     diffMap: state.diffMap,
+                    activeTabs: state.dashActiveTabs,
+                    searchTerm: state.dashSearchTerm,
                 });
             } else if (currentTabName && state.regularTables[currentTabName]) {
                 panelHtml = renderTablePanelHtml(state.regularTables[currentTabName], state, config);
@@ -448,6 +457,7 @@ export function createVisualizerApp() {
                     config,
                     isEditing: state.isDashEditing,
                     diffMap: state.diffMap,
+                    activeTabs: state.dashActiveTabs,
                 });
                 mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, { isEditing: state.isDashEditing });
             } else {
@@ -482,6 +492,7 @@ export function createVisualizerApp() {
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
         state.isMultiSelectMode = false;
         state.isDashEditing = false;
+        state.dashSearchTerm = '';
         state.pendingDeletes.clear();
         state.searchTerm = '';
         state.currentPage = 1;
@@ -498,6 +509,7 @@ export function createVisualizerApp() {
         if (!$) return;
         state.isMultiSelectMode = false;
         state.isDashEditing = false;
+        state.dashSearchTerm = '';
         state.pendingDeletes.clear();
         state.currentPage = 1;
         state.searchTerm = '';
@@ -509,12 +521,15 @@ export function createVisualizerApp() {
         const customH = heights[tableName];
 
         if (tableName === TAB_DASHBOARD) {
+            state.dashSearchTerm = '';
             $area.html(renderDashboardHtml(state.regularTables, {
                 isEmbedded: false,
                 orderedNames: state.regularOrderedNames,
                 config,
                 isEditing: state.isDashEditing,
                 diffMap: state.diffMap,
+                activeTabs: state.dashActiveTabs,
+                searchTerm: state.dashSearchTerm,
             }));
         } else if (state.regularTables[tableName]) {
             state.isDashEditing = false;
@@ -726,6 +741,25 @@ export function createVisualizerApp() {
         } else {
             $oldFooter.remove();
         }
+    }, 120);
+
+    const debouncedDashSearchUpdate = debounce(() => {
+        const $ = getJQ();
+        if (!$) return;
+        const activeTab = getActiveTabState();
+        if (activeTab !== TAB_DASHBOARD) return;
+        const config = getConfig();
+        const fullHtml = renderDashboardHtml(state.regularTables, {
+            isEmbedded: false,
+            orderedNames: state.regularOrderedNames,
+            config,
+            isEditing: state.isDashEditing,
+            diffMap: state.diffMap,
+            activeTabs: state.dashActiveTabs,
+            searchTerm: state.dashSearchTerm,
+        });
+        const $temp = $('<div>').html(fullHtml);
+        $('#acu-data-area').find('.acu-panel-content').html($temp.find('.acu-panel-content').html());
     }, 120);
 
     const openSettingsSafely = () => {
@@ -1106,10 +1140,26 @@ export function createVisualizerApp() {
             showToast('info', '已重置面板为自适应高度');
         });
 
+        // 仪表盘实时筛选（IME 安全）
+        $body.on(`compositionstart${EVENT_NS}`, `${rootSel} #acu-dash-search-input`, () => {
+            state.isComposingDashSearch = true;
+        });
+        $body.on(`compositionend${EVENT_NS}`, `${rootSel} #acu-dash-search-input`, function () {
+            state.isComposingDashSearch = false;
+            state.dashSearchTerm = String($(this).val() || '');
+            debouncedDashSearchUpdate();
+        });
+        $body.on(`input${EVENT_NS}`, `${rootSel} #acu-dash-search-input`, function () {
+            if (state.isComposingDashSearch) return;
+            state.dashSearchTerm = String($(this).val() || '');
+            debouncedDashSearchUpdate();
+        });
+
         // 仪表盘交互：编辑卡槽、重置布局、卡槽标签页切换、跳转表格、条目预览、内嵌模式折叠
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} #acu-btn-dash-edit`, function (e) {
             e.stopPropagation();
             state.isDashEditing = !state.isDashEditing;
+            if (state.isDashEditing) state.dashSearchTerm = '';
             const cfg = getConfig();
             if (cfg.dashboardPosition === 'embedded') {
                 renderInterface(false);
@@ -1121,6 +1171,8 @@ export function createVisualizerApp() {
             e.stopPropagation();
             saveDashConfig({});
             state.isDashEditing = false;
+            state.dashActiveTabs = {};
+            state.dashSearchTerm = '';
             showToast('info', '已恢复仪表盘自动布局');
             renderInterface(false);
         });
@@ -1135,7 +1187,12 @@ export function createVisualizerApp() {
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-btn`, function (e) {
             e.stopPropagation();
             const targetId = $(this).attr('data-target');
+            const groupId = $(this).attr('data-group');
+            const slotId = $(this).attr('data-slot');
             if (!targetId) return;
+            if (groupId && slotId) {
+                state.dashActiveTabs[groupId] = slotId;
+            }
             const $card = $(this).closest('.acu-dash-slot-card');
             $card.find('.acu-dash-tab-item, .acu-dash-tab-btn').removeClass('active');
             $(this).addClass('active').closest('.acu-dash-tab-item').addClass('active');
@@ -1218,6 +1275,7 @@ export function createVisualizerApp() {
                 config,
                 isEditing: state.isDashEditing,
                 diffMap: state.diffMap,
+                activeTabs: state.dashActiveTabs,
             });
             mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, { isEditing: state.isDashEditing });
         }
@@ -1272,6 +1330,7 @@ export function createVisualizerApp() {
         }
         stopFillWatcher();
         debouncedSearchUpdate.cancel();
+        debouncedDashSearchUpdate.cancel();
         onChatChildrenChanged.cancel();
 
         if (chatObserver) {

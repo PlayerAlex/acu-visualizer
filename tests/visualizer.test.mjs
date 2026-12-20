@@ -321,8 +321,36 @@ test('通用三列卡槽仪表盘: 零模板特化，对任意表名自动按单
     assert.ok(html.includes('acu-dash-capsule-grid'), '多行表应自动采用条目总览 (capsule)');
     assert.ok(html.includes('林越') && html.includes('苏岚'), '多行表应展示条目胶囊');
     assert.ok(html.includes('acu-highlight-changed') && html.includes('acu-dash-item-changed'), '仪表盘内应实时同步高亮变更项');
+    assert.ok(html.includes('acu-dash-diff-dot'), '含变更的卡槽标题应显示更新红点/高亮圆点');
+    assert.ok(html.includes('acu-dash-search-input'), '仪表盘顶栏应内置即时搜索框');
     assert.equal(html.includes('启动跃迁'), false, '特化的选项表不应重复塞入自动卡槽');
     assert.ok(html.includes('acu-btn-dash-edit'), '顶栏应提供自定义卡槽编辑按钮');
+
+    // 验证仪表盘即时搜索过滤（按关键词精准定位，不匹配卡片自动隐藏）
+    const searchedHtml = renderDashboardHtml(tablesByName, {
+        isEmbedded: false,
+        orderedNames,
+        config: DEFAULT_CONFIG,
+        dashConfig: {},
+        searchTerm: '苏岚',
+    });
+    assert.ok(searchedHtml.includes('苏岚'), '搜索应保留匹配条目');
+    assert.equal(searchedHtml.includes('林越'), false, '搜索应过滤未匹配条目');
+    assert.equal(searchedHtml.includes('晨星号'), false, '搜索应隐藏无匹配内容的卡槽卡片');
+
+    // 验证组内标签页记忆状态 (activeTabs)
+    const tabbedHtml = renderDashboardHtml(tablesByName, {
+        isEmbedded: false,
+        orderedNames,
+        config: DEFAULT_CONFIG,
+        dashConfig: {
+            slot_1_1: { isEmpty: false, title: '主表A', tableName: '船舰状态', rule: 'kv' },
+            slot_1_2: { isEmpty: false, title: '副表B', tableName: '船员名册', rule: 'capsule', capCol: 1 },
+        },
+        activeTabs: { grp_1: 'slot_1_2' },
+    });
+    assert.ok(tabbedHtml.includes('id="grp_1-slot_1_2"'), '应渲染第二标签页');
+    assert.ok(tabbedHtml.includes('class="acu-dash-tab-pane active" id="grp_1-slot_1_2"'), '重渲染后应保持用户记忆的激活标签页');
 
     // 验证自定义卡槽配置生效
     const customHtml = renderDashboardHtml(tablesByName, {

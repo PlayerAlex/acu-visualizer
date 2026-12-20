@@ -1237,6 +1237,18 @@ export function buildMainStylesText() {
         ${R} .acu-dash-slot-card:hover {
             border-color: color-mix(in srgb, var(--acu-accent) 55%, var(--acu-border)) !important;
         }
+        ${R} .acu-dash-slot-card.is-editing {
+            border-style: dashed !important;
+            border-color: var(--acu-accent) !important;
+        }
+        ${R} .acu-dash-diff-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--acu-highlight);
+            box-shadow: 0 0 6px var(--acu-highlight);
+            flex-shrink: 0;
+        }
         ${R} .acu-dash-tab-header {
             display: flex !important;
             align-items: stretch !important;
@@ -1311,6 +1323,12 @@ export function buildMainStylesText() {
         ${R} .acu-dash-tab-item.active .acu-dash-tab-count {
             color: var(--acu-accent);
         }
+        ${R} .acu-dash-tab-item:not(.active) .acu-dash-tab-jump {
+            opacity: 0.45;
+        }
+        ${R} .acu-dash-tab-item:hover .acu-dash-tab-jump {
+            opacity: 1;
+        }
         ${R} button.acu-dash-tab-jump,
         ${R} button.acu-slot-edit-mini {
             width: 24px !important;
@@ -1341,6 +1359,9 @@ export function buildMainStylesText() {
             max-height: 215px;
             overflow-y: auto;
             overscroll-behavior: contain;
+        }
+        .acu-wrapper${R} .acu-data-display.acu-manual-mode .acu-dash-tab-body {
+            max-height: none;
         }
         ${R} .acu-dash-tab-pane {
             display: none !important;

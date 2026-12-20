@@ -3334,6 +3334,18 @@
             ${R} .acu-dash-slot-card:hover {
                 border-color: color-mix(in srgb, var(--acu-accent) 55%, var(--acu-border)) !important;
             }
+            ${R} .acu-dash-slot-card.is-editing {
+                border-style: dashed !important;
+                border-color: var(--acu-accent) !important;
+            }
+            ${R} .acu-dash-diff-dot {
+                width: 6px;
+                height: 6px;
+                border-radius: 50%;
+                background: var(--acu-highlight);
+                box-shadow: 0 0 6px var(--acu-highlight);
+                flex-shrink: 0;
+            }
             ${R} .acu-dash-tab-header {
                 display: flex !important;
                 align-items: stretch !important;
@@ -3408,6 +3420,12 @@
             ${R} .acu-dash-tab-item.active .acu-dash-tab-count {
                 color: var(--acu-accent);
             }
+            ${R} .acu-dash-tab-item:not(.active) .acu-dash-tab-jump {
+                opacity: 0.45;
+            }
+            ${R} .acu-dash-tab-item:hover .acu-dash-tab-jump {
+                opacity: 1;
+            }
             ${R} button.acu-dash-tab-jump,
             ${R} button.acu-slot-edit-mini {
                 width: 24px !important;
@@ -3438,6 +3456,9 @@
                 max-height: 215px;
                 overflow-y: auto;
                 overscroll-behavior: contain;
+            }
+            .acu-wrapper${R} .acu-data-display.acu-manual-mode .acu-dash-tab-body {
+                max-height: none;
             }
             ${R} .acu-dash-tab-pane {
                 display: none !important;
@@ -4470,9 +4491,8 @@
     /**
      * 通用三列卡槽仪表盘（零模板特化，适用于任意 SillyTavern 数据库表格模板）：
      * - 3 列 × 2 组（共 12 个可配置卡槽 slot_1_1 ~ slot_6_2），完整兼容 V13.50 acu_dash_config_v1 配置结构
-     * - 未自定义卡槽时，按当前数据库 orderNo 顺序动态取前 6 张非选项表自动排版（单行表自动卡片展示，多行表自动条目总览）
-     * - 点击顶栏编辑按钮可自由为任意卡槽绑定任意表、选择「卡片展示 / 表格总览」、自定义标题与显示列
-     * - 点击任意条目弹出骰子风格卡片预览，点击跳转图标直达对应数据表
+     * - 未自定义卡槽时，按当前数据库 orderNo 顺序动态取最多 12 张非选项表自动排版（单行表自动卡片展示，多行表自动条目总览）
+     * - 支持：仪表盘即时搜索过滤、组内双标签切换状态记忆、变更项高亮徽标、双击/编辑槽位自由绑定表与列、单槽直接跳转原表与预览完整卡片
      */
 
     const { ROOT_CLASS, TAB_DASHBOARD } = __require('./constants.js');
@@ -4533,7 +4553,7 @@
     /**
      * 解析当前生效的 12 槽位配置：
      * - 若用户已在 acu_dash_config_v1 配置任意槽位，严格按用户自定义渲染
-     * - 若用户未自定义，则动态按当前数据库表序选取前 6 张非选项表（不写入模板硬编码缓存，切模板自动适配）
+     * - 若用户未自定义，则动态按当前数据库表序选取最多 12 张非选项表（不写入模板硬编码缓存，切模板自动适配）
      */
     function resolveEffectiveDashSlots(tablesByName, orderedNames = null, config = null, savedDashConfig = null) {
         const tables = tablesByName || {};
@@ -4589,9 +4609,18 @@
         return false;
     }
 
-    function renderKvSlotContent(table, slotCfg, diffMap, config) {
+    function countTableChanges(table, diffMap, config) {
+        if (!table || !config?.highlightNew || !diffMap || diffMap.size === 0) return 0;
+        let count = 0;
+        for (const row of table.rows || []) {
+            if (isRowHighlighted(table, row, diffMap, config)) count++;
+        }
+        return count;
+    }
+
+    function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm) {
         if (!table || !table.rows || table.rows.length === 0) {
-            return '<div class="acu-empty-hint">暂无数据</div>';
+            return { html: '<div class="acu-empty-hint">暂无数据</div>', matchCount: 0 };
         }
 
         const headers = table.headers || [];
@@ -4616,6 +4645,9 @@
             const val = normalizeCellValue(targetRow.cells[cIdx]).trim();
             if (!val || val === 'auto_merged') continue;
             const label = normalizeCellValue(headers[cIdx]).trim() || `列${cIdx}`;
+            if (searchTerm && !label.toLowerCase().includes(searchTerm) && !val.toLowerCase().includes(searchTerm)) {
+                continue;
+            }
             const changed = Boolean(
                 config?.highlightNew && (isRowNew || diffMap?.has(`${table.key}::cell::${targetRow.rowId}::${cIdx}`))
             );
@@ -4628,14 +4660,17 @@
         }
 
         if (rowsHtml.length === 0) {
-            return '<div class="acu-empty-hint">暂无可展示字段</div>';
+            return {
+                html: `<div class="acu-empty-hint">${searchTerm ? '无匹配字段' : '暂无可展示字段'}</div>`,
+                matchCount: 0,
+            };
         }
-        return `<div class="acu-dash-kv-list">${rowsHtml.join('')}</div>`;
+        return { html: `<div class="acu-dash-kv-list">${rowsHtml.join('')}</div>`, matchCount: rowsHtml.length };
     }
 
-    function renderCapsuleSlotContent(table, slotCfg, diffMap, config) {
+    function renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm) {
         if (!table || !table.rows || table.rows.length === 0) {
-            return '<div class="acu-empty-hint">暂无数据</div>';
+            return { html: '<div class="acu-empty-hint">暂无数据</div>', matchCount: 0 };
         }
 
         const fallbackCol = table.visibleColIndices[0] || 1;
@@ -4643,6 +4678,7 @@
         const targetColIdx = Number.isInteger(rawCapCol) && rawCapCol > 0 && rawCapCol < (table.headers?.length || 0)
             ? rawCapCol
             : fallbackCol;
+        const subColIdx = table.visibleColIndices.find(c => c !== targetColIdx) || -1;
         const capCols = Number(slotCfg.capCols) || 0;
         const gridStyle = capCols > 0 ? `grid-template-columns: repeat(${capCols}, minmax(0, 1fr));` : '';
         const iconClass = getIconForTableName(table.name);
@@ -4652,13 +4688,22 @@
         for (const row of table.rows) {
             const val = normalizeCellValue(row.cells[targetColIdx]).trim();
             if (!val || val === 'auto_merged') continue;
+            const subRaw = subColIdx > 0 ? normalizeCellValue(row.cells[subColIdx]).trim() : '';
+            const subVal = subRaw && subRaw !== 'auto_merged' ? subRaw : '';
+            if (searchTerm) {
+                const hit = table.visibleColIndices.some(cIdx =>
+                    normalizeCellValue(row.cells[cIdx]).toLowerCase().includes(searchTerm)
+                );
+                if (!hit) continue;
+            }
             const changed = isRowHighlighted(table, row, diffMap, config);
+            const tooltip = subVal ? `${val} · ${subVal}` : val;
             itemsHtml.push(`
                 <div class="acu-dash-capsule-item acu-dash-clickable acu-dash-preview-trigger ${changed ? 'acu-dash-item-changed' : ''}"
                      data-tname="${escapeAttr(table.name)}"
                      data-row="${row.dataRowIdx}"
                      data-col="${targetColIdx}"
-                     title="${escapeAttr(val)}">
+                     title="${escapeAttr(tooltip)}">
                     ${showIcon ? `<i class="fa-solid ${escapeAttr(iconClass)}"></i>` : ''}
                     <span>${escapeHtml(val)}</span>
                 </div>
@@ -4666,54 +4711,91 @@
         }
 
         if (itemsHtml.length === 0) {
-            return '<div class="acu-empty-hint">暂无条目</div>';
+            return {
+                html: `<div class="acu-empty-hint">${searchTerm ? '无匹配条目' : '暂无条目'}</div>`,
+                matchCount: 0,
+            };
         }
-        return `<div class="acu-dash-capsule-grid" ${gridStyle ? `style="${gridStyle}"` : ''}>${itemsHtml.join('')}</div>`;
+        return {
+            html: `<div class="acu-dash-capsule-grid" ${gridStyle ? `style="${gridStyle}"` : ''}>${itemsHtml.join('')}</div>`,
+            matchCount: itemsHtml.length,
+        };
     }
 
-    function renderSlotBody(slotId, slotCfg, tables, diffMap, config) {
+    function renderSlotBody(slotId, slotCfg, tables, diffMap, config, searchTerm) {
         if (!slotCfg || slotCfg.isEmpty) {
-            return `
-                <div class="acu-dash-empty-slot">
-                    <button type="button" class="acu-slot-setting-btn acu-slot-add-btn" data-slot="${escapeAttr(slotId)}" title="配置此卡槽">
-                        <i class="fa-solid fa-plus"></i>
-                    </button>
-                </div>
-            `;
+            return {
+                html: `
+                    <div class="acu-dash-empty-slot">
+                        <button type="button" class="acu-slot-setting-btn acu-slot-add-btn" data-slot="${escapeAttr(slotId)}" title="配置此卡槽">
+                            <i class="fa-solid fa-plus"></i>
+                        </button>
+                    </div>
+                `,
+                matchCount: 0,
+            };
         }
         const table = resolveTableBySlot(tables, slotCfg);
         if (!table) {
             const missingName = String(slotCfg.tableName || slotCfg.text || '').trim();
-            return `<div class="acu-empty-hint">未找到表格${missingName ? `：${escapeHtml(missingName)}` : ''}</div>`;
+            return {
+                html: `<div class="acu-empty-hint">未找到表格${missingName ? `：${escapeHtml(missingName)}` : ''}</div>`,
+                matchCount: 0,
+            };
         }
         if (slotCfg.rule === 'kv') {
-            return renderKvSlotContent(table, slotCfg, diffMap, config);
+            return renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm);
         }
-        return renderCapsuleSlotContent(table, slotCfg, diffMap, config);
+        return renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm);
     }
 
-    function renderGroupCard(group, slots, tables, isEditing, diffMap, config) {
+    function renderGroupCard(group, slots, tables, isEditing, diffMap, config, activeTabsMap, searchTerm) {
         const visibleIds = isEditing
             ? group.slotIds
             : group.slotIds.filter(id => slots[id] && !slots[id].isEmpty);
 
         if (visibleIds.length === 0) return '';
 
-        const tabsHtml = visibleIds.map((sid, idx) => {
+        const renderedSlots = visibleIds.map(sid => {
             const cfg = slots[sid] || { isEmpty: true };
             const table = cfg.isEmpty ? null : resolveTableBySlot(tables, cfg);
+            const body = renderSlotBody(sid, cfg, tables, diffMap, config, searchTerm);
+            const changeCount = !cfg.isEmpty && table ? countTableChanges(table, diffMap, config) : 0;
+            return { sid, cfg, table, body, changeCount };
+        });
+
+        if (searchTerm && !isEditing) {
+            const anyMatch = renderedSlots.some(s =>
+                s.body.matchCount > 0 || String(s.cfg.title || s.table?.name || '').toLowerCase().includes(searchTerm)
+            );
+            if (!anyMatch) return '';
+        }
+
+        const savedActiveSlotId = activeTabsMap && activeTabsMap[group.groupId];
+        let activeSlotId = visibleIds.includes(savedActiveSlotId) ? savedActiveSlotId : visibleIds[0];
+        if (searchTerm && !isEditing) {
+            const firstHit = renderedSlots.find(s => s.body.matchCount > 0);
+            if (firstHit) activeSlotId = firstHit.sid;
+        }
+
+        const tabsHtml = renderedSlots.map(({ sid, cfg, table, body, changeCount }) => {
             const title = cfg.isEmpty ? '空槽位' : (cfg.title || (table ? trimTableSuffix(table.name) : '未命名'));
             const tabId = `${group.groupId}-${sid}`;
-            const activeCls = idx === 0 ? 'active' : '';
+            const activeCls = sid === activeSlotId ? 'active' : '';
+            const countNum = searchTerm && !cfg.isEmpty && table && cfg.rule !== 'kv'
+                ? body.matchCount
+                : (table ? table.rows.length : 0);
             const countBadge = (!cfg.isEmpty && table && cfg.rule !== 'kv')
-                ? `<span class="acu-dash-tab-count">${table.rows.length}</span>`
+                ? `<span class="acu-dash-tab-count">${countNum}</span>`
                 : '';
+            const diffDot = changeCount > 0 ? '<span class="acu-dash-diff-dot" title="本轮有更新"></span>' : '';
 
             return `
                 <div class="acu-dash-tab-item ${activeCls}">
-                    <button type="button" class="acu-dash-tab-btn ${activeCls}" data-target="${escapeAttr(tabId)}" title="${escapeAttr(title)}">
+                    <button type="button" class="acu-dash-tab-btn ${activeCls}" data-group="${escapeAttr(group.groupId)}" data-slot="${escapeAttr(sid)}" data-target="${escapeAttr(tabId)}" title="${escapeAttr(title)}">
                         ${table ? `<i class="fa-solid ${escapeAttr(getIconForTableName(table.name))}"></i>` : ''}
                         <span class="acu-dash-tab-label">${escapeHtml(title)}</span>
+                        ${diffDot}
                         ${countBadge}
                     </button>
                     ${(!isEditing && table) ? `
@@ -4730,32 +4812,45 @@
             `;
         }).join('');
 
-        const panesHtml = visibleIds.map((sid, idx) => {
+        const panesHtml = renderedSlots.map(({ sid, body }) => {
             const tabId = `${group.groupId}-${sid}`;
-            const activeCls = idx === 0 ? 'active' : '';
+            const activeCls = sid === activeSlotId ? 'active' : '';
             return `
                 <div class="acu-dash-tab-pane ${activeCls}" id="${escapeAttr(tabId)}">
-                    ${renderSlotBody(sid, slots[sid], tables, diffMap, config)}
+                    ${body.html}
                 </div>
             `;
         }).join('');
 
         return `
-            <div class="acu-dash-slot-card">
+            <div class="acu-dash-slot-card ${isEditing ? 'is-editing' : ''}" data-group="${escapeAttr(group.groupId)}">
                 <div class="acu-dash-tab-header">${tabsHtml}</div>
                 <div class="acu-dash-tab-body">${panesHtml}</div>
             </div>
         `;
     }
 
-    function renderDashboardHtml(tablesByName, { isEmbedded = false, orderedNames = null, config = null, isEditing = false, dashConfig = null, diffMap = null } = {}) {
+    function renderDashboardHtml(
+        tablesByName,
+        {
+            isEmbedded = false,
+            orderedNames = null,
+            config = null,
+            isEditing = false,
+            dashConfig = null,
+            diffMap = null,
+            activeTabs = null,
+            searchTerm = '',
+        } = {}
+    ) {
         const tables = tablesByName || {};
         const { slots, isAutoGenerated } = resolveEffectiveDashSlots(tables, orderedNames, config, dashConfig);
+        const normalizedSearch = String(searchTerm || '').trim().toLowerCase();
 
         const renderedCols = [];
         for (const col of DASHBOARD_COLUMNS) {
             const groupsHtml = col.groups
-                .map(g => renderGroupCard(g, slots, tables, isEditing, diffMap, config))
+                .map(g => renderGroupCard(g, slots, tables, isEditing, diffMap, config, activeTabs, normalizedSearch))
                 .filter(Boolean)
                 .join('');
             if (groupsHtml) {
@@ -4768,8 +4863,8 @@
             ? `<div class="acu-dash-grid" style="grid-template-columns: repeat(${colCount}, minmax(0, 1fr));">${renderedCols.join('')}</div>`
             : `
                 <div class="acu-empty-state">
-                    <i class="fa-regular fa-folder-open"></i>
-                    <span>暂无可展示的表格数据</span>
+                    <i class="fa-solid ${normalizedSearch ? 'fa-magnifying-glass' : 'fa-folder-open'}"></i>
+                    <span>${normalizedSearch ? `未找到匹配 “${escapeHtml(searchTerm)}” 的条目` : '暂无可展示的表格数据'}</span>
                 </div>
             `;
 
@@ -4793,18 +4888,27 @@
                     </div>
                     <div class="acu-title-sub">${escapeHtml(subText)}</div>
                 </div>
-                <div class="acu-header-actions">
+                <div class="acu-header-actions acu-table-header-actions">
                     <div class="acu-table-action-set">
+                        ${!isEditing ? `
+                            <div class="acu-search-wrapper">
+                                <i class="fa-solid fa-search acu-search-icon"></i>
+                                <input type="text" class="acu-search-input" id="acu-dash-search-input" placeholder="筛选仪表盘..." value="${escapeAttr(searchTerm || '')}" />
+                            </div>
+                        ` : ''}
                         ${isEditing ? `
                             <button type="button" class="acu-view-btn" id="acu-btn-dash-reset" title="重置为自动布局">
                                 <i class="fa-solid fa-rotate-left"></i>
                             </button>
                         ` : ''}
-                        <button type="button" class="acu-view-btn ${isEditing ? 'active' : ''}" id="acu-btn-dash-edit" title="${isEditing ? '退出布局编辑' : '自定义仪表盘卡槽'}">
+                        <button type="button" class="acu-view-btn ${isEditing ? 'active' : ''}" id="acu-btn-dash-edit" title="${isEditing ? '完成布局编辑' : '自定义仪表盘卡槽'}">
                             <i class="fa-solid ${isEditing ? 'fa-check' : 'fa-pen-to-square'}"></i>
                         </button>
                     </div>
                     <div class="acu-panel-control-set">
+                        <button type="button" class="acu-view-btn" id="acu-btn-refresh" title="刷新数据">
+                            <i class="fa-solid fa-sync-alt"></i>
+                        </button>
                         <div class="acu-height-control">
                             <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${TAB_DASHBOARD}" title="拖动调整高度 (双击顶栏重置)"></i>
                         </div>
@@ -6828,6 +6932,9 @@
             isCollapsed: getUiCollapsed(),
             isEditingOrder: false,
             isDashEditing: false,
+            dashActiveTabs: {},
+            dashSearchTerm: '',
+            isComposingDashSearch: false,
             isMultiSelectMode: false,
             isFillBusy: false,
             manualCallPending: false,
@@ -6889,6 +6996,8 @@
             state.pendingDeletes.clear();
             state.isMultiSelectMode = false;
             state.isDashEditing = false;
+            state.dashActiveTabs = {};
+            state.dashSearchTerm = '';
             state.searchTerm = '';
             state.currentPage = 1;
             state.panelScrollTop = 0;
@@ -7035,6 +7144,8 @@
                     config,
                     isEditing: state.isDashEditing,
                     diffMap: state.diffMap,
+                    activeTabs: state.dashActiveTabs,
+                    searchTerm: state.dashSearchTerm,
                 }));
             } else if (state.regularTables[activeTab]) {
                 $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
@@ -7097,6 +7208,8 @@
                         config,
                         isEditing: state.isDashEditing,
                         diffMap: state.diffMap,
+                        activeTabs: state.dashActiveTabs,
+                        searchTerm: state.dashSearchTerm,
                     });
                 } else if (currentTabName && state.regularTables[currentTabName]) {
                     panelHtml = renderTablePanelHtml(state.regularTables[currentTabName], state, config);
@@ -7169,6 +7282,7 @@
                         config,
                         isEditing: state.isDashEditing,
                         diffMap: state.diffMap,
+                        activeTabs: state.dashActiveTabs,
                     });
                     mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, { isEditing: state.isDashEditing });
                 } else {
@@ -7203,6 +7317,7 @@
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
             state.isMultiSelectMode = false;
             state.isDashEditing = false;
+            state.dashSearchTerm = '';
             state.pendingDeletes.clear();
             state.searchTerm = '';
             state.currentPage = 1;
@@ -7219,6 +7334,7 @@
             if (!$) return;
             state.isMultiSelectMode = false;
             state.isDashEditing = false;
+            state.dashSearchTerm = '';
             state.pendingDeletes.clear();
             state.currentPage = 1;
             state.searchTerm = '';
@@ -7230,12 +7346,15 @@
             const customH = heights[tableName];
 
             if (tableName === TAB_DASHBOARD) {
+                state.dashSearchTerm = '';
                 $area.html(renderDashboardHtml(state.regularTables, {
                     isEmbedded: false,
                     orderedNames: state.regularOrderedNames,
                     config,
                     isEditing: state.isDashEditing,
                     diffMap: state.diffMap,
+                    activeTabs: state.dashActiveTabs,
+                    searchTerm: state.dashSearchTerm,
                 }));
             } else if (state.regularTables[tableName]) {
                 state.isDashEditing = false;
@@ -7447,6 +7566,25 @@
             } else {
                 $oldFooter.remove();
             }
+        }, 120);
+
+        const debouncedDashSearchUpdate = debounce(() => {
+            const $ = getJQ();
+            if (!$) return;
+            const activeTab = getActiveTabState();
+            if (activeTab !== TAB_DASHBOARD) return;
+            const config = getConfig();
+            const fullHtml = renderDashboardHtml(state.regularTables, {
+                isEmbedded: false,
+                orderedNames: state.regularOrderedNames,
+                config,
+                isEditing: state.isDashEditing,
+                diffMap: state.diffMap,
+                activeTabs: state.dashActiveTabs,
+                searchTerm: state.dashSearchTerm,
+            });
+            const $temp = $('<div>').html(fullHtml);
+            $('#acu-data-area').find('.acu-panel-content').html($temp.find('.acu-panel-content').html());
         }, 120);
 
         const openSettingsSafely = () => {
@@ -7827,10 +7965,26 @@
                 showToast('info', '已重置面板为自适应高度');
             });
 
+            // 仪表盘实时筛选（IME 安全）
+            $body.on(`compositionstart${EVENT_NS}`, `${rootSel} #acu-dash-search-input`, () => {
+                state.isComposingDashSearch = true;
+            });
+            $body.on(`compositionend${EVENT_NS}`, `${rootSel} #acu-dash-search-input`, function () {
+                state.isComposingDashSearch = false;
+                state.dashSearchTerm = String($(this).val() || '');
+                debouncedDashSearchUpdate();
+            });
+            $body.on(`input${EVENT_NS}`, `${rootSel} #acu-dash-search-input`, function () {
+                if (state.isComposingDashSearch) return;
+                state.dashSearchTerm = String($(this).val() || '');
+                debouncedDashSearchUpdate();
+            });
+
             // 仪表盘交互：编辑卡槽、重置布局、卡槽标签页切换、跳转表格、条目预览、内嵌模式折叠
             $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} #acu-btn-dash-edit`, function (e) {
                 e.stopPropagation();
                 state.isDashEditing = !state.isDashEditing;
+                if (state.isDashEditing) state.dashSearchTerm = '';
                 const cfg = getConfig();
                 if (cfg.dashboardPosition === 'embedded') {
                     renderInterface(false);
@@ -7842,6 +7996,8 @@
                 e.stopPropagation();
                 saveDashConfig({});
                 state.isDashEditing = false;
+                state.dashActiveTabs = {};
+                state.dashSearchTerm = '';
                 showToast('info', '已恢复仪表盘自动布局');
                 renderInterface(false);
             });
@@ -7856,7 +8012,12 @@
             $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-btn`, function (e) {
                 e.stopPropagation();
                 const targetId = $(this).attr('data-target');
+                const groupId = $(this).attr('data-group');
+                const slotId = $(this).attr('data-slot');
                 if (!targetId) return;
+                if (groupId && slotId) {
+                    state.dashActiveTabs[groupId] = slotId;
+                }
                 const $card = $(this).closest('.acu-dash-slot-card');
                 $card.find('.acu-dash-tab-item, .acu-dash-tab-btn').removeClass('active');
                 $(this).addClass('active').closest('.acu-dash-tab-item').addClass('active');
@@ -7939,6 +8100,7 @@
                     config,
                     isEditing: state.isDashEditing,
                     diffMap: state.diffMap,
+                    activeTabs: state.dashActiveTabs,
                 });
                 mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, { isEditing: state.isDashEditing });
             }
@@ -7993,6 +8155,7 @@
             }
             stopFillWatcher();
             debouncedSearchUpdate.cancel();
+            debouncedDashSearchUpdate.cancel();
             onChatChildrenChanged.cancel();
 
             if (chatObserver) {
