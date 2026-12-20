@@ -283,7 +283,7 @@ function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRe
     const isRowNew = Boolean(config?.highlightNew && diffMap?.has(`${table.key}::row::${targetRow.rowId}`));
     const selfContext = { tableName: table.name, dataRowIdx: targetRow.dataRowIdx };
 
-    const items = [];
+    const rawCells = [];
     for (const cIdx of explicitCols) {
         const val = normalizeCellValue(targetRow.cells[cIdx]).trim();
         if (!val || val === 'auto_merged') continue;
@@ -305,13 +305,29 @@ function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRe
             config?.highlightNew && (isRowNew || diffMap?.has(`${table.key}::cell::${targetRow.rowId}::${cIdx}`))
         );
         const spanFull = rendered.isRichBlock || val.length > 16 || val.includes('\n');
-        items.push(`
-            <div class="acu-dash-kv-cell ${spanFull ? 'is-full' : ''} ${changed ? 'acu-highlight-changed' : ''} acu-dash-clickable acu-dash-preview-trigger" data-tname="${escapeAttr(table.name)}" data-row="${targetRow.dataRowIdx}">
-                <span class="acu-dash-kv-label" title="${escapeAttr(rendered.headerName)}">${escapeHtml(rendered.headerName)}</span>
-                <div class="acu-dash-kv-val ${rendered.isRichBlock ? 'acu-dash-kv-rich' : ''}">${rendered.contentHtml}</div>
-            </div>
-        `);
+        rawCells.push({ rendered, changed, spanFull });
     }
+
+    // 消除双列 KV 中夹在通栏行之间或末尾的孤立半格空白（奇数个连续短格的最后一格自动铺满通栏）
+    let halfRun = 0;
+    for (let i = 0; i < rawCells.length; i++) {
+        if (rawCells[i].spanFull) {
+            if (halfRun % 2 === 1 && i > 0) rawCells[i - 1].spanFull = true;
+            halfRun = 0;
+        } else {
+            halfRun++;
+        }
+    }
+    if (halfRun % 2 === 1 && rawCells.length > 0) {
+        rawCells[rawCells.length - 1].spanFull = true;
+    }
+
+    const items = rawCells.map(({ rendered, changed, spanFull }) => `
+        <div class="acu-dash-kv-cell ${spanFull ? 'is-full' : ''} ${changed ? 'acu-highlight-changed' : ''} acu-dash-clickable acu-dash-preview-trigger" data-tname="${escapeAttr(table.name)}" data-row="${targetRow.dataRowIdx}">
+            <span class="acu-dash-kv-label" title="${escapeAttr(rendered.headerName)}">${escapeHtml(rendered.headerName)}</span>
+            <div class="acu-dash-kv-val ${rendered.isRichBlock ? 'acu-dash-kv-rich' : ''}">${rendered.contentHtml}</div>
+        </div>
+    `);
 
     if (items.length === 0) {
         return {
@@ -505,12 +521,12 @@ export function renderDashboardHtml(
         ];
 
     const colGridStyle = savedCols === 1
-        ? 'grid-template-columns: minmax(0, 1fr);'
+        ? 'column-count: 1;'
         : (savedCols === 2
-            ? 'grid-template-columns: repeat(2, minmax(0, 1fr));'
+            ? 'column-count: 2;'
             : (savedCols === 3
-                ? 'grid-template-columns: repeat(3, minmax(0, 1fr));'
-                : 'grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));'));
+                ? 'column-count: 3;'
+                : 'column-width: 300px;'));
     const colModeCls = savedCols > 0 ? `acu-dash-cols-${savedCols}` : 'acu-dash-cols-auto';
     const flatCls = savedCols === 2 ? 'acu-dash-grid-flat' : '';
 

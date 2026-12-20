@@ -2005,7 +2005,7 @@ test('V14.81 新增能力: 选项面板位置、仪表盘删除槽位/清空/拖
         });
         assert.ok(editHtml.includes('acu-slot-delete-mini'), '仪表盘编辑态必须提供直接删除槽位按钮');
         assert.ok(editHtml.includes('acu-dash-edit-banner') && editHtml.includes('acu-btn-dash-clear-all'), '编辑态应提供清空全部与列数切换工具条');
-        assert.ok(editHtml.includes('acu-dash-grid-flat') && editHtml.includes('repeat(2, minmax(0, 1fr))'), '选择 2 列模式应采用扁平 2 列网格');
+        assert.ok(editHtml.includes('acu-dash-grid-flat') && editHtml.includes('column-count: 2'), '选择 2 列模式应采用紧凑 2 列瀑布流');
 
         // 清空全部后不回弹自动填充
         clearAllDashboardSlots();

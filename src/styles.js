@@ -1600,12 +1600,24 @@ export function buildMainStylesText() {
             overscroll-behavior: contain;
             -webkit-overflow-scrolling: touch;
         }
-        /* 横向布局默认显示高对比细横滚动条（压过全局隐藏规则，关闭「横向滚动条」时隐藏但仍支持滚轮/触摸左右滚） */
+        /* 横向布局默认显示无箭头的主题细横滚动条（Chrome 121+ 须设 scrollbar-width: auto 以启用自定义 ::-webkit-scrollbar 避免弹出原生带箭头滚动条） */
         .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-panel-content:not(.acu-panel-scroll-y):not(.acu-option-table-content),
         .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-changes-horizontal {
-            scrollbar-width: thin !important;
-            scrollbar-color: var(--acu-scrollbar-thumb) var(--acu-scrollbar-track) !important;
+            scrollbar-width: auto !important;
             padding-bottom: 12px !important;
+        }
+        @supports not selector(::-webkit-scrollbar) {
+            .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-panel-content:not(.acu-panel-scroll-y):not(.acu-option-table-content),
+            .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-changes-horizontal {
+                scrollbar-width: thin !important;
+                scrollbar-color: var(--acu-scrollbar-thumb) var(--acu-scrollbar-track) !important;
+            }
+        }
+        .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-panel-content:not(.acu-panel-scroll-y):not(.acu-option-table-content)::-webkit-scrollbar-button,
+        .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-changes-horizontal::-webkit-scrollbar-button {
+            display: none !important;
+            width: 0 !important;
+            height: 0 !important;
         }
         .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-panel-content:not(.acu-panel-scroll-y):not(.acu-option-table-content)::-webkit-scrollbar,
         .acu-wrapper${R}:not(.acu-hide-horizontal-scrollbar):not(.acu-layout-vertical) .acu-changes-horizontal::-webkit-scrollbar {
@@ -1823,7 +1835,7 @@ export function buildMainStylesText() {
             opacity: 0.9;
         }
 
-        /* 卡片内容区：List（单列）与 Grid（双列） */
+        /* 卡片内容区：List（单列）与 Grid（双列）；保持隐藏纵向滚动条，保留平滑滚轮与触摸滚动 */
         .acu-wrapper${R} .acu-card-body,
         .acu-preview-overlay${R} .acu-card-body {
             padding: 6px 12px 10px !important;
@@ -1835,18 +1847,6 @@ export function buildMainStylesText() {
             min-height: 0 !important;
             overflow-y: auto;
             overscroll-behavior-y: contain;
-            scrollbar-width: thin !important;
-            scrollbar-color: var(--acu-scrollbar-thumb) transparent !important;
-        }
-        .acu-wrapper${R} .acu-card-body::-webkit-scrollbar,
-        .acu-preview-overlay${R} .acu-card-body::-webkit-scrollbar {
-            display: block !important;
-            width: 4px !important;
-        }
-        .acu-wrapper${R} .acu-card-body::-webkit-scrollbar-thumb,
-        .acu-preview-overlay${R} .acu-card-body::-webkit-scrollbar-thumb {
-            background: color-mix(in srgb, var(--acu-scrollbar-thumb) 75%, transparent) !important;
-            border-radius: 2px !important;
         }
         .acu-wrapper${R} .acu-card-body > *,
         .acu-preview-overlay${R} .acu-card-body > * {
@@ -2215,22 +2215,12 @@ export function buildMainStylesText() {
             margin: 0 4px;
         }
 
-        /* ========== 全景 Bento 仪表盘（全页完整可见，零嵌套隐藏与零滚轮截留） ========== */
+        /* ========== 全景 Bento 仪表盘（全页完整可见，隐藏纵向滚动条但完整保留平滑滚轮） ========== */
         ${R} .acu-dashboard-content {
             padding: 12px 14px 18px !important;
             overflow-y: auto !important;
             overflow-x: hidden !important;
             font-size: var(--acu-font-size, 13px);
-            scrollbar-width: thin !important;
-            scrollbar-color: var(--acu-scrollbar-thumb) transparent !important;
-        }
-        ${R} .acu-dashboard-content::-webkit-scrollbar {
-            display: block !important;
-            width: 6px !important;
-        }
-        ${R} .acu-dashboard-content::-webkit-scrollbar-thumb {
-            background: var(--acu-scrollbar-thumb) !important;
-            border-radius: 3px !important;
         }
         ${R} .acu-dash-index-bar {
             display: flex !important;
@@ -2278,10 +2268,9 @@ export function buildMainStylesText() {
         }
         ${R} .acu-dash-grid,
         ${R} .acu-dash-bento-grid {
-            display: grid !important;
-            grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-            gap: 10px !important;
-            align-items: start;
+            display: block !important;
+            column-width: 300px;
+            column-gap: 10px !important;
         }
         ${R} .acu-dash-col {
             display: flex !important;
@@ -2295,9 +2284,14 @@ export function buildMainStylesText() {
             border: 1px solid var(--acu-border) !important;
             border-radius: 9px !important;
             overflow: hidden !important;
-            display: flex !important;
+            display: inline-flex !important;
             flex-direction: column !important;
+            width: 100% !important;
             min-width: 0 !important;
+            margin-bottom: 10px !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
+            vertical-align: top;
             transition: border-color var(--acu-motion-fast) var(--acu-ease-standard);
         }
         ${R} .acu-dash-slot-card:hover {
@@ -6204,8 +6198,10 @@ export function buildMainStylesText() {
                 padding: 4px !important;
                 font-size: max(11px, calc(var(--acu-nav-font-size, 13px) - 1px)) !important;
             }
-            ${R} .acu-dash-grid {
-                grid-template-columns: 1fr !important;
+            ${R} .acu-dash-grid,
+            ${R} .acu-dash-bento-grid {
+                column-count: 1 !important;
+                column-width: auto !important;
             }
             .acu-wrapper${R} input.acu-search-input {
                 width: 96px !important;
@@ -6233,20 +6229,9 @@ export function buildMainStylesText() {
                 -webkit-overflow-scrolling: touch !important;
                 border-right: none !important;
                 border-bottom: 1px solid var(--acu-border) !important;
-                padding: 8px 10px 10px !important;
+                padding: 8px 10px !important;
                 gap: 6px !important;
                 cursor: grab;
-                scrollbar-width: thin !important;
-                scrollbar-color: var(--acu-scrollbar-thumb) transparent !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-sidebar::-webkit-scrollbar {
-                display: block !important;
-                height: 5px !important;
-                width: 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-sidebar::-webkit-scrollbar-thumb {
-                background: var(--acu-scrollbar-thumb) !important;
-                border-radius: 3px !important;
             }
             .acu-edit-overlay${R} button.acu-settings-nav-item {
                 width: auto !important;
