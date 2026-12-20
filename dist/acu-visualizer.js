@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.31 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.32 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.31';
+    const SCRIPT_VERSION = '14.32';
     const CONFIG_VERSION = 5;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -66,6 +66,7 @@
         frontendPosition: 'bottom',
         dashboardPosition: 'panel',
         actionsBottomRight: false,
+        diceNavAligned: false,
         diceDisplayCompat: true,
         diceCharPreview: false,
         dbTheme: 'default',
@@ -3114,16 +3115,21 @@
                 border-color: var(--acu-accent) !important;
             }
 
-            /* 骰子前端式：操作按钮紧凑置于导航栏右下角 */
+            /* 兼容骰子前端导航：默认紧凑流式换行（fit-content 按钮 + 右下角 32×32 幽灵操作图标），可选等宽网格对齐 */
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) {
-                display: grid !important;
-                grid-template-columns: var(--acu-nav-cols, repeat(auto-fill, minmax(112px, 1fr))) !important;
-                gap: 5px !important;
+                display: flex !important;
+                flex-direction: row !important;
+                flex-wrap: wrap !important;
+                gap: 6px !important;
+                padding: 6px 10px !important;
+                justify-content: flex-start !important;
                 align-items: center !important;
+                height: auto !important;
             }
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-order-controls {
-                grid-column: 1 / -1 !important;
-                margin-bottom: 2px;
+                flex: 1 0 100% !important;
+                width: 100% !important;
+                margin: 0 0 4px 0 !important;
             }
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-tabs-area {
                 display: contents !important;
@@ -3131,14 +3137,31 @@
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-separator {
                 display: none !important;
             }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-nav-btn {
+                width: fit-content !important;
+                flex: 0 0 auto !important;
+                min-width: auto !important;
+                height: 32px !important;
+                min-height: 32px !important;
+                padding: 0 12px !important;
+                font-size: 13px !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-nav-btn span {
+                max-width: 200px;
+            }
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-actions-area {
-                grid-column: span 2 / -1 !important;
-                justify-self: end !important;
-                align-self: center !important;
+                display: flex !important;
+                flex: 0 0 auto !important;
                 width: auto !important;
-                justify-content: flex-end !important;
-                gap: 4px !important;
+                margin-left: auto !important;
+                margin-top: 0 !important;
+                margin-bottom: 0 !important;
                 padding: 0 !important;
+                gap: 4px !important;
+                justify-content: flex-end !important;
+                align-items: center !important;
+                background: transparent !important;
+                border: none !important;
             }
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn {
                 flex: 0 0 32px !important;
@@ -3150,18 +3173,46 @@
                 background: transparent !important;
                 border-color: transparent !important;
                 border-radius: 6px !important;
+                color: var(--acu-text-sub) !important;
                 font-size: 14px !important;
+                box-shadow: none !important;
             }
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn:hover {
                 background: var(--acu-btn-hover) !important;
                 color: var(--acu-text-main) !important;
-                border-color: var(--acu-border) !important;
+                border-color: transparent !important;
                 transform: translateY(-1px);
+                box-shadow: none !important;
             }
             .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn.acu-btn-busy {
                 background: var(--acu-btn-bg) !important;
                 color: var(--acu-accent) !important;
                 border-color: var(--acu-accent) !important;
+            }
+            /* 骰子前端“对齐”变体（等宽网格 + 右下角操作图标） */
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) {
+                display: grid !important;
+                grid-template-columns: var(--acu-nav-cols, repeat(auto-fill, minmax(118px, 1fr))) !important;
+                flex-wrap: initial !important;
+                justify-content: stretch !important;
+                align-items: center !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) .acu-order-controls {
+                grid-column: 1 / -1 !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) button.acu-nav-btn {
+                width: 100% !important;
+                min-width: 0 !important;
+                flex: none !important;
+                padding: 0 8px !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) button.acu-nav-btn span {
+                max-width: 100%;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) .acu-nav-actions-area {
+                grid-column: span 2 / -1 !important;
+                justify-self: end !important;
+                margin-left: 0 !important;
             }
 
             /* 收起态 */
@@ -4932,7 +4983,7 @@
                 font-size: 12px;
             }
             .acu-edit-overlay${R} .acu-settings-subhead-first {
-                margin-top: 8px !important;
+                margin-top: 2px !important;
                 padding-top: 0 !important;
                 border-top: none !important;
             }
@@ -5186,7 +5237,10 @@
                     padding: 4px !important;
                     font-size: 11.5px !important;
                 }
-                .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-actions-area {
+                .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-nav-btn {
+                    padding: 0 9px !important;
+                }
+                .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) .acu-nav-actions-area {
                     grid-column: 1 / -1 !important;
                     justify-self: end !important;
                 }
@@ -7152,59 +7206,43 @@
             `;
         };
 
-        // 表格管理：仅管理数据表自身属性（显隐、正/倒序、单列/双列视图）
+        // 表格管理：统一管理仪表盘与全部数据表（显隐、正/倒序、单列/双列视图及上下排序）
         const buildTableManagerHtml = () => {
-            const hiddenList = getHiddenTables();
-            const reversedList = getReverseOrderTables();
-            const stylesMap = getTableStyles();
-            if (safeTableNames.length === 0) {
-                return '<div class="acu-empty-hint">暂未检测到数据表</div>';
-            }
-            return safeTableNames.map(tName => {
-                const isHidden = hiddenList.includes(tName);
-                const isReversed = reversedList.includes(tName);
-                const isGrid = stylesMap[tName] === 'grid';
-                const attrName = escapeAttr(tName);
-                return `
-                    <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-table="${attrName}">
-                        <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-table="${attrName}" title="${isHidden ? '点击显示' : '点击隐藏'}">
-                            <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'}"></i>
-                        </button>
-                        <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(getIconForTableName(tName))}"></i></div>
-                        <div class="acu-table-item-name" title="${attrName}">${escapeHtml(tName)}</div>
-                        <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrName}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
-                            <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
-                        </button>
-                        <button type="button" class="acu-table-mini-btn acu-table-toggle-style ${isGrid ? 'active' : ''}" data-table="${attrName}" title="${isGrid ? '当前双列网格，点击切单列列表' : '当前单列列表，点击切双列网格'}">
-                            <i class="fa-solid ${isGrid ? 'fa-th-large' : 'fa-list'}"></i>
-                        </button>
-                    </div>
-                `;
-            }).join('');
-        };
-
-        // 导航管理：独立管理导航标签（含仪表盘与全部数据表）顺序及显隐
-        const buildNavOrderManagerHtml = () => {
             const currCfg = getConfig();
             const ordered = getOrderedNavKeysForManager();
             const hiddenList = getHiddenTables();
+            const reversedList = getReverseOrderTables();
+            const stylesMap = getTableStyles();
             return ordered.map((navKey, idx) => {
                 const isDash = navKey === TAB_DASHBOARD;
                 const isHidden = isDash ? !currCfg.showDashboard : hiddenList.includes(navKey);
+                const isReversed = !isDash && reversedList.includes(navKey);
+                const isGrid = !isDash && stylesMap[navKey] === 'grid';
                 const attrKey = escapeAttr(navKey);
                 const displayLabel = isDash ? '仪表盘' : navKey;
                 const iconClass = isDash ? 'fa-chart-line' : getIconForTableName(navKey);
+                const dataTableBtns = isDash
+                    ? ''
+                    : `
+                        <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrKey}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
+                            <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                        </button>
+                        <button type="button" class="acu-table-mini-btn acu-table-toggle-style ${isGrid ? 'active' : ''}" data-table="${attrKey}" title="${isGrid ? '当前双列网格，点击切单列列表' : '当前单列列表，点击切双列网格'}">
+                            <i class="fa-solid ${isGrid ? 'fa-th-large' : 'fa-list'}"></i>
+                        </button>
+                    `;
                 return `
-                    <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-nav-key="${attrKey}">
-                        <button type="button" class="acu-table-mini-btn acu-nav-toggle-vis ${isHidden ? '' : 'active'}" data-nav-key="${attrKey}" title="${isHidden ? '点击显示' : '点击隐藏'}">
+                    <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-nav-key="${attrKey}" ${isDash ? '' : `data-table="${attrKey}"`}>
+                        <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-nav-key="${attrKey}" title="${isHidden ? '点击显示' : '点击隐藏'}">
                             <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'}"></i>
                         </button>
                         <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(iconClass)}"></i></div>
                         <div class="acu-table-item-name" title="${escapeAttr(displayLabel)}">${escapeHtml(displayLabel)}</div>
-                        <button type="button" class="acu-table-mini-btn acu-nav-move-up" data-nav-key="${attrKey}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
+                        ${dataTableBtns}
+                        <button type="button" class="acu-table-mini-btn acu-table-move-up" data-nav-key="${attrKey}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
                             <i class="fa-solid fa-arrow-up"></i>
                         </button>
-                        <button type="button" class="acu-table-mini-btn acu-nav-move-down" data-nav-key="${attrKey}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
+                        <button type="button" class="acu-table-mini-btn acu-table-move-down" data-nav-key="${attrKey}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
                             <i class="fa-solid fa-arrow-down"></i>
                         </button>
                     </div>
@@ -7445,7 +7483,7 @@
                                 <span class="acu-settings-group-title-main">
                                     <i class="fa-solid ${chevronOf('tables')} acu-group-chevron"></i>
                                     <i class="fa-solid fa-table"></i>
-                                    <span>表格管理 (${safeTableNames.length})</span>
+                                    <span>表格管理 (${safeTableNames.length + 1})</span>
                                 </span>
                             </div>
                             <div class="acu-settings-group-body">
@@ -7473,27 +7511,16 @@
                                 </span>
                             </div>
                             <div class="acu-settings-group-body">
-                                <div class="acu-setting-row">
-                                    <div class="acu-setting-info"><span class="acu-setting-label">操作按钮右下角</span></div>
-                                    ${renderSegmented('cfg-actions-bottom-right', '操作按钮右下角', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
-                                </div>
                                 <div class="acu-settings-subhead acu-settings-subhead-first">
-                                    <i class="fa-solid fa-layer-group"></i>
-                                    <span>导航标签 (${safeTableNames.length + 1})</span>
-                                </div>
-                                <div class="acu-table-manager-list" id="acu-nav-order-list">
-                                    ${buildNavOrderManagerHtml()}
-                                </div>
-                                <div class="acu-settings-subhead">
                                     <i class="fa-solid fa-grip-horizontal"></i>
-                                    <span>底部操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
+                                    <span>操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
                                 </div>
                                 <div class="acu-table-manager-list" id="acu-action-manager-list">
                                     ${buildActionManagerHtml()}
                                 </div>
                                 <div class="acu-settings-actions-row">
                                     <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
-                                    <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复导航与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
+                                    <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
                                 </div>
                             </div>
                         </div>
@@ -7515,6 +7542,17 @@
                                 <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-char-preview" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
                                     <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
                                     ${renderSegmented('cfg-dice-char-preview', '关联角色点击预览', enableDisableOpts, config.diceCharPreview ? 'enabled' : 'disabled')}
+                                </div>
+                                <div class="acu-setting-row">
+                                    <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端导航</span></div>
+                                    ${renderSegmented('cfg-actions-bottom-right', '兼容骰子前端导航', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
+                                </div>
+                                <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-nav-aligned" ${config.actionsBottomRight ? '' : 'hidden'}>
+                                    <div class="acu-setting-info"><span class="acu-setting-label">导航按钮排布</span></div>
+                                    ${renderSegmented('cfg-dice-nav-aligned', '导航按钮排布', [
+                                        { value: 'compact', label: '紧凑' },
+                                        { value: 'aligned', label: '对齐' },
+                                    ], config.diceNavAligned ? 'aligned' : 'compact')}
                                 </div>
                             </div>
                         </div>
@@ -7543,9 +7581,6 @@
 
         const refreshTableManagerList = () => {
             $dialog.find('#acu-table-manager-list').html(buildTableManagerHtml());
-        };
-        const refreshNavOrderList = () => {
-            $dialog.find('#acu-nav-order-list').html(buildNavOrderManagerHtml());
         };
         const refreshActionManagerList = () => {
             $dialog.find('#acu-action-manager-list').html(buildActionManagerHtml());
@@ -7632,7 +7667,7 @@
             const enabled = val === 'enabled';
             $dialog.find('#row-dash-pos').prop('hidden', !enabled);
             updateCfg({ showDashboard: enabled }, true);
-            refreshNavOrderList();
+            refreshTableManagerList();
         });
         bindSegmented('cfg-dash-pos', val => updateCfg({ dashboardPosition: val }, true));
 
@@ -7650,21 +7685,32 @@
         });
         bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
 
-        // 表格管理（仅数据表：选项表特化绑定、显隐、正/倒序、单列/双列）
+        // 表格管理（仪表盘与全部数据表：选项表特化、显隐、正/倒序、单列/双列及上下排序）
         $dialog.find('#cfg-option-table').on('change', function () {
             const val = String($(this).val() || 'auto');
             updateCfg({ optionTable: val }, true);
         });
         $dialog.find('#acu-table-manager-list')
             .on('click', '.acu-table-toggle-vis', function () {
-                const tName = $(this).attr('data-table');
-                if (!tName) return;
+                const navKey = $(this).attr('data-nav-key');
+                if (!navKey) return;
+                if (navKey === TAB_DASHBOARD) {
+                    const nextShow = !getConfig().showDashboard;
+                    $dialog.find('#row-dash-pos').prop('hidden', !nextShow);
+                    const targetVal = nextShow ? 'enabled' : 'disabled';
+                    $dialog.find('#cfg-show-dash .acu-setting-segmented-option').each(function () {
+                        const active = $(this).attr('data-value') === targetVal;
+                        $(this).toggleClass('active', active).attr('aria-checked', active ? 'true' : 'false');
+                    });
+                    updateCfg({ showDashboard: nextShow }, true);
+                    refreshTableManagerList();
+                    return;
+                }
                 let list = getHiddenTables();
-                if (list.includes(tName)) list = list.filter(n => n !== tName);
-                else list.push(tName);
+                if (list.includes(navKey)) list = list.filter(n => n !== navKey);
+                else list.push(navKey);
                 saveHiddenTables(list);
                 refreshTableManagerList();
-                refreshNavOrderList();
                 if (onRender) onRender(false);
             })
             .on('click', '.acu-table-toggle-rev', function () {
@@ -7685,55 +7731,35 @@
                 saveTableStyles(styles);
                 refreshTableManagerList();
                 if (getActiveTabState() === tName && onRender) onRender(false);
+            })
+            .on('click', '.acu-table-move-up, .acu-table-move-down', function () {
+                const navKey = $(this).attr('data-nav-key');
+                if (!navKey) return;
+                const ordered = getOrderedNavKeysForManager();
+                const idx = ordered.indexOf(navKey);
+                if (idx < 0) return;
+                const delta = $(this).hasClass('acu-table-move-up') ? -1 : 1;
+                const targetIdx = idx + delta;
+                if (targetIdx < 0 || targetIdx >= ordered.length) return;
+                [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
+                saveTableOrder(ordered);
+                refreshTableManagerList();
+                if (onRender) onRender(false);
             });
 
-        // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
-        bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
-        // 兼容选项
+        // 兼容选项（兼容骰子前端显示 + 关联角色点击预览；兼容骰子前端导航 + 紧凑/对齐排布）
         bindSegmented('cfg-dice-compat', val => {
             const enabled = val === 'enabled';
             $dialog.find('#row-dice-char-preview').prop('hidden', !enabled);
             updateCfg({ diceDisplayCompat: enabled }, true);
         });
         bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
-        $dialog.find('#acu-nav-order-list')
-            .on('click', '.acu-nav-toggle-vis', function () {
-                const navKey = $(this).attr('data-nav-key');
-                if (!navKey) return;
-                if (navKey === TAB_DASHBOARD) {
-                    const nextShow = !getConfig().showDashboard;
-                    $dialog.find('#row-dash-pos').prop('hidden', !nextShow);
-                    const targetVal = nextShow ? 'enabled' : 'disabled';
-                    $dialog.find('#cfg-show-dash .acu-setting-segmented-option').each(function () {
-                        const active = $(this).attr('data-value') === targetVal;
-                        $(this).toggleClass('active', active).attr('aria-checked', active ? 'true' : 'false');
-                    });
-                    updateCfg({ showDashboard: nextShow }, true);
-                    refreshNavOrderList();
-                    return;
-                }
-                let list = getHiddenTables();
-                if (list.includes(navKey)) list = list.filter(n => n !== navKey);
-                else list.push(navKey);
-                saveHiddenTables(list);
-                refreshTableManagerList();
-                refreshNavOrderList();
-                if (onRender) onRender(false);
-            })
-            .on('click', '.acu-nav-move-up, .acu-nav-move-down', function () {
-                const navKey = $(this).attr('data-nav-key');
-                if (!navKey) return;
-                const ordered = getOrderedNavKeysForManager();
-                const idx = ordered.indexOf(navKey);
-                if (idx < 0) return;
-                const delta = $(this).hasClass('acu-nav-move-up') ? -1 : 1;
-                const targetIdx = idx + delta;
-                if (targetIdx < 0 || targetIdx >= ordered.length) return;
-                [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
-                saveTableOrder(ordered);
-                refreshNavOrderList();
-                if (onRender) onRender(false);
-            });
+        bindSegmented('cfg-actions-bottom-right', val => {
+            const enabled = val === 'enabled';
+            $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);
+            updateCfg({ actionsBottomRight: enabled }, true);
+        });
+        bindSegmented('cfg-dice-nav-aligned', val => updateCfg({ diceNavAligned: val === 'aligned' }, true));
 
         $dialog.find('#acu-action-manager-list')
             .on('click', '.acu-action-move-up, .acu-action-move-down', function () {
@@ -7767,9 +7793,9 @@
         $dialog.find('#btn-reset-order').on('click', () => {
             saveTableOrder([]);
             saveActionOrder([]);
-            refreshNavOrderList();
+            refreshTableManagerList();
             refreshActionManagerList();
-            showToast('info', '已恢复默认导航与按钮顺序');
+            showToast('info', '已恢复默认表格与按钮顺序');
             if (onResetOrder) onResetOrder();
         });
         $dialog.find('#dlg-close').on('click', close);
@@ -8130,7 +8156,7 @@
                     <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
                         ${panelHtml}
                     </div>
-                    <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
+                    <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} ${config.actionsBottomRight && config.diceNavAligned ? 'acu-nav-aligned' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
                         ${orderControlsHtml}
                         <div class="acu-nav-tabs-area">
                             ${navTabBtns}

@@ -473,16 +473,21 @@ export function buildMainStylesText() {
             border-color: var(--acu-accent) !important;
         }
 
-        /* 骰子前端式：操作按钮紧凑置于导航栏右下角 */
+        /* 兼容骰子前端导航：默认紧凑流式换行（fit-content 按钮 + 右下角 32×32 幽灵操作图标），可选等宽网格对齐 */
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) {
-            display: grid !important;
-            grid-template-columns: var(--acu-nav-cols, repeat(auto-fill, minmax(112px, 1fr))) !important;
-            gap: 5px !important;
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: wrap !important;
+            gap: 6px !important;
+            padding: 6px 10px !important;
+            justify-content: flex-start !important;
             align-items: center !important;
+            height: auto !important;
         }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-order-controls {
-            grid-column: 1 / -1 !important;
-            margin-bottom: 2px;
+            flex: 1 0 100% !important;
+            width: 100% !important;
+            margin: 0 0 4px 0 !important;
         }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-tabs-area {
             display: contents !important;
@@ -490,14 +495,31 @@ export function buildMainStylesText() {
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-separator {
             display: none !important;
         }
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-nav-btn {
+            width: fit-content !important;
+            flex: 0 0 auto !important;
+            min-width: auto !important;
+            height: 32px !important;
+            min-height: 32px !important;
+            padding: 0 12px !important;
+            font-size: 13px !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-nav-btn span {
+            max-width: 200px;
+        }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-actions-area {
-            grid-column: span 2 / -1 !important;
-            justify-self: end !important;
-            align-self: center !important;
+            display: flex !important;
+            flex: 0 0 auto !important;
             width: auto !important;
-            justify-content: flex-end !important;
-            gap: 4px !important;
+            margin-left: auto !important;
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
             padding: 0 !important;
+            gap: 4px !important;
+            justify-content: flex-end !important;
+            align-items: center !important;
+            background: transparent !important;
+            border: none !important;
         }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn {
             flex: 0 0 32px !important;
@@ -509,18 +531,46 @@ export function buildMainStylesText() {
             background: transparent !important;
             border-color: transparent !important;
             border-radius: 6px !important;
+            color: var(--acu-text-sub) !important;
             font-size: 14px !important;
+            box-shadow: none !important;
         }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn:hover {
             background: var(--acu-btn-hover) !important;
             color: var(--acu-text-main) !important;
-            border-color: var(--acu-border) !important;
+            border-color: transparent !important;
             transform: translateY(-1px);
+            box-shadow: none !important;
         }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn.acu-btn-busy {
             background: var(--acu-btn-bg) !important;
             color: var(--acu-accent) !important;
             border-color: var(--acu-accent) !important;
+        }
+        /* 骰子前端“对齐”变体（等宽网格 + 右下角操作图标） */
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) {
+            display: grid !important;
+            grid-template-columns: var(--acu-nav-cols, repeat(auto-fill, minmax(118px, 1fr))) !important;
+            flex-wrap: initial !important;
+            justify-content: stretch !important;
+            align-items: center !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) .acu-order-controls {
+            grid-column: 1 / -1 !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) button.acu-nav-btn {
+            width: 100% !important;
+            min-width: 0 !important;
+            flex: none !important;
+            padding: 0 8px !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) button.acu-nav-btn span {
+            max-width: 100%;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) .acu-nav-actions-area {
+            grid-column: span 2 / -1 !important;
+            justify-self: end !important;
+            margin-left: 0 !important;
         }
 
         /* 收起态 */
@@ -2291,7 +2341,7 @@ export function buildMainStylesText() {
             font-size: 12px;
         }
         .acu-edit-overlay${R} .acu-settings-subhead-first {
-            margin-top: 8px !important;
+            margin-top: 2px !important;
             padding-top: 0 !important;
             border-top: none !important;
         }
@@ -2545,7 +2595,10 @@ export function buildMainStylesText() {
                 padding: 4px !important;
                 font-size: 11.5px !important;
             }
-            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-actions-area {
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-nav-btn {
+                padding: 0 9px !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) .acu-nav-actions-area {
                 grid-column: 1 / -1 !important;
                 justify-self: end !important;
             }

@@ -848,59 +848,43 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         `;
     };
 
-    // 表格管理：仅管理数据表自身属性（显隐、正/倒序、单列/双列视图）
+    // 表格管理：统一管理仪表盘与全部数据表（显隐、正/倒序、单列/双列视图及上下排序）
     const buildTableManagerHtml = () => {
-        const hiddenList = getHiddenTables();
-        const reversedList = getReverseOrderTables();
-        const stylesMap = getTableStyles();
-        if (safeTableNames.length === 0) {
-            return '<div class="acu-empty-hint">暂未检测到数据表</div>';
-        }
-        return safeTableNames.map(tName => {
-            const isHidden = hiddenList.includes(tName);
-            const isReversed = reversedList.includes(tName);
-            const isGrid = stylesMap[tName] === 'grid';
-            const attrName = escapeAttr(tName);
-            return `
-                <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-table="${attrName}">
-                    <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-table="${attrName}" title="${isHidden ? '点击显示' : '点击隐藏'}">
-                        <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'}"></i>
-                    </button>
-                    <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(getIconForTableName(tName))}"></i></div>
-                    <div class="acu-table-item-name" title="${attrName}">${escapeHtml(tName)}</div>
-                    <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrName}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
-                        <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
-                    </button>
-                    <button type="button" class="acu-table-mini-btn acu-table-toggle-style ${isGrid ? 'active' : ''}" data-table="${attrName}" title="${isGrid ? '当前双列网格，点击切单列列表' : '当前单列列表，点击切双列网格'}">
-                        <i class="fa-solid ${isGrid ? 'fa-th-large' : 'fa-list'}"></i>
-                    </button>
-                </div>
-            `;
-        }).join('');
-    };
-
-    // 导航管理：独立管理导航标签（含仪表盘与全部数据表）顺序及显隐
-    const buildNavOrderManagerHtml = () => {
         const currCfg = getConfig();
         const ordered = getOrderedNavKeysForManager();
         const hiddenList = getHiddenTables();
+        const reversedList = getReverseOrderTables();
+        const stylesMap = getTableStyles();
         return ordered.map((navKey, idx) => {
             const isDash = navKey === TAB_DASHBOARD;
             const isHidden = isDash ? !currCfg.showDashboard : hiddenList.includes(navKey);
+            const isReversed = !isDash && reversedList.includes(navKey);
+            const isGrid = !isDash && stylesMap[navKey] === 'grid';
             const attrKey = escapeAttr(navKey);
             const displayLabel = isDash ? '仪表盘' : navKey;
             const iconClass = isDash ? 'fa-chart-line' : getIconForTableName(navKey);
+            const dataTableBtns = isDash
+                ? ''
+                : `
+                    <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrKey}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
+                        <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                    </button>
+                    <button type="button" class="acu-table-mini-btn acu-table-toggle-style ${isGrid ? 'active' : ''}" data-table="${attrKey}" title="${isGrid ? '当前双列网格，点击切单列列表' : '当前单列列表，点击切双列网格'}">
+                        <i class="fa-solid ${isGrid ? 'fa-th-large' : 'fa-list'}"></i>
+                    </button>
+                `;
             return `
-                <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-nav-key="${attrKey}">
-                    <button type="button" class="acu-table-mini-btn acu-nav-toggle-vis ${isHidden ? '' : 'active'}" data-nav-key="${attrKey}" title="${isHidden ? '点击显示' : '点击隐藏'}">
+                <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-nav-key="${attrKey}" ${isDash ? '' : `data-table="${attrKey}"`}>
+                    <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-nav-key="${attrKey}" title="${isHidden ? '点击显示' : '点击隐藏'}">
                         <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'}"></i>
                     </button>
                     <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(iconClass)}"></i></div>
                     <div class="acu-table-item-name" title="${escapeAttr(displayLabel)}">${escapeHtml(displayLabel)}</div>
-                    <button type="button" class="acu-table-mini-btn acu-nav-move-up" data-nav-key="${attrKey}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
+                    ${dataTableBtns}
+                    <button type="button" class="acu-table-mini-btn acu-table-move-up" data-nav-key="${attrKey}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
                         <i class="fa-solid fa-arrow-up"></i>
                     </button>
-                    <button type="button" class="acu-table-mini-btn acu-nav-move-down" data-nav-key="${attrKey}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
+                    <button type="button" class="acu-table-mini-btn acu-table-move-down" data-nav-key="${attrKey}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
                         <i class="fa-solid fa-arrow-down"></i>
                     </button>
                 </div>
@@ -1141,7 +1125,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             <span class="acu-settings-group-title-main">
                                 <i class="fa-solid ${chevronOf('tables')} acu-group-chevron"></i>
                                 <i class="fa-solid fa-table"></i>
-                                <span>表格管理 (${safeTableNames.length})</span>
+                                <span>表格管理 (${safeTableNames.length + 1})</span>
                             </span>
                         </div>
                         <div class="acu-settings-group-body">
@@ -1169,27 +1153,16 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             </span>
                         </div>
                         <div class="acu-settings-group-body">
-                            <div class="acu-setting-row">
-                                <div class="acu-setting-info"><span class="acu-setting-label">操作按钮右下角</span></div>
-                                ${renderSegmented('cfg-actions-bottom-right', '操作按钮右下角', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
-                            </div>
                             <div class="acu-settings-subhead acu-settings-subhead-first">
-                                <i class="fa-solid fa-layer-group"></i>
-                                <span>导航标签 (${safeTableNames.length + 1})</span>
-                            </div>
-                            <div class="acu-table-manager-list" id="acu-nav-order-list">
-                                ${buildNavOrderManagerHtml()}
-                            </div>
-                            <div class="acu-settings-subhead">
                                 <i class="fa-solid fa-grip-horizontal"></i>
-                                <span>底部操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
+                                <span>操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
                             </div>
                             <div class="acu-table-manager-list" id="acu-action-manager-list">
                                 ${buildActionManagerHtml()}
                             </div>
                             <div class="acu-settings-actions-row">
                                 <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
-                                <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复导航与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
+                                <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
                             </div>
                         </div>
                     </div>
@@ -1211,6 +1184,17 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-char-preview" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
                                 <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
                                 ${renderSegmented('cfg-dice-char-preview', '关联角色点击预览', enableDisableOpts, config.diceCharPreview ? 'enabled' : 'disabled')}
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端导航</span></div>
+                                ${renderSegmented('cfg-actions-bottom-right', '兼容骰子前端导航', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
+                            </div>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-nav-aligned" ${config.actionsBottomRight ? '' : 'hidden'}>
+                                <div class="acu-setting-info"><span class="acu-setting-label">导航按钮排布</span></div>
+                                ${renderSegmented('cfg-dice-nav-aligned', '导航按钮排布', [
+                                    { value: 'compact', label: '紧凑' },
+                                    { value: 'aligned', label: '对齐' },
+                                ], config.diceNavAligned ? 'aligned' : 'compact')}
                             </div>
                         </div>
                     </div>
@@ -1239,9 +1223,6 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
 
     const refreshTableManagerList = () => {
         $dialog.find('#acu-table-manager-list').html(buildTableManagerHtml());
-    };
-    const refreshNavOrderList = () => {
-        $dialog.find('#acu-nav-order-list').html(buildNavOrderManagerHtml());
     };
     const refreshActionManagerList = () => {
         $dialog.find('#acu-action-manager-list').html(buildActionManagerHtml());
@@ -1328,7 +1309,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         const enabled = val === 'enabled';
         $dialog.find('#row-dash-pos').prop('hidden', !enabled);
         updateCfg({ showDashboard: enabled }, true);
-        refreshNavOrderList();
+        refreshTableManagerList();
     });
     bindSegmented('cfg-dash-pos', val => updateCfg({ dashboardPosition: val }, true));
 
@@ -1346,21 +1327,32 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
     bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
 
-    // 表格管理（仅数据表：选项表特化绑定、显隐、正/倒序、单列/双列）
+    // 表格管理（仪表盘与全部数据表：选项表特化、显隐、正/倒序、单列/双列及上下排序）
     $dialog.find('#cfg-option-table').on('change', function () {
         const val = String($(this).val() || 'auto');
         updateCfg({ optionTable: val }, true);
     });
     $dialog.find('#acu-table-manager-list')
         .on('click', '.acu-table-toggle-vis', function () {
-            const tName = $(this).attr('data-table');
-            if (!tName) return;
+            const navKey = $(this).attr('data-nav-key');
+            if (!navKey) return;
+            if (navKey === TAB_DASHBOARD) {
+                const nextShow = !getConfig().showDashboard;
+                $dialog.find('#row-dash-pos').prop('hidden', !nextShow);
+                const targetVal = nextShow ? 'enabled' : 'disabled';
+                $dialog.find('#cfg-show-dash .acu-setting-segmented-option').each(function () {
+                    const active = $(this).attr('data-value') === targetVal;
+                    $(this).toggleClass('active', active).attr('aria-checked', active ? 'true' : 'false');
+                });
+                updateCfg({ showDashboard: nextShow }, true);
+                refreshTableManagerList();
+                return;
+            }
             let list = getHiddenTables();
-            if (list.includes(tName)) list = list.filter(n => n !== tName);
-            else list.push(tName);
+            if (list.includes(navKey)) list = list.filter(n => n !== navKey);
+            else list.push(navKey);
             saveHiddenTables(list);
             refreshTableManagerList();
-            refreshNavOrderList();
             if (onRender) onRender(false);
         })
         .on('click', '.acu-table-toggle-rev', function () {
@@ -1381,55 +1373,35 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             saveTableStyles(styles);
             refreshTableManagerList();
             if (getActiveTabState() === tName && onRender) onRender(false);
+        })
+        .on('click', '.acu-table-move-up, .acu-table-move-down', function () {
+            const navKey = $(this).attr('data-nav-key');
+            if (!navKey) return;
+            const ordered = getOrderedNavKeysForManager();
+            const idx = ordered.indexOf(navKey);
+            if (idx < 0) return;
+            const delta = $(this).hasClass('acu-table-move-up') ? -1 : 1;
+            const targetIdx = idx + delta;
+            if (targetIdx < 0 || targetIdx >= ordered.length) return;
+            [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
+            saveTableOrder(ordered);
+            refreshTableManagerList();
+            if (onRender) onRender(false);
         });
 
-    // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
-    bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
-    // 兼容选项
+    // 兼容选项（兼容骰子前端显示 + 关联角色点击预览；兼容骰子前端导航 + 紧凑/对齐排布）
     bindSegmented('cfg-dice-compat', val => {
         const enabled = val === 'enabled';
         $dialog.find('#row-dice-char-preview').prop('hidden', !enabled);
         updateCfg({ diceDisplayCompat: enabled }, true);
     });
     bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
-    $dialog.find('#acu-nav-order-list')
-        .on('click', '.acu-nav-toggle-vis', function () {
-            const navKey = $(this).attr('data-nav-key');
-            if (!navKey) return;
-            if (navKey === TAB_DASHBOARD) {
-                const nextShow = !getConfig().showDashboard;
-                $dialog.find('#row-dash-pos').prop('hidden', !nextShow);
-                const targetVal = nextShow ? 'enabled' : 'disabled';
-                $dialog.find('#cfg-show-dash .acu-setting-segmented-option').each(function () {
-                    const active = $(this).attr('data-value') === targetVal;
-                    $(this).toggleClass('active', active).attr('aria-checked', active ? 'true' : 'false');
-                });
-                updateCfg({ showDashboard: nextShow }, true);
-                refreshNavOrderList();
-                return;
-            }
-            let list = getHiddenTables();
-            if (list.includes(navKey)) list = list.filter(n => n !== navKey);
-            else list.push(navKey);
-            saveHiddenTables(list);
-            refreshTableManagerList();
-            refreshNavOrderList();
-            if (onRender) onRender(false);
-        })
-        .on('click', '.acu-nav-move-up, .acu-nav-move-down', function () {
-            const navKey = $(this).attr('data-nav-key');
-            if (!navKey) return;
-            const ordered = getOrderedNavKeysForManager();
-            const idx = ordered.indexOf(navKey);
-            if (idx < 0) return;
-            const delta = $(this).hasClass('acu-nav-move-up') ? -1 : 1;
-            const targetIdx = idx + delta;
-            if (targetIdx < 0 || targetIdx >= ordered.length) return;
-            [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
-            saveTableOrder(ordered);
-            refreshNavOrderList();
-            if (onRender) onRender(false);
-        });
+    bindSegmented('cfg-actions-bottom-right', val => {
+        const enabled = val === 'enabled';
+        $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);
+        updateCfg({ actionsBottomRight: enabled }, true);
+    });
+    bindSegmented('cfg-dice-nav-aligned', val => updateCfg({ diceNavAligned: val === 'aligned' }, true));
 
     $dialog.find('#acu-action-manager-list')
         .on('click', '.acu-action-move-up, .acu-action-move-down', function () {
@@ -1463,9 +1435,9 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     $dialog.find('#btn-reset-order').on('click', () => {
         saveTableOrder([]);
         saveActionOrder([]);
-        refreshNavOrderList();
+        refreshTableManagerList();
         refreshActionManagerList();
-        showToast('info', '已恢复默认导航与按钮顺序');
+        showToast('info', '已恢复默认表格与按钮顺序');
         if (onResetOrder) onResetOrder();
     });
     $dialog.find('#dlg-close').on('click', close);
