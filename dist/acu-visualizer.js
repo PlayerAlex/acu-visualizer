@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.87 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.88 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.87';
+    const SCRIPT_VERSION = '14.88';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -8561,6 +8561,7 @@
                 display: flex !important;
                 flex-direction: column !important;
                 contain: layout;
+                overflow-anchor: none;
             }
             .acu-wrapper${R}.acu-mode-viewport {
                 position: fixed !important;
@@ -8987,7 +8988,7 @@
                 box-shadow: 0 0 0 2px var(--acu-error-bg) !important;
             }
 
-            /* ========== 悬浮数据面板（骰子前端纯色清晰卡片风） ========== */
+            /* ========== 悬浮数据面板（骰子前端纯色清晰卡片风 + 丝滑开合缓冲动画） ========== */
             .acu-wrapper${R} .acu-data-display {
                 position: absolute !important;
                 bottom: calc(100% + 10px) !important;
@@ -9000,26 +9001,70 @@
                 border: 1px solid var(--acu-border) !important;
                 border-radius: 8px !important;
                 box-shadow: 0 8px 30px var(--acu-shadow) !important;
-                display: none !important;
+                display: flex !important;
                 flex-direction: column !important;
                 z-index: 60 !important;
                 overflow: hidden;
                 contain: layout style;
+                overflow-anchor: none;
+                opacity: 0;
+                visibility: hidden;
+                pointer-events: none !important;
+                transform: translate3d(0, 12px, 0) scale(0.985);
+                transform-origin: bottom center;
+                transition:
+                    opacity 180ms cubic-bezier(0.4, 0, 1, 1),
+                    transform 180ms cubic-bezier(0.4, 0, 1, 1),
+                    visibility 0s linear 180ms;
+            }
+            .acu-wrapper${R}.acu-floating-collapsed .acu-data-display {
+                display: none !important;
+            }
+            .acu-wrapper${R} .acu-data-display.acu-resizing {
+                transition: none !important;
+                animation: none !important;
+                will-change: height;
+                box-shadow: 0 4px 14px var(--acu-shadow) !important;
+            }
+            .acu-wrapper${R} .acu-data-display.acu-resizing .acu-panel-content {
+                pointer-events: none !important;
             }
             .acu-wrapper${R} .acu-data-display.acu-open-down {
                 bottom: auto !important;
                 top: calc(100% + 10px) !important;
+                transform: translate3d(0, -12px, 0) scale(0.985);
+                transform-origin: top center;
             }
             .acu-wrapper${R} .acu-data-display.visible {
-                display: flex !important;
-                animation: acuPanelReveal var(--acu-motion-normal) var(--acu-ease-standard);
+                opacity: 1;
+                visibility: visible;
+                pointer-events: auto !important;
+                transform: translate3d(0, 0, 0) scale(1);
+                transition:
+                    opacity 230ms cubic-bezier(0.16, 1, 0.3, 1),
+                    transform 230ms cubic-bezier(0.16, 1, 0.3, 1),
+                    visibility 0s linear 0s;
             }
             .acu-wrapper${R} .acu-data-display.acu-no-anim {
+                transition: none !important;
                 animation: none !important;
             }
-            @keyframes acuPanelReveal {
-                from { opacity: 0; transform: translateY(6px); }
-                to { opacity: 1; transform: translateY(0); }
+            @keyframes acuTabContentFade {
+                from { opacity: 0.35; transform: translate3d(0, 4px, 0); }
+                to { opacity: 1; transform: translate3d(0, 0, 0); }
+            }
+            .acu-wrapper${R} .acu-data-display .acu-panel-content.acu-tab-swap-in {
+                animation: acuTabContentFade 160ms cubic-bezier(0.16, 1, 0.3, 1);
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .acu-wrapper${R} .acu-data-display,
+                .acu-wrapper${R} .acu-data-display.visible {
+                    transition: none !important;
+                    transform: none !important;
+                }
+                .acu-wrapper${R} .acu-data-display .acu-panel-content.acu-tab-swap-in {
+                    animation: none !important;
+                }
             }
 
             /* 面板顶栏（骰子前端双行左标题 + 分组幽灵动作条） */
@@ -9120,6 +9165,7 @@
             .acu-wrapper${R} .acu-panel-control-set {
                 padding-left: 4px;
                 border-left: 1px solid var(--acu-border);
+                touch-action: none !important;
             }
 
             /* 幽灵图标按钮（骰子前端 .acu-view-btn / .acu-height-control / .acu-close-btn） */
@@ -9166,6 +9212,7 @@
                 animation: acuAlertPulse 1.8s infinite;
             }
             .acu-wrapper${R} .acu-height-control {
+                position: relative !important;
                 display: inline-flex !important;
                 align-items: center !important;
                 justify-content: center !important;
@@ -13985,16 +14032,16 @@
                 .acu-wrapper${R} button.acu-action-btn:hover {
                     transform: none !important;
                 }
-                /* 对齐骰子前端 .acu-has-visible-panel：移动端展开数据面板时，导航栏限高内部纵向滚动并锚定功能区，将主体空间完整还给数据面板 */
-                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) {
+                /* 移动端导航栏恒定安全限高与标签区内部纵向滚动：点开/关闭任意表格时导航栏 0px 跳动，同时始终为上方数据面板保留充足视口空间 */
+                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) {
                     display: flex !important;
                     flex-direction: column !important;
                     align-items: stretch !important;
-                    max-height: clamp(152px, 28dvh, 196px) !important;
+                    max-height: clamp(168px, 30dvh, 236px) !important;
                     overflow: hidden !important;
                     overscroll-behavior: contain;
                 }
-                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-tabs-area {
+                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-tabs-area {
                     flex: 1 1 auto !important;
                     min-height: 0 !important;
                     align-content: start !important;
@@ -14004,8 +14051,8 @@
                     -webkit-overflow-scrolling: touch;
                     scrollbar-width: none !important;
                 }
-                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-separator,
-                .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-actions-area {
+                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-separator,
+                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-actions-area {
                     flex: 0 0 auto !important;
                 }
                 .acu-wrapper${R} .acu-data-card,
@@ -14025,6 +14072,12 @@
                     min-width: 34px !important;
                     min-height: 34px !important;
                     flex: 0 0 34px !important;
+                }
+                .acu-wrapper${R} .acu-panel-header .acu-height-control::before {
+                    content: '';
+                    position: absolute;
+                    inset: -5px;
+                    touch-action: none;
                 }
                 ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
                     column-count: 1 !important;
@@ -21858,7 +21911,7 @@
             const $chat = $('#chat');
             const prevScroll = $chat.length ? $chat.scrollTop() : 0;
 
-            $('#acu-data-area').removeClass('visible');
+            $('#acu-data-area').removeClass('acu-no-anim visible');
             $(`.acu-wrapper.${ROOT_CLASS}`).removeClass('acu-has-visible-panel');
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
             state.isMultiSelectMode = false;
@@ -21871,7 +21924,9 @@
             updateRefreshButtonVisual();
 
             if ($chat.length) {
-                setTimeout(() => $chat.scrollTop(prevScroll), 10);
+                setTimeout(() => {
+                    if ($chat.scrollTop() !== prevScroll) $chat.scrollTop(prevScroll);
+                }, 10);
             }
         };
 
@@ -21888,6 +21943,7 @@
 
             const config = getConfig();
             const $area = $('#acu-data-area');
+            const wasVisible = $area.hasClass('visible');
             const heights = getTableHeights();
             const customH = heights[tableName];
 
@@ -21938,12 +21994,23 @@
                 $area.removeAttr('data-acu-requested-height');
             }
             $area
+                .removeClass('acu-no-anim')
                 .toggleClass('acu-manual-mode', Boolean(customH))
                 .css({
                     height: customH ? `${customH}px` : 'auto',
-                })
-                .addClass('visible');
+                });
             $(`.acu-wrapper.${ROOT_CLASS}`).addClass('acu-has-visible-panel');
+            syncPanelDirection();
+            if (!wasVisible) {
+                const areaEl = $area[0];
+                if (areaEl && typeof areaEl.offsetWidth === 'number') {
+                    void areaEl.offsetWidth;
+                }
+                $area.addClass('visible');
+            } else {
+                $area.addClass('visible');
+                $area.find('.acu-panel-content').addClass('acu-tab-swap-in');
+            }
             schedulePanelBoundsSync();
             hydrateCustomIconsIn($area[0]);
 
@@ -23112,53 +23179,106 @@
                     : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360));
                 const startY = pe.clientY;
                 const isOpenDown = $panel.hasClass('acu-open-down');
-                const liveMax = computePanelAvailableBounds().maxHeight;
+                // 立即按当前滚动位置刷新真实可用上限，彻底消除页面滚动后遗留的旧 max-height 隐形卡墙
+                const liveBounds = computePanelAvailableBounds();
+                const directionalMax = Math.max(180, isOpenDown ? liveBounds.availBelow : liveBounds.availAbove);
+                const dragMax = Math.max(directionalMax, startHeight);
+                if (panelEl && panelEl.style && typeof panelEl.style.setProperty === 'function') {
+                    panelEl.style.setProperty('max-height', `${dragMax}px`, 'important');
+                    panelEl.style.setProperty('--acu-panel-avail-h', `${dragMax}px`);
+                }
+
                 const win = getHostWindow();
                 let currentH = startHeight;
+                let pendingH = null;
                 let moved = false;
                 let dragRaf = 0;
+                let ended = false;
+                const useNativeDocEvents = Boolean(doc && typeof doc.addEventListener === 'function' && typeof doc.removeEventListener === 'function');
                 const dragNs = `${EVENT_NS}_hdrag_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
-                const applyHeight = nextH => {
+                // 拖拽帧内仅执行单行原生 DOM 写高度，避免每帧触发 jQuery 包装与多余属性写入
+                const applyHeightFast = nextH => {
+                    if (nextH === currentH) return;
                     currentH = nextH;
-                    $panel
-                        .addClass('acu-manual-mode')
-                        .attr('data-acu-requested-height', String(nextH))
-                        .css('height', `${nextH}px`);
+                    if (panelEl && panelEl.style) {
+                        panelEl.style.height = `${nextH}px`;
+                    } else {
+                        $panel.css('height', `${nextH}px`);
+                    }
+                };
+
+                const engageDrag = () => {
+                    moved = true;
+                    $panel.addClass('acu-manual-mode acu-resizing');
+                    if (panelEl && panelEl.style) {
+                        panelEl.style.height = `${startHeight}px`;
+                    } else {
+                        $panel.css('height', `${startHeight}px`);
+                    }
+                };
+
+                const onTouchMoveGuard = touchEv => {
+                    if (touchEv && touchEv.cancelable !== false && typeof touchEv.preventDefault === 'function') {
+                        touchEv.preventDefault();
+                    }
                 };
 
                 const onMove = moveEv => {
-                    const me = moveEv.originalEvent || moveEv;
+                    if (ended) return;
+                    const me = moveEv && (moveEv.originalEvent || moveEv);
                     if (!me || typeof me.clientY !== 'number') return;
                     if (typeof pointerId === 'number' && typeof me.pointerId === 'number' && me.pointerId !== pointerId) return;
+                    if (moveEv && typeof moveEv.preventDefault === 'function') moveEv.preventDefault();
+
                     const delta = me.clientY - startY;
                     if (!moved) {
-                        if (Math.abs(delta) < 4) return;
-                        moved = true;
+                        if (Math.abs(delta) < 3) return;
+                        engageDrag();
                     }
-                    moveEv.preventDefault();
-                    const targetH = Math.round(Math.min(liveMax, Math.max(160, isOpenDown ? startHeight + delta : startHeight - delta)));
+                    const targetH = Math.round(Math.min(dragMax, Math.max(160, isOpenDown ? startHeight + delta : startHeight - delta)));
                     if (win && typeof win.requestAnimationFrame === 'function') {
-                        if (dragRaf && typeof win.cancelAnimationFrame === 'function') {
-                            win.cancelAnimationFrame(dragRaf);
+                        // 单次 rAF 合帧锁：高频 120Hz/240Hz 触控采样只更新目标值，绝不 cancel 重排导致掉帧卡顿
+                        pendingH = targetH;
+                        if (!dragRaf) {
+                            dragRaf = win.requestAnimationFrame(() => {
+                                dragRaf = 0;
+                                if (!ended && pendingH !== null) {
+                                    const h = pendingH;
+                                    pendingH = null;
+                                    applyHeightFast(h);
+                                }
+                            });
                         }
-                        dragRaf = win.requestAnimationFrame(() => {
-                            dragRaf = 0;
-                            applyHeight(targetH);
-                        });
                     } else {
-                        applyHeight(targetH);
+                        applyHeightFast(targetH);
                     }
                 };
 
                 const onEnd = upEv => {
+                    if (ended) return;
                     const ue = upEv && (upEv.originalEvent || upEv);
                     if (typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
-                    $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                    ended = true;
+
+                    if (useNativeDocEvents) {
+                        doc.removeEventListener('pointermove', onMove);
+                        doc.removeEventListener('touchmove', onTouchMoveGuard);
+                        doc.removeEventListener('pointerup', onEnd);
+                        doc.removeEventListener('pointercancel', onEnd);
+                    } else {
+                        $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                    }
                     if (dragRaf && win && typeof win.cancelAnimationFrame === 'function') {
                         win.cancelAnimationFrame(dragRaf);
                         dragRaf = 0;
                     }
+                    if (moved && pendingH !== null) {
+                        const finalH = pendingH;
+                        pendingH = null;
+                        applyHeightFast(finalH);
+                    }
+                    $panel.removeClass('acu-resizing');
                     $control.removeClass('active');
                     if (typeof pointerId === 'number' && typeof controlEl.releasePointerCapture === 'function') {
                         try { controlEl.releasePointerCapture(pointerId); } catch { /* ignore */ }
@@ -23166,9 +23286,11 @@
 
                     if (moved) {
                         lastHeightControlTapTs = 0;
+                        const committedH = Math.round(currentH || startHeight);
+                        $panel.attr('data-acu-requested-height', String(committedH));
                         if (tName) {
                             const heights = getTableHeights();
-                            heights[tName] = Math.round(currentH || startHeight);
+                            heights[tName] = committedH;
                             saveTableHeights(heights);
                         }
                     } else if (!upEv || upEv.type !== 'pointercancel') {
@@ -23183,9 +23305,16 @@
                     }
                 };
 
-                $(doc)
-                    .on(`pointermove${dragNs}`, onMove)
-                    .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+                if (useNativeDocEvents) {
+                    doc.addEventListener('pointermove', onMove, { passive: false });
+                    doc.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
+                    doc.addEventListener('pointerup', onEnd, { passive: true });
+                    doc.addEventListener('pointercancel', onEnd, { passive: true });
+                } else {
+                    $(doc)
+                        .on(`pointermove${dragNs}`, onMove)
+                        .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+                }
             });
 
             $body.on(`dblclick${EVENT_NS}`, `${rootSel} .acu-height-control`, function (e) {

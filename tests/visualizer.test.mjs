@@ -2750,7 +2750,7 @@ test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、�
     }
 });
 
-test('V14.87 移动端骰子前端1:1参数与页面逻辑对齐：智能列数、限高导航、文档级触屏高度拖拽、触控右键菜单与紧凑自适应编辑框', () => {
+test('V14.87~V14.88 移动端骰子前端1:1参数对齐、零掉帧高度拖拽、导航栏防跳动与面板开合缓冲动画', () => {
     // 1. computeSmartMobileGridCols 与骰子前端自动列数算法 1:1 一致
     assert.equal(computeSmartMobileGridCols(1), 2);
     assert.equal(computeSmartMobileGridCols(2), 2);
@@ -2770,9 +2770,12 @@ test('V14.87 移动端骰子前端1:1参数与页面逻辑对齐：智能列数�
     assert.equal(varsExplicit4['--acu-grid-cols'], '4');
     assert.equal(varsExplicit4['--acu-mobile-nav-cols'], 'repeat(4, minmax(0, 1fr))');
 
-    // 2. 样式系统断言：限高导航、真实参数还原、防粘连右键菜单与紧凑编辑框
+    // 2. 样式系统断言：常态恒定限高防跳动、开合缓冲动画、真实参数还原、防粘连右键菜单与紧凑编辑框
     const cssText = buildMainStylesText();
-    assert.ok(cssText.includes('.acu-has-visible-panel .acu-nav-container:not(.collapsed)') && cssText.includes('max-height: clamp(152px, 28dvh, 196px) !important;'), '移动端展开面板时应限高导航栏并允许标签区内部纵向滚动');
+    assert.ok(cssText.includes('.acu-nav-container:not(.collapsed):not(.editing-order)') && cssText.includes('max-height: clamp(168px, 30dvh, 236px) !important;'), '移动端导航栏应保持常态恒定限高与标签区内部滚动，点开/关闭表格时不发生跳动');
+    assert.ok(!cssText.includes('.acu-has-visible-panel .acu-nav-container'), '严禁在开合表格时动态切换导航栏 max-height 导致底部操作栏突然冒出或消失');
+    assert.ok(cssText.includes('transform: translate3d(0, 12px, 0) scale(0.985);') && cssText.includes('visibility 0s linear 180ms;') && cssText.includes('@keyframes acuTabContentFade'), '数据面板应具备丝滑的打开、关闭与切页 GPU 合成缓冲动画');
+    assert.ok(cssText.includes('.acu-data-display.acu-resizing') && cssText.includes('overflow-anchor: none;') && cssText.includes('.acu-height-control::before'), '高度拖拽应启用 resizing 轻量路径、防锚点抖动与移动端外扩触控热区');
     assert.ok(!cssText.includes('max(11px, calc(var(--acu-nav-font-size, 13px) - 1px))'), '移动端导航按钮不应偷偷缩小 navFontSize 1px');
     assert.ok(cssText.includes('min(calc(100vw - 32px), var(--acu-card-width, 280px))') && cssText.includes('justify-content: center !important;'), '移动端卡片应严格按用户 cardWidth 渲染且竖向布局居中对齐');
     assert.ok(!cssText.includes('min-height: 200px;'), '单元格编辑框严禁写死 200px 超高底高');
@@ -2798,10 +2801,15 @@ test('V14.87 移动端骰子前端1:1参数与页面逻辑对齐：智能列数�
 
     const mockPanelDom = {
         style: {
-            setProperty() {},
+            setProperty(prop, val) {
+                if (prop === 'max-height') mockPanelDom.style.maxHeight = val;
+            },
             removeProperty() {},
-            height: '360px',
+            maxHeight: '300px',
+            get height() { return panelHeightCss; },
+            set height(v) { panelHeightCss = String(v); },
         },
+        offsetWidth: 390,
         getBoundingClientRect: () => ({ height: parseInt(panelHeightCss, 10) || 360, top: 100, bottom: 460, left: 0, right: 390, width: 390 }),
     };
 
@@ -3080,6 +3088,62 @@ test('V14.87 移动端骰子前端1:1参数与页面逻辑对齐：智能列数�
         const menuTop = parseInt(lastMenuCss.top, 10);
         assert.ok(menuLeft >= 8 && menuLeft + 170 <= 390 - 8, `菜单横坐标应在移动端视口安全区内 (left=${menuLeft})`);
         assert.ok(menuTop >= 8 && menuTop + 260 <= 700 - 8, `菜单纵坐标应在移动端视口安全区内 (top=${menuTop})`);
+
+        // 3e. V14.88 原生 passive:false 防滚动劫持 + 单次 rAF 合帧锁（高频触控绝不 cancel 饿死）+ 实时刷新旧 max-height + 松手冲刷末帧
+        const nativeListeners = new Map();
+        const rafQueue = [];
+        let rafSeq = 0;
+        let rafCancelCount = 0;
+        mockDoc.addEventListener = (type, fn, opts) => {
+            nativeListeners.set(type, { fn, opts });
+        };
+        mockDoc.removeEventListener = (type, fn) => {
+            const cur = nativeListeners.get(type);
+            if (cur && cur.fn === fn) nativeListeners.delete(type);
+        };
+        mockWin.requestAnimationFrame = cb => {
+            const id = ++rafSeq;
+            rafQueue.push({ id, cb });
+            return id;
+        };
+        mockWin.cancelAnimationFrame = id => {
+            rafCancelCount++;
+            const idx = rafQueue.findIndex(item => item.id === id);
+            if (idx >= 0) rafQueue.splice(idx, 1);
+        };
+        mockPanelDom.style.maxHeight = '300px'; // 模拟滚动聊天后遗留的过期旧 max-height
+        panelHeightCss = '320px';
+        heightDownHandler.fn.call(controlDom, {
+            preventDefault() {},
+            stopPropagation() {},
+            originalEvent: { pointerType: 'touch', pointerId: 12, clientY: 500 },
+        });
+        assert.ok(parseInt(mockPanelDom.style.maxHeight, 10) >= 480, '按下 ↕ 时应立即刷新真实 max-height，打破滚动后遗留的旧上限卡墙');
+        assert.equal(nativeListeners.get('pointermove')?.opts?.passive, false, '应以 passive:false 绑定原生 pointermove');
+        assert.equal(nativeListeners.get('touchmove')?.opts?.passive, false, '拖拽期间应以 passive:false 绑定 touchmove 防止聊天区滚动劫持');
+
+        let touchDefaultPrevented = false;
+        nativeListeners.get('touchmove').fn({ cancelable: true, preventDefault() { touchDefaultPrevented = true; } });
+        assert.equal(touchDefaultPrevented, true, '拖拽期间 touchmove 必须被拦截防滚动劫持');
+
+        // 连续 3 次高频触控 move 落在同一帧内：只入队 1 次 rAF，0 次 cancelAnimationFrame（绝不饿死渲染帧）
+        nativeListeners.get('pointermove').fn({ preventDefault() {}, pointerId: 12, clientY: 460 });
+        nativeListeners.get('pointermove').fn({ preventDefault() {}, pointerId: 12, clientY: 420 });
+        nativeListeners.get('pointermove').fn({ preventDefault() {}, pointerId: 12, clientY: 390 });
+        assert.equal(rafQueue.length, 1, '同一渲染帧内多次高频触控应合并为单次 rAF');
+        assert.equal(rafCancelCount, 0, '高频触控更新目标高度时绝不应 cancelAnimationFrame 导致掉帧卡顿');
+
+        // 模拟未等 rAF 回调便直接松手：onEnd 必须立即冲刷末帧高度 320 + (500 - 390) = 430px 并清理全部监听
+        nativeListeners.get('pointerup').fn({ type: 'pointerup', pointerId: 12, clientY: 390 });
+        assert.equal(panelHeightCss, '430px', '松手时若存在未消费的 rAF 目标高度必须立即冲刷应用');
+        assert.equal(getTableHeights()['物品表'], 430);
+        assert.equal(nativeListeners.size, 0, '拖拽结束必须完整清理所有原生 document 监听器');
+
+        // 验证关闭面板仅移除 visible 类以触发 180ms 缓动退场动画（不立刻清空 DOM），且不引起导航栏跳动
+        const closeBtnHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('#acu-btn-close'));
+        assert.ok(closeBtnHandler);
+        closeBtnHandler.fn({ stopPropagation() {} });
+        assert.equal(panelVisible, false, '点击关闭后应移除 visible 触发丝滑退场动画');
 
         app.dispose();
     } finally {

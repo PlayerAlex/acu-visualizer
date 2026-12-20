@@ -973,7 +973,7 @@ export function createVisualizerApp() {
         const $chat = $('#chat');
         const prevScroll = $chat.length ? $chat.scrollTop() : 0;
 
-        $('#acu-data-area').removeClass('visible');
+        $('#acu-data-area').removeClass('acu-no-anim visible');
         $(`.acu-wrapper.${ROOT_CLASS}`).removeClass('acu-has-visible-panel');
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
         state.isMultiSelectMode = false;
@@ -986,7 +986,9 @@ export function createVisualizerApp() {
         updateRefreshButtonVisual();
 
         if ($chat.length) {
-            setTimeout(() => $chat.scrollTop(prevScroll), 10);
+            setTimeout(() => {
+                if ($chat.scrollTop() !== prevScroll) $chat.scrollTop(prevScroll);
+            }, 10);
         }
     };
 
@@ -1003,6 +1005,7 @@ export function createVisualizerApp() {
 
         const config = getConfig();
         const $area = $('#acu-data-area');
+        const wasVisible = $area.hasClass('visible');
         const heights = getTableHeights();
         const customH = heights[tableName];
 
@@ -1053,12 +1056,23 @@ export function createVisualizerApp() {
             $area.removeAttr('data-acu-requested-height');
         }
         $area
+            .removeClass('acu-no-anim')
             .toggleClass('acu-manual-mode', Boolean(customH))
             .css({
                 height: customH ? `${customH}px` : 'auto',
-            })
-            .addClass('visible');
+            });
         $(`.acu-wrapper.${ROOT_CLASS}`).addClass('acu-has-visible-panel');
+        syncPanelDirection();
+        if (!wasVisible) {
+            const areaEl = $area[0];
+            if (areaEl && typeof areaEl.offsetWidth === 'number') {
+                void areaEl.offsetWidth;
+            }
+            $area.addClass('visible');
+        } else {
+            $area.addClass('visible');
+            $area.find('.acu-panel-content').addClass('acu-tab-swap-in');
+        }
         schedulePanelBoundsSync();
         hydrateCustomIconsIn($area[0]);
 
@@ -2227,53 +2241,106 @@ export function createVisualizerApp() {
                 : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360));
             const startY = pe.clientY;
             const isOpenDown = $panel.hasClass('acu-open-down');
-            const liveMax = computePanelAvailableBounds().maxHeight;
+            // 立即按当前滚动位置刷新真实可用上限，彻底消除页面滚动后遗留的旧 max-height 隐形卡墙
+            const liveBounds = computePanelAvailableBounds();
+            const directionalMax = Math.max(180, isOpenDown ? liveBounds.availBelow : liveBounds.availAbove);
+            const dragMax = Math.max(directionalMax, startHeight);
+            if (panelEl && panelEl.style && typeof panelEl.style.setProperty === 'function') {
+                panelEl.style.setProperty('max-height', `${dragMax}px`, 'important');
+                panelEl.style.setProperty('--acu-panel-avail-h', `${dragMax}px`);
+            }
+
             const win = getHostWindow();
             let currentH = startHeight;
+            let pendingH = null;
             let moved = false;
             let dragRaf = 0;
+            let ended = false;
+            const useNativeDocEvents = Boolean(doc && typeof doc.addEventListener === 'function' && typeof doc.removeEventListener === 'function');
             const dragNs = `${EVENT_NS}_hdrag_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
-            const applyHeight = nextH => {
+            // 拖拽帧内仅执行单行原生 DOM 写高度，避免每帧触发 jQuery 包装与多余属性写入
+            const applyHeightFast = nextH => {
+                if (nextH === currentH) return;
                 currentH = nextH;
-                $panel
-                    .addClass('acu-manual-mode')
-                    .attr('data-acu-requested-height', String(nextH))
-                    .css('height', `${nextH}px`);
+                if (panelEl && panelEl.style) {
+                    panelEl.style.height = `${nextH}px`;
+                } else {
+                    $panel.css('height', `${nextH}px`);
+                }
+            };
+
+            const engageDrag = () => {
+                moved = true;
+                $panel.addClass('acu-manual-mode acu-resizing');
+                if (panelEl && panelEl.style) {
+                    panelEl.style.height = `${startHeight}px`;
+                } else {
+                    $panel.css('height', `${startHeight}px`);
+                }
+            };
+
+            const onTouchMoveGuard = touchEv => {
+                if (touchEv && touchEv.cancelable !== false && typeof touchEv.preventDefault === 'function') {
+                    touchEv.preventDefault();
+                }
             };
 
             const onMove = moveEv => {
-                const me = moveEv.originalEvent || moveEv;
+                if (ended) return;
+                const me = moveEv && (moveEv.originalEvent || moveEv);
                 if (!me || typeof me.clientY !== 'number') return;
                 if (typeof pointerId === 'number' && typeof me.pointerId === 'number' && me.pointerId !== pointerId) return;
+                if (moveEv && typeof moveEv.preventDefault === 'function') moveEv.preventDefault();
+
                 const delta = me.clientY - startY;
                 if (!moved) {
-                    if (Math.abs(delta) < 4) return;
-                    moved = true;
+                    if (Math.abs(delta) < 3) return;
+                    engageDrag();
                 }
-                moveEv.preventDefault();
-                const targetH = Math.round(Math.min(liveMax, Math.max(160, isOpenDown ? startHeight + delta : startHeight - delta)));
+                const targetH = Math.round(Math.min(dragMax, Math.max(160, isOpenDown ? startHeight + delta : startHeight - delta)));
                 if (win && typeof win.requestAnimationFrame === 'function') {
-                    if (dragRaf && typeof win.cancelAnimationFrame === 'function') {
-                        win.cancelAnimationFrame(dragRaf);
+                    // 单次 rAF 合帧锁：高频 120Hz/240Hz 触控采样只更新目标值，绝不 cancel 重排导致掉帧卡顿
+                    pendingH = targetH;
+                    if (!dragRaf) {
+                        dragRaf = win.requestAnimationFrame(() => {
+                            dragRaf = 0;
+                            if (!ended && pendingH !== null) {
+                                const h = pendingH;
+                                pendingH = null;
+                                applyHeightFast(h);
+                            }
+                        });
                     }
-                    dragRaf = win.requestAnimationFrame(() => {
-                        dragRaf = 0;
-                        applyHeight(targetH);
-                    });
                 } else {
-                    applyHeight(targetH);
+                    applyHeightFast(targetH);
                 }
             };
 
             const onEnd = upEv => {
+                if (ended) return;
                 const ue = upEv && (upEv.originalEvent || upEv);
                 if (typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
-                $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                ended = true;
+
+                if (useNativeDocEvents) {
+                    doc.removeEventListener('pointermove', onMove);
+                    doc.removeEventListener('touchmove', onTouchMoveGuard);
+                    doc.removeEventListener('pointerup', onEnd);
+                    doc.removeEventListener('pointercancel', onEnd);
+                } else {
+                    $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                }
                 if (dragRaf && win && typeof win.cancelAnimationFrame === 'function') {
                     win.cancelAnimationFrame(dragRaf);
                     dragRaf = 0;
                 }
+                if (moved && pendingH !== null) {
+                    const finalH = pendingH;
+                    pendingH = null;
+                    applyHeightFast(finalH);
+                }
+                $panel.removeClass('acu-resizing');
                 $control.removeClass('active');
                 if (typeof pointerId === 'number' && typeof controlEl.releasePointerCapture === 'function') {
                     try { controlEl.releasePointerCapture(pointerId); } catch { /* ignore */ }
@@ -2281,9 +2348,11 @@ export function createVisualizerApp() {
 
                 if (moved) {
                     lastHeightControlTapTs = 0;
+                    const committedH = Math.round(currentH || startHeight);
+                    $panel.attr('data-acu-requested-height', String(committedH));
                     if (tName) {
                         const heights = getTableHeights();
-                        heights[tName] = Math.round(currentH || startHeight);
+                        heights[tName] = committedH;
                         saveTableHeights(heights);
                     }
                 } else if (!upEv || upEv.type !== 'pointercancel') {
@@ -2298,9 +2367,16 @@ export function createVisualizerApp() {
                 }
             };
 
-            $(doc)
-                .on(`pointermove${dragNs}`, onMove)
-                .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+            if (useNativeDocEvents) {
+                doc.addEventListener('pointermove', onMove, { passive: false });
+                doc.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
+                doc.addEventListener('pointerup', onEnd, { passive: true });
+                doc.addEventListener('pointercancel', onEnd, { passive: true });
+            } else {
+                $(doc)
+                    .on(`pointermove${dragNs}`, onMove)
+                    .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+            }
         });
 
         $body.on(`dblclick${EVENT_NS}`, `${rootSel} .acu-height-control`, function (e) {

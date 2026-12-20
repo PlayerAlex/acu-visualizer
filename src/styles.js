@@ -962,6 +962,7 @@ export function buildMainStylesText() {
             display: flex !important;
             flex-direction: column !important;
             contain: layout;
+            overflow-anchor: none;
         }
         .acu-wrapper${R}.acu-mode-viewport {
             position: fixed !important;
@@ -1388,7 +1389,7 @@ export function buildMainStylesText() {
             box-shadow: 0 0 0 2px var(--acu-error-bg) !important;
         }
 
-        /* ========== 悬浮数据面板（骰子前端纯色清晰卡片风） ========== */
+        /* ========== 悬浮数据面板（骰子前端纯色清晰卡片风 + 丝滑开合缓冲动画） ========== */
         .acu-wrapper${R} .acu-data-display {
             position: absolute !important;
             bottom: calc(100% + 10px) !important;
@@ -1401,26 +1402,70 @@ export function buildMainStylesText() {
             border: 1px solid var(--acu-border) !important;
             border-radius: 8px !important;
             box-shadow: 0 8px 30px var(--acu-shadow) !important;
-            display: none !important;
+            display: flex !important;
             flex-direction: column !important;
             z-index: 60 !important;
             overflow: hidden;
             contain: layout style;
+            overflow-anchor: none;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none !important;
+            transform: translate3d(0, 12px, 0) scale(0.985);
+            transform-origin: bottom center;
+            transition:
+                opacity 180ms cubic-bezier(0.4, 0, 1, 1),
+                transform 180ms cubic-bezier(0.4, 0, 1, 1),
+                visibility 0s linear 180ms;
+        }
+        .acu-wrapper${R}.acu-floating-collapsed .acu-data-display {
+            display: none !important;
+        }
+        .acu-wrapper${R} .acu-data-display.acu-resizing {
+            transition: none !important;
+            animation: none !important;
+            will-change: height;
+            box-shadow: 0 4px 14px var(--acu-shadow) !important;
+        }
+        .acu-wrapper${R} .acu-data-display.acu-resizing .acu-panel-content {
+            pointer-events: none !important;
         }
         .acu-wrapper${R} .acu-data-display.acu-open-down {
             bottom: auto !important;
             top: calc(100% + 10px) !important;
+            transform: translate3d(0, -12px, 0) scale(0.985);
+            transform-origin: top center;
         }
         .acu-wrapper${R} .acu-data-display.visible {
-            display: flex !important;
-            animation: acuPanelReveal var(--acu-motion-normal) var(--acu-ease-standard);
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto !important;
+            transform: translate3d(0, 0, 0) scale(1);
+            transition:
+                opacity 230ms cubic-bezier(0.16, 1, 0.3, 1),
+                transform 230ms cubic-bezier(0.16, 1, 0.3, 1),
+                visibility 0s linear 0s;
         }
         .acu-wrapper${R} .acu-data-display.acu-no-anim {
+            transition: none !important;
             animation: none !important;
         }
-        @keyframes acuPanelReveal {
-            from { opacity: 0; transform: translateY(6px); }
-            to { opacity: 1; transform: translateY(0); }
+        @keyframes acuTabContentFade {
+            from { opacity: 0.35; transform: translate3d(0, 4px, 0); }
+            to { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        .acu-wrapper${R} .acu-data-display .acu-panel-content.acu-tab-swap-in {
+            animation: acuTabContentFade 160ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .acu-wrapper${R} .acu-data-display,
+            .acu-wrapper${R} .acu-data-display.visible {
+                transition: none !important;
+                transform: none !important;
+            }
+            .acu-wrapper${R} .acu-data-display .acu-panel-content.acu-tab-swap-in {
+                animation: none !important;
+            }
         }
 
         /* 面板顶栏（骰子前端双行左标题 + 分组幽灵动作条） */
@@ -1521,6 +1566,7 @@ export function buildMainStylesText() {
         .acu-wrapper${R} .acu-panel-control-set {
             padding-left: 4px;
             border-left: 1px solid var(--acu-border);
+            touch-action: none !important;
         }
 
         /* 幽灵图标按钮（骰子前端 .acu-view-btn / .acu-height-control / .acu-close-btn） */
@@ -1567,6 +1613,7 @@ export function buildMainStylesText() {
             animation: acuAlertPulse 1.8s infinite;
         }
         .acu-wrapper${R} .acu-height-control {
+            position: relative !important;
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
@@ -6386,16 +6433,16 @@ export function buildMainStylesText() {
             .acu-wrapper${R} button.acu-action-btn:hover {
                 transform: none !important;
             }
-            /* 对齐骰子前端 .acu-has-visible-panel：移动端展开数据面板时，导航栏限高内部纵向滚动并锚定功能区，将主体空间完整还给数据面板 */
-            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) {
+            /* 移动端导航栏恒定安全限高与标签区内部纵向滚动：点开/关闭任意表格时导航栏 0px 跳动，同时始终为上方数据面板保留充足视口空间 */
+            .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) {
                 display: flex !important;
                 flex-direction: column !important;
                 align-items: stretch !important;
-                max-height: clamp(152px, 28dvh, 196px) !important;
+                max-height: clamp(168px, 30dvh, 236px) !important;
                 overflow: hidden !important;
                 overscroll-behavior: contain;
             }
-            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-tabs-area {
+            .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-tabs-area {
                 flex: 1 1 auto !important;
                 min-height: 0 !important;
                 align-content: start !important;
@@ -6405,8 +6452,8 @@ export function buildMainStylesText() {
                 -webkit-overflow-scrolling: touch;
                 scrollbar-width: none !important;
             }
-            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-separator,
-            .acu-wrapper${R}.acu-has-visible-panel .acu-nav-container:not(.collapsed) .acu-nav-actions-area {
+            .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-separator,
+            .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-actions-area {
                 flex: 0 0 auto !important;
             }
             .acu-wrapper${R} .acu-data-card,
@@ -6426,6 +6473,12 @@ export function buildMainStylesText() {
                 min-width: 34px !important;
                 min-height: 34px !important;
                 flex: 0 0 34px !important;
+            }
+            .acu-wrapper${R} .acu-panel-header .acu-height-control::before {
+                content: '';
+                position: absolute;
+                inset: -5px;
+                touch-action: none;
             }
             ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
                 column-count: 1 !important;
