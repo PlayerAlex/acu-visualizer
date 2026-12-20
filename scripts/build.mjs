@@ -1,13 +1,14 @@
 /**
  * 零依赖确定性构建脚本：
  * 将 src/*.js 模块打包为单文件 IIFE (dist/acu-visualizer.js)
- * 并生成可直接导入酒馆助手的 JSON 脚本 (dist/可视化前端-V14.00.json)
+ * 并生成可直接导入酒馆助手的 JSON 脚本 (dist/可视化前端-V<SCRIPT_VERSION>.json)
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { SCRIPT_VERSION } from '../src/constants.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -29,17 +30,19 @@ const MODULE_ORDER = [
     './index.js',
 ];
 
+const VERSION_TAG = `V${SCRIPT_VERSION}`;
+
 const SCRIPT_META = {
     type: 'script',
     enabled: true,
-    name: '可视化前端-V14.10',
+    name: `可视化前端-${VERSION_TAG}`,
     id: 'a718d1f6-9abe-455e-9490-bf448b8308ac',
     info: [
         '原作者:夏休期',
         '二改作者:a1185673398',
         '三改作者:星火（已休眠）',
         '思路借鉴：九颜、Zaria',
-        'V14.10 骰子前端视觉重构、极夜深空主题、导航仪表盘与 龙血玄黄·数据库 2.2+ 适配版',
+        `${VERSION_TAG} 骰子前端视觉重构、通用三列仪表盘、导航右下角布局与 龙血玄黄·数据库 2.2+ 适配版`,
     ].join('\n'),
     button: {
         enabled: true,
@@ -108,7 +111,7 @@ export function buildBundle() {
     });
 
     const bundleJs = [
-        '/* 龙血玄黄·数据库 可视化前端 V14.10 (Auto-generated from src/) */',
+        `/* 龙血玄黄·数据库 可视化前端 ${VERSION_TAG} (Auto-generated from src/) */`,
         '(function () {',
         "  'use strict';",
         '  const __modules = {',

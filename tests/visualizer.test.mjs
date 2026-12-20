@@ -27,7 +27,7 @@ import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
 import { showSettingsModal } from '../src/modals.js';
 import { clearStorageCacheForTests, getConfig } from '../src/storage.js';
 import { resetHostCacheForTests } from '../src/host.js';
-import { ACTION_BUTTON_DEFS, CONFIG_VERSION, DEFAULT_CONFIG, ROOT_CLASS, STORAGE_KEYS, TAB_DASHBOARD } from '../src/constants.js';
+import { ACTION_BUTTON_DEFS, CONFIG_VERSION, DEFAULT_CONFIG, ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS, TAB_DASHBOARD } from '../src/constants.js';
 import { buildBundle } from '../scripts/build.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -628,6 +628,7 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         const html = appended[0].htmlStr;
         assert.ok(html.startsWith('<div class="acu-edit-overlay'), 'HTML 应已 trim，确保 jQuery 单根节点');
         assert.ok(html.includes('acu-settings-dialog'), '应包含骰子风格设置弹窗容器');
+        assert.ok(html.includes(`>v${SCRIPT_VERSION}<`), '设置页顶部版本徽章应同步当前 SCRIPT_VERSION');
         assert.ok(html.includes('data-group="tables"'), '设置应包含独立的“表格管理”分组');
         assert.ok(html.includes('data-group="navigation"'), '设置应包含独立的“导航管理”分组');
         assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
@@ -659,6 +660,7 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
 
 test('端到端打包产物: IIFE 语法合法、可干净挂载、支持设置/手动更新按钮并安全卸载', async () => {
     const built = buildBundle();
+    assert.equal(built.scriptJsonObj.name, `可视化前端-V${SCRIPT_VERSION}`, '构建脚本名称应自动对齐 SCRIPT_VERSION');
 
     const registeredUpdateCbs = new Set();
     const registeredFillStartCbs = new Set();

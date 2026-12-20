@@ -6,8 +6,14 @@
  */
 
 import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { SCRIPT_VERSION } from '../src/constants.js';
 import { buildBundle } from './build.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
 
 const errors = [];
 
@@ -37,7 +43,10 @@ if (fs.existsSync(built.outputJsPath) && fs.existsSync(built.outputJsonPath)) {
     if (parsed) {
         check(parsed.type === 'script', 'JSON 字段 type 必须为 "script"');
         check(parsed.enabled === true, 'JSON 字段 enabled 必须为 true');
-        check(typeof parsed.name === 'string' && parsed.name.length > 0, 'JSON 字段 name 不能为空');
+        check(parsed.name === `可视化前端-V${SCRIPT_VERSION}`, `JSON 字段 name 必须与 SCRIPT_VERSION 对齐 (期望: 可视化前端-V${SCRIPT_VERSION})`);
+        const semverParts = String(pkg.version || '').split('.');
+        const expectedScriptVer = semverParts.length === 3 ? `${semverParts[0]}.${semverParts[1]}${semverParts[2]}` : '';
+        check(expectedScriptVer === SCRIPT_VERSION, `package.json version (${pkg.version}) 与 SCRIPT_VERSION (${SCRIPT_VERSION}) 不一致`);
         check(typeof parsed.id === 'string' && parsed.id.length > 0, 'JSON 字段 id 不能为空');
         check(typeof parsed.content === 'string' && parsed.content.length > 1000, 'JSON 字段 content 无效');
         check(parsed.button && typeof parsed.button === 'object', 'JSON 缺少 button 字段');

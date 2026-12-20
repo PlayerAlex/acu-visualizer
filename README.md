@@ -1,13 +1,13 @@
-# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.10）
+# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.20）
 
 面向 SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）与 **龙血玄黄·数据库（AlbusKen/shujuku 2.2+）** 的现代化模块化可视化前端脚本。
 
 ## 成品导入文件
 
-- 直接导入酒馆助手的脚本包：[dist/可视化前端-V14.10.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.10.json)
-- 构建产物保留原脚本 `id`（`a718d1f6-9abe-455e-9490-bf448b8308ac`）与全部用户配置键名，从 V13.50 / V14.00 升级自动无缝迁移。
+- 直接导入酒馆助手的脚本包：[dist/可视化前端-V14.20.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.20.json)
+- 构建产物保留原脚本 `id`（`a718d1f6-9abe-455e-9490-bf448b8308ac`）与全部用户配置键名，从 V13.50 / V14.00 / V14.10 升级自动无缝迁移。
 
-## V14.10 核心升级
+## V14.20 核心特性
 
 1. **骰子前端视觉体系与 16 套四字中文主题**：
    - 表格面板、通用三列仪表盘、卡片预览、设置弹窗与选项条全面采用骰子前端的纯色稳重卡片风（告别半透明透字与虚线杂乱感），默认启用**极夜深空**，内置**跟随酒馆**、**奶龙配色**、**奶油极简**、**暗夜地雷**、**深蓝磨砂**等 16 套统一四字中文命名主题，同时支持一键覆写 2.2+ `#acu-app-v2` 全部 23 项主题 Token。
@@ -31,7 +31,7 @@
 ```powershell
 . X:\gongzuoqu\qianzhi\env-dev.ps1
 cd X:\gongzuoqu\acu-visualizer
-npm run build      # 打包 dist/acu-visualizer.js 与 dist/可视化前端-V14.10.json
+npm run build      # 打包 dist/acu-visualizer.js 与 dist/可视化前端-V14.20.json
 npm run validate   # 校验源码/产物一致性、语法、JSON Schema 与静态安全审计
 npm test           # 运行全部单元、交互与端到端沙箱测试
 ```

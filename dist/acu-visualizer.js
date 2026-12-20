@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.10 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.20 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.1.0';
+    const SCRIPT_VERSION = '14.20';
     const CONFIG_VERSION = 5;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
