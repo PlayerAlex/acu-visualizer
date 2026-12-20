@@ -20,6 +20,7 @@ import {
 import {
     collectDetailedChanges,
     renderChangesPanelHtml,
+    revertChangeBatch,
     revertSingleChange,
 } from './changesPanel.js';
 import {
@@ -139,6 +140,7 @@ export function createVisualizerApp() {
         diffMap: new Set(),
         changesList: [],
         changesFilter: 'all',
+        changesFilterTable: '',
         changesSearchTerm: '',
         favActiveTag: '',
         favSearchTerm: '',
@@ -179,20 +181,20 @@ export function createVisualizerApp() {
 
     const getOrderedNavKeys = (regularNames, regularMap, config) => {
         const showDashInNav = Boolean(config.showDashboard && config.dashboardPosition === 'panel');
-        const tailSystemTabs = [];
-        if (config.showChangesTab !== false) tailSystemTabs.push(TAB_CHANGES);
-        if (config.showVariablesTab !== false) tailSystemTabs.push(TAB_VARIABLES);
-        if (config.showFavoritesTab !== false) tailSystemTabs.push(TAB_FAVORITES);
+        const headSystemTabs = [];
+        if (showDashInNav) headSystemTabs.push(TAB_DASHBOARD);
+        if (config.showChangesTab !== false) headSystemTabs.push(TAB_CHANGES);
+        if (config.showFavoritesTab !== false) headSystemTabs.push(TAB_FAVORITES);
+        if (config.showVariablesTab !== false) headSystemTabs.push(TAB_VARIABLES);
 
-        const defaultKeys = (showDashInNav ? [TAB_DASHBOARD] : []).concat(regularNames, tailSystemTabs);
+        const defaultKeys = headSystemTabs.concat(regularNames);
         const savedOrder = getSavedTableOrder();
         if (!savedOrder || savedOrder.length === 0) return defaultKeys;
         const validSet = new Set(defaultKeys);
         const validSaved = savedOrder.filter(key => validSet.has(key));
-        const hasDash = validSaved.includes(TAB_DASHBOARD);
+        const missingHeadTabs = headSystemTabs.filter(key => !validSaved.includes(key));
         const remainderTables = regularNames.filter(name => !validSaved.includes(name));
-        const remainderTail = tailSystemTabs.filter(key => !validSaved.includes(key));
-        return (showDashInNav && !hasDash ? [TAB_DASHBOARD] : []).concat(validSaved, remainderTables, remainderTail);
+        return missingHeadTabs.concat(validSaved, remainderTables);
     };
 
     const getActionButtonsHtml = () => {
@@ -221,6 +223,7 @@ export function createVisualizerApp() {
         state.rawData = null;
         state.diffMap.clear();
         state.changesList = [];
+        state.changesFilterTable = '';
         state.changesSearchTerm = '';
         state.favSearchTerm = '';
         state.varSearchTerm = '';
@@ -467,6 +470,7 @@ export function createVisualizerApp() {
         } else if (activeTab === TAB_CHANGES) {
             $area.html(renderChangesPanelHtml(state.changesList, {
                 filterType: state.changesFilter,
+                filterTable: state.changesFilterTable,
                 searchTerm: state.changesSearchTerm,
             }));
         } else if (activeTab === TAB_VARIABLES) {
@@ -738,6 +742,7 @@ export function createVisualizerApp() {
             state.changesSearchTerm = '';
             $area.html(renderChangesPanelHtml(state.changesList, {
                 filterType: state.changesFilter,
+                filterTable: state.changesFilterTable,
                 searchTerm: state.changesSearchTerm,
             }));
         } else if (tableName === TAB_VARIABLES) {
@@ -997,6 +1002,7 @@ export function createVisualizerApp() {
         if (!$ || getActiveTabState() !== TAB_CHANGES) return;
         const fullHtml = renderChangesPanelHtml(state.changesList, {
             filterType: state.changesFilter,
+            filterTable: state.changesFilterTable,
             searchTerm: state.changesSearchTerm,
         });
         const $temp = $('<div>').html(fullHtml);
@@ -1512,6 +1518,11 @@ export function createVisualizerApp() {
             state.changesFilter = String($(this).attr('data-change-filter') || 'all');
             renderActiveTablePanelOnly();
         });
+        $body.on(`click${EVENT_NS}`, `${rootSel} [data-change-table]`, function (e) {
+            e.stopPropagation();
+            state.changesFilterTable = String($(this).attr('data-change-table') || '');
+            renderActiveTablePanelOnly();
+        });
         $body.on(`input${EVENT_NS}`, `${rootSel} #acu-changes-search-input`, function () {
             state.changesSearchTerm = String($(this).val() || '');
             debouncedChangesSearchUpdate();
@@ -1521,6 +1532,7 @@ export function createVisualizerApp() {
             saveContextSnapshot(state.contextKey, state.rawData);
             state.diffMap.clear();
             state.changesList = [];
+            state.changesFilterTable = '';
             showToast('success', '已确认全部变更');
             pushDebugLog('info', '已在审核面板确认全部变更');
             renderInterface(false);
@@ -1537,8 +1549,27 @@ export function createVisualizerApp() {
                 pushDebugLog('error', `还原变更失败 (${target.tableName})`, res.message || '');
                 return;
             }
-            showToast('success', `已还原「${target.tableName} · ${target.title}」`);
+            showToast('success', `已还原「${target.tableName} · ${target.header || target.title}」`);
             pushDebugLog('info', `已还原变更：${target.tableName} · ${target.title}`);
+            state.rawData = null;
+            renderInterface(true);
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-revert-group-btn`, async function (e) {
+            e.stopPropagation();
+            const rawIds = String($(this).attr('data-change-ids') || '');
+            const ids = rawIds.split('||').filter(Boolean);
+            const targets = ids.map(id => state.changesList.find(c => c.id === id)).filter(Boolean);
+            if (targets.length === 0) return;
+            const api = getDB();
+            const res = await runWithWriteGuard(() => revertChangeBatch(api, targets, state.tablesByKey));
+            if (!res.ok) {
+                showToast('error', res.message || '整行还原失败');
+                pushDebugLog('error', `整行还原失败 (${targets[0].tableName})`, res.message || '');
+                return;
+            }
+            const skipNote = res.skipped > 0 ? `（跳过 ${res.skipped} 处已锁定）` : '';
+            showToast('success', `已整行还原 ${res.reverted} 处字段${skipNote}`);
+            pushDebugLog('info', `整行还原：${targets[0].tableName} · ${targets[0].title} (${res.reverted})`);
             state.rawData = null;
             renderInterface(true);
         });

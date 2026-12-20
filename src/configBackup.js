@@ -5,6 +5,7 @@
  */
 
 import { ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS } from './constants.js';
+import { clearCustomThemesCacheForTests } from './customThemes.js';
 import { clearFavoritesCacheForTests } from './favorites.js';
 import { getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
 import { clearIconPresetCacheForTests, safeFileReadAsText } from './iconPresets.js';
@@ -87,6 +88,7 @@ export function importFullConfigBackup(payload) {
     // 忽略未知键防止污染第三方存储
     const ignoredKeys = Object.keys(payload.data).filter(k => !allowedSet.has(k)).length;
     clearStorageCacheForTests();
+    clearCustomThemesCacheForTests();
     clearIconPresetCacheForTests();
     clearRegexPresetCacheForTests();
     clearFavoritesCacheForTests();

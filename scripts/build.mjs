@@ -19,6 +19,7 @@ const MODULE_ORDER = [
     './constants.js',
     './utils.js',
     './host.js',
+    './customThemes.js',
     './storage.js',
     './data.js',
     './diceCompat.js',
@@ -51,7 +52,7 @@ const SCRIPT_META = {
         '二改作者:a1185673398',
         '三改作者:星火（已休眠）',
         '思路借鉴：九颜、Zaria',
-        `${VERSION_TAG} 骰子前端视觉重构、图标/正则预设、审核/变量/收藏夹标签、数据库弹窗同步与 龙血玄黄·数据库 2.2+ 适配版`,
+        `${VERSION_TAG} 自定义背景主题与表格特化、全端移动端适配、审核/变量/收藏夹与 龙血玄黄·数据库 2.2+ 适配版`,
     ].join('\n'),
     button: {
         enabled: true,

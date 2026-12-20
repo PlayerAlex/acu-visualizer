@@ -4,7 +4,8 @@
  * - 规范化主题 ID，防止未知旧主题导致样式变量缺失
  */
 
-import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS, THEME_VARS } from './constants.js';
+import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } from './constants.js';
+import { isValidThemeId } from './customThemes.js';
 import { getHostWindow } from './host.js';
 import { deepClone } from './utils.js';
 
@@ -130,10 +131,10 @@ export function getConfig() {
     if (!merged.optionTable || typeof merged.optionTable !== 'string') {
         merged.optionTable = 'auto';
     }
-    if (!merged.theme || !THEME_VARS[merged.theme]) {
+    if (!merged.theme || !isValidThemeId(merged.theme)) {
         merged.theme = DEFAULT_CONFIG.theme;
     }
-    if (merged.dbTheme && merged.dbTheme !== 'default' && merged.dbTheme !== 'sync' && !THEME_VARS[merged.dbTheme]) {
+    if (merged.dbTheme && merged.dbTheme !== 'default' && merged.dbTheme !== 'sync' && !isValidThemeId(merged.dbTheme)) {
         merged.dbTheme = 'sync';
     }
     if (typeof merged.syncDbPopup !== 'boolean') {

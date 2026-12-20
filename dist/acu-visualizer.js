@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.70 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.80 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.70';
+    const SCRIPT_VERSION = '14.80';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -40,6 +40,7 @@
         REGEX_PRESETS: 'acu_fe_regex_presets_v1',
         FAVORITES: 'acu_fe_favorites_v1',
         CONFIG_PROFILES: 'acu_fe_config_profiles_v1',
+        CUSTOM_THEMES: 'acu_fe_custom_themes_v1',
     };
 
     const ACTION_BUTTON_DEFS = [
@@ -1513,6 +1514,890 @@
 
     Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
   },
+  './customThemes.js': function (exports, __require) {
+    /**
+     * 自定义背景主题管理与可视化编辑器模块：
+     * 1. 支持新建、克隆、编辑、删除、导入与导出多套用户自定义背景主题（纯色配色 + 可选背景图片URL/遮罩/模糊）
+     * 2. 自动从用户编辑的核心色板派生完整 CSS 变量与 龙血玄黄·数据库 2.2+ (#acu-app-v2) 23 项 Token
+     * 3. 严格校验背景图 URL（仅允许 http/https/data:image，拒绝 SVG 与 CSS 注入字符）
+     */
+
+    const { ROOT_CLASS, STORAGE_KEYS, THEMES, THEME_VARS } = __require('./constants.js');
+    const { getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
+    const { clamp, deepClone, escapeAttr, escapeHtml } = __require('./utils.js');
+
+    const CUSTOM_THEME_ID_PREFIX = 'custom_';
+    const CUSTOM_THEMES_SCHEMA_VERSION = 1;
+
+    const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+    const SAFE_BG_URL_RE = /^(https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|gif);base64,)/i;
+
+    let customThemesCache = null;
+
+    function getStorageBackend() {
+        try {
+            const win = getHostWindow();
+            if (win && win.localStorage) return win.localStorage;
+        } catch {
+            // ignore
+        }
+        try {
+            if (typeof localStorage !== 'undefined') return localStorage;
+        } catch {
+            // ignore
+        }
+        return null;
+    }
+
+    function clearCustomThemesCacheForTests() {
+        customThemesCache = null;
+    }
+
+    function normalizeHexColor(raw, fallback = '#252525') {
+        const s = String(raw || '').trim();
+        if (HEX_COLOR_RE.test(s)) {
+            if (s.length === 4) {
+                return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+            }
+            return s.toLowerCase();
+        }
+        const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+        if (m) {
+            const toHex = n => clamp(parseInt(n, 10) || 0, 0, 255).toString(16).padStart(2, '0');
+            return `#${toHex(m[1])}${toHex(m[2])}${toHex(m[3])}`;
+        }
+        return fallback;
+    }
+
+    function hexToRgb(hex) {
+        const norm = normalizeHexColor(hex, '#252525');
+        return {
+            r: parseInt(norm.slice(1, 3), 16),
+            g: parseInt(norm.slice(3, 5), 16),
+            b: parseInt(norm.slice(5, 7), 16),
+        };
+    }
+
+    function rgbToHex(r, g, b) {
+        const c = v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0');
+        return `#${c(r)}${c(g)}${c(b)}`;
+    }
+
+    function mixHex(hexA, hexB, weightB = 0.2) {
+        const a = hexToRgb(hexA);
+        const b = hexToRgb(hexB);
+        const w = clamp(Number(weightB) || 0, 0, 1);
+        return rgbToHex(
+            a.r + (b.r - a.r) * w,
+            a.g + (b.g - a.g) * w,
+            a.b + (b.b - a.b) * w
+        );
+    }
+
+    function hexToRgba(hex, alpha = 1) {
+        const { r, g, b } = hexToRgb(hex);
+        const a = Math.round(clamp(Number(alpha), 0, 1) * 1000) / 1000;
+        return `rgba(${r}, ${g}, ${b}, ${a})`;
+    }
+
+    function sanitizeBackgroundImageUrl(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return '';
+        if (s.length > 1024 * 1024 * 2) return '';
+        if (/[\r\n"'()<>\\;{}]/.test(s)) return '';
+        if (/svg/i.test(s) && /^data:/i.test(s)) return '';
+        if (!SAFE_BG_URL_RE.test(s)) return '';
+        return s;
+    }
+
+    function createDefaultCustomPalette(colorScheme = 'dark') {
+        if (colorScheme === 'light') {
+            return {
+                colorScheme: 'light',
+                bgPanel: '#f6f5f2',
+                bgNav: '#edeae4',
+                cardBg: '#ffffff',
+                inputBg: '#ffffff',
+                border: '#d6d1c7',
+                textMain: '#24221f',
+                textSub: '#6b655c',
+                accent: '#5b6ee1',
+                btnBg: '#e7e3db',
+                btnActiveBg: '#5b6ee1',
+                btnActiveText: '#ffffff',
+                bgImage: '',
+                bgImageOpacity: 82,
+                bgImageBlur: 0,
+            };
+        }
+        return {
+            colorScheme: 'dark',
+            bgPanel: '#252525',
+            bgNav: '#2b2b2b',
+            cardBg: '#2d3035',
+            inputBg: '#1e2024',
+            border: '#444444',
+            textMain: '#eeeeee',
+            textSub: '#aaaaaa',
+            accent: '#9b8cd9',
+            btnBg: '#3a3a3a',
+            btnActiveBg: '#6a5acd',
+            btnActiveText: '#ffffff',
+            bgImage: '',
+            bgImageOpacity: 78,
+            bgImageBlur: 0,
+        };
+    }
+
+    function extractEditablePaletteFromTheme(themeId) {
+        const resolved = getResolvedThemeVars(themeId);
+        if (!resolved || resolved.isNative) {
+            return createDefaultCustomPalette('dark');
+        }
+        const isLight = resolved.colorScheme === 'light';
+        const base = createDefaultCustomPalette(isLight ? 'light' : 'dark');
+        return {
+            colorScheme: isLight ? 'light' : 'dark',
+            bgPanel: normalizeHexColor(resolved.bgPanel, base.bgPanel),
+            bgNav: normalizeHexColor(resolved.bgNav, base.bgNav),
+            cardBg: normalizeHexColor(resolved.cardBg, base.cardBg),
+            inputBg: normalizeHexColor(resolved.inputBg, base.inputBg),
+            border: normalizeHexColor(resolved.border, base.border),
+            textMain: normalizeHexColor(resolved.textMain, base.textMain),
+            textSub: normalizeHexColor(resolved.textSub, base.textSub),
+            accent: normalizeHexColor(resolved.accent || resolved.uiColor, base.accent),
+            btnBg: normalizeHexColor(resolved.btnBg, base.btnBg),
+            btnActiveBg: normalizeHexColor(resolved.btnActiveBg, base.btnActiveBg),
+            btnActiveText: normalizeHexColor(resolved.btnActiveText, base.btnActiveText),
+            bgImage: sanitizeBackgroundImageUrl(resolved.bgImage || ''),
+            bgImageOpacity: Number.isFinite(Number(resolved.bgImageOpacity))
+                ? clamp(Math.round(Number(resolved.bgImageOpacity)), 15, 98)
+                : base.bgImageOpacity,
+            bgImageBlur: Number.isFinite(Number(resolved.bgImageBlur))
+                ? clamp(Math.round(Number(resolved.bgImageBlur)), 0, 20)
+                : 0,
+        };
+    }
+
+    function sanitizeCustomThemeEntry(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const rawId = String(raw.id || '').trim();
+        const id = rawId.startsWith(CUSTOM_THEME_ID_PREFIX) && /^custom_[a-z0-9_-]{3,40}$/i.test(rawId)
+            ? rawId
+            : `${CUSTOM_THEME_ID_PREFIX}${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const name = String(raw.name || '').trim().slice(0, 28) || '自定义主题';
+        const scheme = raw.colorScheme === 'light' ? 'light' : 'dark';
+        const fallback = createDefaultCustomPalette(scheme);
+        const p = raw.palette && typeof raw.palette === 'object' ? raw.palette : raw;
+        return {
+            id,
+            name,
+            colorScheme: scheme,
+            palette: {
+                colorScheme: scheme,
+                bgPanel: normalizeHexColor(p.bgPanel, fallback.bgPanel),
+                bgNav: normalizeHexColor(p.bgNav, fallback.bgNav),
+                cardBg: normalizeHexColor(p.cardBg, fallback.cardBg),
+                inputBg: normalizeHexColor(p.inputBg, fallback.inputBg),
+                border: normalizeHexColor(p.border, fallback.border),
+                textMain: normalizeHexColor(p.textMain, fallback.textMain),
+                textSub: normalizeHexColor(p.textSub, fallback.textSub),
+                accent: normalizeHexColor(p.accent, fallback.accent),
+                btnBg: normalizeHexColor(p.btnBg, fallback.btnBg),
+                btnActiveBg: normalizeHexColor(p.btnActiveBg, fallback.btnActiveBg),
+                btnActiveText: normalizeHexColor(p.btnActiveText, fallback.btnActiveText),
+                bgImage: sanitizeBackgroundImageUrl(p.bgImage || ''),
+                bgImageOpacity: Number.isFinite(Number(p.bgImageOpacity))
+                    ? clamp(Math.round(Number(p.bgImageOpacity)), 15, 98)
+                    : fallback.bgImageOpacity,
+                bgImageBlur: Number.isFinite(Number(p.bgImageBlur))
+                    ? clamp(Math.round(Number(p.bgImageBlur)), 0, 20)
+                    : 0,
+            },
+            updatedAt: Number(raw.updatedAt) || Date.now(),
+        };
+    }
+
+    function getCustomThemes() {
+        if (Array.isArray(customThemesCache)) return deepClone(customThemesCache);
+        const store = getStorageBackend();
+        if (!store) {
+            customThemesCache = [];
+            return [];
+        }
+        try {
+            const raw = store.getItem(STORAGE_KEYS.CUSTOM_THEMES);
+            const parsed = raw ? JSON.parse(raw) : [];
+            const list = Array.isArray(parsed)
+                ? parsed.map(sanitizeCustomThemeEntry).filter(Boolean)
+                : [];
+            const dedup = [];
+            const seen = new Set();
+            for (const item of list) {
+                if (!seen.has(item.id)) {
+                    seen.add(item.id);
+                    dedup.push(item);
+                }
+            }
+            customThemesCache = dedup;
+        } catch {
+            customThemesCache = [];
+        }
+        return deepClone(customThemesCache);
+    }
+
+    function persistCustomThemes(list) {
+        customThemesCache = deepClone(list);
+        const store = getStorageBackend();
+        if (!store) return;
+        try {
+            store.setItem(STORAGE_KEYS.CUSTOM_THEMES, JSON.stringify(list));
+        } catch (err) {
+            console.warn('[ACU-FE] 保存自定义主题失败:', err);
+        }
+    }
+
+    function saveCustomTheme(draft, editingId = null) {
+        const cleanName = String(draft?.name || '').trim();
+        if (!cleanName) return { ok: false, message: '请输入主题名称' };
+        const list = getCustomThemes();
+        const targetId = editingId && String(editingId).startsWith(CUSTOM_THEME_ID_PREFIX)
+            ? String(editingId)
+            : `${CUSTOM_THEME_ID_PREFIX}${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const entry = sanitizeCustomThemeEntry({
+            ...draft,
+            id: targetId,
+            name: cleanName,
+            updatedAt: Date.now(),
+        });
+        const idx = list.findIndex(t => t.id === targetId);
+        const next = idx >= 0
+            ? list.map((t, i) => (i === idx ? entry : t))
+            : [...list, entry];
+        persistCustomThemes(next);
+        return { ok: true, theme: entry, created: idx < 0 };
+    }
+
+    function deleteCustomTheme(themeId) {
+        const id = String(themeId || '').trim();
+        if (!id) return false;
+        const list = getCustomThemes();
+        const next = list.filter(t => t.id !== id);
+        if (next.length === list.length) return false;
+        persistCustomThemes(next);
+        return true;
+    }
+
+    function exportCustomThemesData() {
+        return {
+            format: 'acu-visualizer-custom-themes',
+            schemaVersion: CUSTOM_THEMES_SCHEMA_VERSION,
+            exportedAt: new Date().toISOString(),
+            themes: getCustomThemes(),
+        };
+    }
+
+    function importCustomThemesData(payload) {
+        const items = Array.isArray(payload)
+            ? payload
+            : (Array.isArray(payload?.themes) ? payload.themes : null);
+        if (!items) throw new Error('无效的主题 JSON 文件');
+        const existing = getCustomThemes();
+        const byId = new Map(existing.map(t => [t.id, t]));
+        let imported = 0;
+        for (const raw of items) {
+            const entry = sanitizeCustomThemeEntry(raw);
+            if (!entry) continue;
+            byId.set(entry.id, entry);
+            imported++;
+        }
+        if (imported === 0) throw new Error('未识别到可导入的自定义主题');
+        persistCustomThemes([...byId.values()]);
+        return { imported, total: byId.size };
+    }
+
+    function buildThemeVarsFromCustomTheme(entry) {
+        const clean = sanitizeCustomThemeEntry(entry);
+        if (!clean) return null;
+        const p = clean.palette;
+        const isDark = clean.colorScheme !== 'light';
+        const tableHead = mixHex(p.bgPanel, isDark ? '#ffffff' : '#000000', isDark ? 0.06 : 0.04);
+        const tableHover = mixHex(p.cardBg, isDark ? '#ffffff' : '#000000', isDark ? 0.08 : 0.05);
+        const btnHover = mixHex(p.btnBg, isDark ? '#ffffff' : '#000000', isDark ? 0.12 : 0.08);
+        const badgeBg = mixHex(p.cardBg, p.accent, isDark ? 0.16 : 0.12);
+
+        return {
+            colorScheme: clean.colorScheme,
+            isCustom: true,
+            uiColor: p.accent,
+            accent: p.accent,
+            bgNav: p.bgNav,
+            bgPanel: p.bgPanel,
+            dialogBg: p.bgPanel,
+            border: p.border,
+            textMain: p.textMain,
+            textSub: p.textSub,
+            btnBg: p.btnBg,
+            btnHover,
+            btnActiveBg: p.btnActiveBg,
+            btnActiveText: p.btnActiveText,
+            tableHead,
+            tableHover,
+            optBg: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.035)',
+            shadow: isDark ? 'rgba(0, 0, 0, 0.54)' : 'rgba(20, 20, 20, 0.15)',
+            cardBg: p.cardBg,
+            badgeBg,
+            menuBg: p.bgNav,
+            menuText: p.textMain,
+            inputBg: p.inputBg,
+            overlayBg: isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(17, 17, 17, 0.42)',
+            hlDiff: '#00d2d3',
+            hlDiffBg: 'rgba(0, 210, 211, 0.2)',
+            successText: isDark ? '#58c97a' : '#2f855a',
+            successBg: isDark ? 'rgba(88, 201, 122, 0.16)' : 'rgba(47, 133, 90, 0.13)',
+            warningText: isDark ? '#e6a84c' : '#b7791f',
+            warningBg: isDark ? 'rgba(230, 168, 76, 0.16)' : 'rgba(183, 121, 31, 0.13)',
+            errorText: isDark ? '#e87676' : '#c53030',
+            errorBg: isDark ? 'rgba(232, 118, 118, 0.16)' : 'rgba(197, 48, 48, 0.13)',
+            scrollbarTrack: p.bgNav,
+            scrollbarThumb: mixHex(p.border, p.textSub, 0.35),
+            v2Bg0: p.bgPanel,
+            v2Bg1: p.cardBg,
+            v2Bg2: p.btnBg,
+            v2SidebarBg: p.bgNav,
+            v2Accent: p.accent,
+            v2Accent2: p.btnActiveBg,
+            v2OnAccent: p.btnActiveText,
+            v2AccentGlow: hexToRgba(p.accent, 0.22),
+            bgImage: p.bgImage,
+            bgImageOpacity: p.bgImageOpacity,
+            bgImageBlur: p.bgImageBlur,
+        };
+    }
+
+    function getResolvedThemeVars(themeId) {
+        const id = String(themeId || '').trim();
+        if (!id) return null;
+        if (THEME_VARS[id]) return THEME_VARS[id];
+        if (id.startsWith(CUSTOM_THEME_ID_PREFIX)) {
+            const found = getCustomThemes().find(t => t.id === id);
+            if (found) return buildThemeVarsFromCustomTheme(found);
+        }
+        return null;
+    }
+
+    function isValidThemeId(themeId) {
+        return Boolean(getResolvedThemeVars(themeId));
+    }
+
+    function getAllThemeOptions() {
+        const builtins = THEMES.map(t => ({ id: t.id, name: t.name, isCustom: false }));
+        const customs = getCustomThemes().map(t => ({ id: t.id, name: t.name, isCustom: true }));
+        return [...builtins, ...customs];
+    }
+
+    function buildCustomThemesCss() {
+        const list = getCustomThemes();
+        if (list.length === 0) return '';
+        const R = `.${ROOT_CLASS}`;
+        return list.map(entry => {
+            const t = buildThemeVarsFromCustomTheme(entry);
+            if (!t) return '';
+            const cls = `.acu-theme-${entry.id}`;
+            const varsBlock = `${cls} {
+                color-scheme: ${t.colorScheme};
+                --acu-bg-nav: ${t.bgNav};
+                --acu-bg-panel: ${t.bgPanel};
+                --acu-dialog-bg: ${t.dialogBg};
+                --acu-border: ${t.border};
+                --acu-text-main: ${t.textMain};
+                --acu-ui-color: ${t.uiColor};
+                --acu-accent: ${t.accent};
+                --acu-text-sub: ${t.textSub};
+                --acu-btn-bg: ${t.btnBg};
+                --acu-btn-hover: ${t.btnHover};
+                --acu-btn-active-bg: ${t.btnActiveBg};
+                --acu-btn-active-text: ${t.btnActiveText};
+                --acu-table-head: ${t.tableHead};
+                --acu-table-hover: ${t.tableHover};
+                --acu-opt-bg: ${t.optBg};
+                --acu-shadow: ${t.shadow};
+                --acu-card-bg: ${t.cardBg};
+                --acu-badge-bg: ${t.badgeBg};
+                --acu-menu-bg: ${t.menuBg};
+                --acu-menu-text: ${t.menuText};
+                --acu-input-bg: ${t.inputBg};
+                --acu-overlay-bg: ${t.overlayBg};
+                --acu-hl-diff: ${t.hlDiff};
+                --acu-hl-diff-bg: ${t.hlDiffBg};
+                --acu-success-text: ${t.successText};
+                --acu-success-bg: ${t.successBg};
+                --acu-warning-text: ${t.warningText};
+                --acu-warning-bg: ${t.warningBg};
+                --acu-error-text: ${t.errorText};
+                --acu-error-bg: ${t.errorBg};
+                --acu-scrollbar-track: ${t.scrollbarTrack};
+                --acu-scrollbar-thumb: ${t.scrollbarThumb};
+            }`;
+
+            if (!t.bgImage) return varsBlock;
+
+            const maskAlpha = clamp((Number(t.bgImageOpacity) || 78) / 100, 0.15, 0.98);
+            const navMask = hexToRgba(t.bgNav, maskAlpha);
+            const panelMask = hexToRgba(t.bgPanel, maskAlpha);
+            const cardMask = hexToRgba(t.cardBg, Math.min(0.96, maskAlpha + 0.08));
+            const blurPx = clamp(Number(t.bgImageBlur) || 0, 0, 20);
+            const blurRule = blurPx > 0 ? `backdrop-filter: blur(${blurPx}px); -webkit-backdrop-filter: blur(${blurPx}px);` : '';
+
+            return `${varsBlock}
+            .acu-wrapper${R}${cls} .acu-nav-container {
+                background-image: linear-gradient(${navMask}, ${navMask}), url("${t.bgImage}") !important;
+                background-size: cover !important;
+                background-position: center !important;
+            }
+            .acu-wrapper${R}${cls} .acu-data-display,
+            .acu-edit-overlay${R} .acu-edit-dialog${cls} {
+                background-image: linear-gradient(${panelMask}, ${panelMask}), url("${t.bgImage}") !important;
+                background-size: cover !important;
+                background-position: center !important;
+            }
+            .acu-wrapper${R}${cls} .acu-data-card,
+            .acu-wrapper${R}${cls} .acu-dash-slot-card,
+            .acu-edit-overlay${R} .acu-edit-dialog${cls} .acu-set-card {
+                background: ${cardMask} !important;
+                ${blurRule}
+            }`;
+        }).join('\n');
+    }
+
+    function downloadJsonFile(filename, dataObj) {
+        const doc = getHostDocument();
+        const win = getHostWindow();
+        if (!doc || !doc.body || !win || typeof Blob === 'undefined' || !win.URL?.createObjectURL) return false;
+        try {
+            const blob = new Blob([JSON.stringify(dataObj, null, 2)], { type: 'application/json' });
+            const url = win.URL.createObjectURL(blob);
+            const a = doc.createElement('a');
+            a.href = url;
+            a.download = filename;
+            doc.body.appendChild(a);
+            a.click();
+            a.remove();
+            win.URL.revokeObjectURL(url);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    function readFileAsText(file) {
+        return new Promise((resolve, reject) => {
+            if (!file) {
+                reject(new Error('未选择文件'));
+                return;
+            }
+            if (typeof file.text === 'function') {
+                file.text().then(resolve, reject);
+                return;
+            }
+            if (typeof FileReader !== 'undefined') {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ''));
+                reader.onerror = () => reject(new Error('读取文件失败'));
+                reader.readAsText(file);
+                return;
+            }
+            reject(new Error('当前环境不支持读取文件'));
+        });
+    }
+
+    const COLOR_FIELDS = [
+        { key: 'bgPanel', label: '面板底色' },
+        { key: 'bgNav', label: '导航底色' },
+        { key: 'cardBg', label: '卡片底色' },
+        { key: 'inputBg', label: '输入底色' },
+        { key: 'accent', label: '主题强调' },
+        { key: 'btnBg', label: '按钮底色' },
+        { key: 'btnActiveBg', label: '激活按钮' },
+        { key: 'btnActiveText', label: '激活文字' },
+        { key: 'textMain', label: '主文字色' },
+        { key: 'textSub', label: '次文字色' },
+        { key: 'border', label: '边框线条' },
+    ];
+
+    /**
+     * 自定义背景主题可视化编辑器弹窗（支持桌面分栏与手机端全屏流式排布）
+     */
+    function showCustomThemeStudioModal({ currentThemeId = 'dark', overlayStyleAttr = '', onApplyTheme, onThemesChanged } = {}) {
+        const $ = getJQ();
+        if (!$) return;
+        $('.acu-theme-studio-overlay').remove();
+
+        const themeCls = `acu-theme-${escapeAttr(currentThemeId || 'dark')}`;
+        const existingList = getCustomThemes();
+        const initialEditing = existingList.find(t => t.id === currentThemeId) || existingList[0] || null;
+
+        let editingId = initialEditing ? initialEditing.id : null;
+        let draftName = initialEditing ? initialEditing.name : '我的自定义主题';
+        let draftPalette = initialEditing
+            ? deepClone(initialEditing.palette)
+            : extractEditablePaletteFromTheme(currentThemeId || 'dark');
+
+        const buildListHtml = () => {
+            const list = getCustomThemes();
+            if (list.length === 0) {
+                return '<div class="acu-empty-hint">暂无自定义主题，可直接右侧配色并保存</div>';
+            }
+            return list.map(item => {
+                const p = item.palette || {};
+                const active = item.id === editingId;
+                return `
+                    <div class="acu-theme-studio-item ${active ? 'active' : ''}" data-custom-theme-id="${escapeAttr(item.id)}">
+                        <span class="acu-theme-swatches">
+                            <i style="background:${escapeAttr(p.bgPanel || '#252525')}"></i>
+                            <i style="background:${escapeAttr(p.cardBg || '#2d3035')}"></i>
+                            <i style="background:${escapeAttr(p.accent || '#9b8cd9')}"></i>
+                        </span>
+                        <span class="acu-theme-studio-item-name" title="${escapeAttr(item.name)}">${escapeHtml(item.name)}</span>
+                        ${item.id === currentThemeId ? '<span class="acu-theme-current-dot" title="当前使用中"></span>' : ''}
+                        <button type="button" class="acu-table-mini-btn acu-theme-item-del" data-custom-theme-id="${escapeAttr(item.id)}" title="删除主题">
+                            <i class="fa-solid fa-trash"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        };
+
+        const buildColorFieldsHtml = () => COLOR_FIELDS.map(f => {
+            const hex = normalizeHexColor(draftPalette[f.key], '#252525');
+            return `
+                <div class="acu-theme-color-field">
+                    <span class="acu-theme-color-label">${escapeHtml(f.label)}</span>
+                    <div class="acu-theme-color-inputs">
+                        <input type="color" class="acu-theme-color-picker" data-color-key="${escapeAttr(f.key)}" value="${escapeAttr(hex)}" />
+                        <input type="text" class="acu-theme-color-hex" data-color-key="${escapeAttr(f.key)}" value="${escapeAttr(hex)}" maxlength="7" spellcheck="false" />
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        const $overlay = $(`
+            <div class="acu-edit-overlay acu-sub-overlay acu-theme-studio-overlay ${ROOT_CLASS} ${themeCls}" style="${escapeAttr(overlayStyleAttr)}">
+                <div class="acu-edit-dialog acu-theme-studio-dialog ${themeCls}" role="dialog" aria-modal="true">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-settings-title-icon"><i class="fa-solid fa-palette"></i></span>
+                            <span>自定义背景主题</span>
+                        </div>
+                        <div class="acu-settings-header-right">
+                            <button type="button" class="acu-setting-action-btn" id="acu-ts-new" style="height:28px; min-width:auto; padding:0 10px;">
+                                <i class="fa-solid fa-plus"></i> 新建
+                            </button>
+                            <button type="button" class="acu-close-btn" id="acu-ts-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+                    </div>
+
+                    <div class="acu-theme-studio-body">
+                        <div class="acu-theme-studio-sidebar">
+                            <div class="acu-theme-studio-list" id="acu-ts-list">
+                                ${buildListHtml()}
+                            </div>
+                            <div class="acu-theme-studio-io">
+                                <button type="button" class="acu-btn-block" id="acu-ts-import"><i class="fa-solid fa-file-import"></i> 导入</button>
+                                <button type="button" class="acu-btn-block" id="acu-ts-export"><i class="fa-solid fa-file-export"></i> 导出</button>
+                            </div>
+                        </div>
+
+                        <div class="acu-theme-studio-editor">
+                            <div class="acu-theme-preview-box" id="acu-ts-preview">
+                                <div class="acu-ts-prev-nav">
+                                    <span class="acu-ts-prev-tab active">仪表盘</span>
+                                    <span class="acu-ts-prev-tab">角色表</span>
+                                    <span class="acu-ts-prev-tab">物品表</span>
+                                </div>
+                                <div class="acu-ts-prev-card">
+                                    <div class="acu-ts-prev-head">
+                                        <span class="acu-ts-prev-title">示例卡片</span>
+                                        <span class="acu-ts-prev-badge">标签</span>
+                                    </div>
+                                    <div class="acu-ts-prev-row">
+                                        <span class="acu-ts-prev-sub">字段名</span>
+                                        <span class="acu-ts-prev-main">实时配色预览文本</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="acu-theme-form-top">
+                                <div class="acu-theme-form-field">
+                                    <label>主题名称</label>
+                                    <input type="text" id="acu-ts-name" class="acu-card-edit-input" maxlength="28" value="${escapeAttr(draftName)}" placeholder="输入自定义主题名称..." />
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>深浅基调</label>
+                                    <select id="acu-ts-scheme" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="dark" ${draftPalette.colorScheme !== 'light' ? 'selected' : ''}>深色基调</option>
+                                        <option value="light" ${draftPalette.colorScheme === 'light' ? 'selected' : ''}>浅色基调</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>从内置主题克隆</label>
+                                    <select id="acu-ts-clone-from" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="">选择内置配色载入...</option>
+                                        ${THEMES.filter(t => t.id !== 'native').map(t => `<option value="${escapeAttr(t.id)}">${escapeHtml(t.name)}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="acu-theme-colors-grid" id="acu-ts-colors-grid">
+                                ${buildColorFieldsHtml()}
+                            </div>
+
+                            <div class="acu-theme-bgimg-box">
+                                <div class="acu-theme-form-field">
+                                    <label>背景图片 URL（可选，支持 https / http / base64）</label>
+                                    <input type="text" id="acu-ts-bgimg" class="acu-card-edit-input" value="${escapeAttr(draftPalette.bgImage || '')}" placeholder="留空为纯色主题，填写图片地址即可启用自定义壁纸" />
+                                </div>
+                                <div class="acu-theme-sliders-row">
+                                    <label class="acu-theme-slider-field">
+                                        <span>遮罩浓度 <strong id="acu-ts-op-val">${draftPalette.bgImageOpacity}%</strong></span>
+                                        <input type="range" id="acu-ts-op" min="15" max="98" value="${draftPalette.bgImageOpacity}" />
+                                    </label>
+                                    <label class="acu-theme-slider-field">
+                                        <span>卡片模糊 <strong id="acu-ts-blur-val">${draftPalette.bgImageBlur}px</strong></span>
+                                        <input type="range" id="acu-ts-blur" min="0" max="20" value="${draftPalette.bgImageBlur}" />
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="acu-dialog-btns acu-slot-dialog-btns">
+                        <button type="button" class="acu-dialog-btn" id="acu-ts-cancel">取消</button>
+                        <div style="display:inline-flex; gap:8px; flex-wrap:wrap;">
+                            <button type="button" class="acu-dialog-btn" id="acu-ts-save"><i class="fa-solid fa-floppy-disk"></i> 保存</button>
+                            <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-ts-save-apply"><i class="fa-solid fa-check"></i> 保存并应用</button>
+                        </div>
+                    </div>
+                    <input type="file" id="acu-ts-file" accept=".json,application/json" hidden />
+                </div>
+            </div>
+        `.trim());
+
+        $('body').append($overlay);
+
+        const updatePreview = () => {
+            const $prev = $overlay.find('#acu-ts-preview');
+            const bgUrl = sanitizeBackgroundImageUrl(draftPalette.bgImage);
+            const maskAlpha = clamp((Number(draftPalette.bgImageOpacity) || 78) / 100, 0.15, 0.98);
+            const panelBg = bgUrl
+                ? `linear-gradient(${hexToRgba(draftPalette.bgPanel, maskAlpha)}, ${hexToRgba(draftPalette.bgPanel, maskAlpha)}), url("${bgUrl}") center/cover`
+                : draftPalette.bgPanel;
+            const navBg = bgUrl
+                ? `linear-gradient(${hexToRgba(draftPalette.bgNav, maskAlpha)}, ${hexToRgba(draftPalette.bgNav, maskAlpha)}), url("${bgUrl}") center/cover`
+                : draftPalette.bgNav;
+            $prev.css({
+                background: panelBg,
+                borderColor: draftPalette.border,
+                color: draftPalette.textMain,
+            });
+            $prev.find('.acu-ts-prev-nav').css({
+                background: navBg,
+                borderColor: draftPalette.border,
+            });
+            $prev.find('.acu-ts-prev-tab').not('.active').css({
+                background: draftPalette.btnBg,
+                color: draftPalette.textMain,
+                borderColor: draftPalette.border,
+            });
+            $prev.find('.acu-ts-prev-tab.active').css({
+                background: draftPalette.btnActiveBg,
+                color: draftPalette.btnActiveText,
+                borderColor: draftPalette.btnActiveBg,
+            });
+            $prev.find('.acu-ts-prev-card').css({
+                background: bgUrl ? hexToRgba(draftPalette.cardBg, Math.min(0.96, maskAlpha + 0.08)) : draftPalette.cardBg,
+                borderColor: draftPalette.border,
+            });
+            $prev.find('.acu-ts-prev-title').css({ color: draftPalette.textMain });
+            $prev.find('.acu-ts-prev-badge').css({
+                background: mixHex(draftPalette.cardBg, draftPalette.accent, 0.18),
+                color: draftPalette.accent,
+                borderColor: draftPalette.border,
+            });
+            $prev.find('.acu-ts-prev-sub').css({ color: draftPalette.textSub });
+            $prev.find('.acu-ts-prev-main').css({ color: draftPalette.textMain });
+        };
+
+        const syncFormFromDraft = () => {
+            $overlay.find('#acu-ts-name').val(draftName);
+            $overlay.find('#acu-ts-scheme').val(draftPalette.colorScheme === 'light' ? 'light' : 'dark');
+            $overlay.find('#acu-ts-bgimg').val(draftPalette.bgImage || '');
+            $overlay.find('#acu-ts-op').val(String(draftPalette.bgImageOpacity));
+            $overlay.find('#acu-ts-op-val').text(`${draftPalette.bgImageOpacity}%`);
+            $overlay.find('#acu-ts-blur').val(String(draftPalette.bgImageBlur));
+            $overlay.find('#acu-ts-blur-val').text(`${draftPalette.bgImageBlur}px`);
+            $overlay.find('#acu-ts-colors-grid').html(buildColorFieldsHtml());
+            $overlay.find('#acu-ts-list').html(buildListHtml());
+            updatePreview();
+        };
+
+        updatePreview();
+
+        const close = () => $overlay.remove();
+        $overlay.find('#acu-ts-close, #acu-ts-cancel').on('click', close);
+        $overlay.on('click', e => {
+            if ($(e.target).hasClass('acu-theme-studio-overlay')) close();
+        });
+
+        $overlay.find('#acu-ts-new').on('click', () => {
+            editingId = null;
+            draftName = `自定义主题 ${getCustomThemes().length + 1}`;
+            draftPalette = extractEditablePaletteFromTheme(currentThemeId || 'dark');
+            syncFormFromDraft();
+            $overlay.find('#acu-ts-name').trigger('focus');
+        });
+
+        $overlay.find('#acu-ts-list')
+            .on('click', '.acu-theme-studio-item', function (e) {
+                if ($(e.target).closest('.acu-theme-item-del').length) return;
+                const id = String($(this).attr('data-custom-theme-id') || '');
+                const found = getCustomThemes().find(t => t.id === id);
+                if (!found) return;
+                editingId = found.id;
+                draftName = found.name;
+                draftPalette = deepClone(found.palette);
+                syncFormFromDraft();
+            })
+            .on('click', '.acu-theme-item-del', function (e) {
+                e.stopPropagation();
+                const id = String($(this).attr('data-custom-theme-id') || '');
+                if (!id) return;
+                deleteCustomTheme(id);
+                if (editingId === id) {
+                    const remain = getCustomThemes();
+                    if (remain.length > 0) {
+                        editingId = remain[0].id;
+                        draftName = remain[0].name;
+                        draftPalette = deepClone(remain[0].palette);
+                    } else {
+                        editingId = null;
+                        draftName = '我的自定义主题';
+                        draftPalette = createDefaultCustomPalette('dark');
+                    }
+                }
+                syncFormFromDraft();
+                if (typeof onThemesChanged === 'function') onThemesChanged(id);
+                showToast('info', '已删除自定义主题');
+            });
+
+        $overlay.find('#acu-ts-name').on('input', function () {
+            draftName = String($(this).val() || '');
+        });
+        $overlay.find('#acu-ts-scheme').on('change', function () {
+            draftPalette.colorScheme = String($(this).val()) === 'light' ? 'light' : 'dark';
+            updatePreview();
+        });
+        $overlay.find('#acu-ts-clone-from').on('change', function () {
+            const srcId = String($(this).val() || '');
+            if (!srcId) return;
+            draftPalette = extractEditablePaletteFromTheme(srcId);
+            $(this).val('');
+            syncFormFromDraft();
+        });
+        $overlay.find('#acu-ts-colors-grid')
+            .on('input change', '.acu-theme-color-picker', function () {
+                const k = String($(this).attr('data-color-key') || '');
+                const hex = normalizeHexColor($(this).val(), draftPalette[k] || '#252525');
+                draftPalette[k] = hex;
+                $(this).siblings('.acu-theme-color-hex').val(hex);
+                updatePreview();
+            })
+            .on('input change', '.acu-theme-color-hex', function () {
+                const k = String($(this).attr('data-color-key') || '');
+                const raw = String($(this).val() || '').trim();
+                if (HEX_COLOR_RE.test(raw)) {
+                    const hex = normalizeHexColor(raw);
+                    draftPalette[k] = hex;
+                    $(this).siblings('.acu-theme-color-picker').val(hex);
+                    updatePreview();
+                }
+            });
+        $overlay.find('#acu-ts-bgimg').on('input change', function () {
+            draftPalette.bgImage = String($(this).val() || '').trim();
+            updatePreview();
+        });
+        $overlay.find('#acu-ts-op').on('input change', function () {
+            draftPalette.bgImageOpacity = clamp(Number($(this).val()) || 78, 15, 98);
+            $overlay.find('#acu-ts-op-val').text(`${draftPalette.bgImageOpacity}%`);
+            updatePreview();
+        });
+        $overlay.find('#acu-ts-blur').on('input change', function () {
+            draftPalette.bgImageBlur = clamp(Number($(this).val()) || 0, 0, 20);
+            $overlay.find('#acu-ts-blur-val').text(`${draftPalette.bgImageBlur}px`);
+            updatePreview();
+        });
+
+        const handleSave = applyAfter => {
+            const rawBg = String($overlay.find('#acu-ts-bgimg').val() || '').trim();
+            if (rawBg && !sanitizeBackgroundImageUrl(rawBg)) {
+                showToast('warning', '背景图仅支持安全的 http(s) 图片地址或 PNG/JPEG/WebP/GIF Base64');
+                return;
+            }
+            draftPalette.bgImage = sanitizeBackgroundImageUrl(rawBg);
+            const res = saveCustomTheme({
+                name: String($overlay.find('#acu-ts-name').val() || '').trim(),
+                colorScheme: draftPalette.colorScheme,
+                palette: draftPalette,
+            }, editingId);
+            if (!res.ok) {
+                showToast('warning', res.message || '保存失败');
+                return;
+            }
+            editingId = res.theme.id;
+            draftName = res.theme.name;
+            draftPalette = deepClone(res.theme.palette);
+            if (typeof onThemesChanged === 'function') onThemesChanged(null);
+            if (applyAfter && typeof onApplyTheme === 'function') {
+                onApplyTheme(res.theme.id);
+                close();
+                showToast('success', `已应用自定义主题「${res.theme.name}」`);
+            } else {
+                syncFormFromDraft();
+                showToast('success', `已保存自定义主题「${res.theme.name}」`);
+            }
+        };
+
+        $overlay.find('#acu-ts-save').on('click', () => handleSave(false));
+        $overlay.find('#acu-ts-save-apply').on('click', () => handleSave(true));
+
+        $overlay.find('#acu-ts-export').on('click', () => {
+            const list = getCustomThemes();
+            if (list.length === 0) {
+                showToast('info', '当前暂无可导出的自定义主题');
+                return;
+            }
+            const ok = downloadJsonFile(`acu-custom-themes-${new Date().toISOString().slice(0, 10)}.json`, exportCustomThemesData());
+            showToast(ok ? 'success' : 'warning', ok ? `已导出 ${list.length} 套自定义主题` : '导出失败');
+        });
+        $overlay.find('#acu-ts-import').on('click', () => $overlay.find('#acu-ts-file').trigger('click'));
+        $overlay.find('#acu-ts-file').on('change', async function () {
+            const file = this.files && this.files[0];
+            this.value = '';
+            if (!file) return;
+            try {
+                const text = await readFileAsText(file);
+                const res = importCustomThemesData(JSON.parse(text));
+                syncFormFromDraft();
+                if (typeof onThemesChanged === 'function') onThemesChanged(null);
+                showToast('success', `已导入 ${res.imported} 套自定义主题`);
+            } catch (err) {
+                showToast('error', `导入失败: ${err?.message || '格式无效'}`);
+            }
+        });
+    }
+
+    Object.assign(exports, { CUSTOM_THEME_ID_PREFIX, CUSTOM_THEMES_SCHEMA_VERSION, clearCustomThemesCacheForTests, normalizeHexColor, sanitizeBackgroundImageUrl, createDefaultCustomPalette, extractEditablePaletteFromTheme, getCustomThemes, saveCustomTheme, deleteCustomTheme, exportCustomThemesData, importCustomThemesData, buildThemeVarsFromCustomTheme, getResolvedThemeVars, isValidThemeId, getAllThemeOptions, buildCustomThemesCss, showCustomThemeStudioModal });
+  },
   './storage.js': function (exports, __require) {
     /**
      * 轻量缓存的本地存储层 + 上下文隔离的内存 Diff 快照仓库
@@ -1520,7 +2405,8 @@
      * - 规范化主题 ID，防止未知旧主题导致样式变量缺失
      */
 
-    const { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS, THEME_VARS } = __require('./constants.js');
+    const { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } = __require('./constants.js');
+    const { isValidThemeId } = __require('./customThemes.js');
     const { getHostWindow } = __require('./host.js');
     const { deepClone } = __require('./utils.js');
 
@@ -1646,10 +2532,10 @@
         if (!merged.optionTable || typeof merged.optionTable !== 'string') {
             merged.optionTable = 'auto';
         }
-        if (!merged.theme || !THEME_VARS[merged.theme]) {
+        if (!merged.theme || !isValidThemeId(merged.theme)) {
             merged.theme = DEFAULT_CONFIG.theme;
         }
-        if (merged.dbTheme && merged.dbTheme !== 'default' && merged.dbTheme !== 'sync' && !THEME_VARS[merged.dbTheme]) {
+        if (merged.dbTheme && merged.dbTheme !== 'default' && merged.dbTheme !== 'sync' && !isValidThemeId(merged.dbTheme)) {
             merged.dbTheme = 'sync';
         }
         if (typeof merged.syncDbPopup !== 'boolean') {
@@ -4524,21 +5410,55 @@
   },
   './specialize.js': function (exports, __require) {
     /**
-     * 独立表格特化系统（通用、零模板写死）：
+     * 独立表格特化系统（通用、零模板写死、全量用户可自定义）：
      * 1. 内置 5 套通用特化页面（选项列表 / 纪要时间线 / 任务备忘清单 / 物品图鉴格 / 人物档案卡）及内置匹配关键词
-     *    - 默认仅开启「选项列表」（自动命中“选项”类表），其余内置类型预置关键词，可一键开启或自定义关键词
-     * 2. 支持用户对当前模板任意数据表按表单独指定特化视图（或强制回退默认卡片）
-     * 3. 所有特化页面完整保留 CRUD（点击单元格菜单、新增行、多选删除、表锁、正/倒序、搜索、分页、Diff 高亮与骰子显示兼容）
+     *    - 默认仅开启「选项列表」，所有内置特化均支持自定义关键词、名称、图标与列映射规则
+     * 2. 支持用户自由新建、编辑、删除、导入与导出多套「自定义特化模板」（5 种通用视觉骨架 + 标题/胶囊/副标题/隐藏列关键词 + 单双列与顶标样式）
+     * 3. 支持按表单独覆盖指定特化视图（或强制回退默认卡片）
+     * 4. 所有特化页面完整保留 CRUD（点击单元格菜单、新增行、多选删除、表锁、正/倒序、搜索、分页、Diff 高亮、书签与骰子显示兼容）
      */
 
-    const { DEFAULT_SPECIALIZATIONS, SPECIALIZATION_DEFS } = __require('./constants.js');
+    const { SPECIALIZATION_DEFS } = __require('./constants.js');
     const { isCellLocked, isRowLocked } = __require('./data.js');
     const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { isRowFavorited } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
-    const { escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, } = __require('./utils.js');
+    const { escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, normalizeDisplayNewlines, } = __require('./utils.js');
 
-    const VALID_SPEC_IDS = new Set(SPECIALIZATION_DEFS.map(d => d.id));
+    const CUSTOM_SPEC_ID_PREFIX = 'custom_';
+    const SPEC_SCHEMA_VERSION = 1;
+
+    const SPEC_BASE_LAYOUTS = [
+        { id: 'card', name: '自定义信息卡' },
+        { id: 'timeline', name: '纪要时间线' },
+        { id: 'checklist', name: '任务备忘清单' },
+        { id: 'catalog', name: '物品图鉴格' },
+        { id: 'option', name: '选项列表' },
+    ];
+
+    const SPEC_ICON_PRESETS = [
+        'fa-wand-magic-sparkles',
+        'fa-list-check',
+        'fa-scroll',
+        'fa-clipboard-check',
+        'fa-box-open',
+        'fa-id-card',
+        'fa-map-location-dot',
+        'fa-users',
+        'fa-heart',
+        'fa-shield-halved',
+        'fa-book-open',
+        'fa-gem',
+        'fa-crown',
+        'fa-compass',
+        'fa-clock',
+        'fa-star',
+        'fa-tags',
+        'fa-bolt',
+    ];
+
+    const VALID_BUILTIN_IDS = new Set(SPECIALIZATION_DEFS.map(d => d.id));
+    const VALID_BASE_LAYOUTS = new Set(SPEC_BASE_LAYOUTS.map(d => d.id));
     const SPEC_DEF_BY_ID = new Map(SPECIALIZATION_DEFS.map(d => [d.id, d]));
 
     function parseKeywordInput(raw) {
@@ -4551,8 +5471,57 @@
             .filter(Boolean);
     }
 
-    function getSpecializationDef(specId) {
-        return SPEC_DEF_BY_ID.get(specId) || null;
+    function sanitizeIconClass(raw, fallback = 'fa-wand-magic-sparkles') {
+        const cleaned = String(raw || '').trim().replace(/^fa-solid\s+/i, '');
+        return /^fa-[a-z0-9-]+$/i.test(cleaned) ? cleaned : fallback;
+    }
+
+    function sanitizeMapping(raw) {
+        const src = raw && typeof raw === 'object' ? raw : {};
+        const bodyStyle = src.bodyStyle === 'grid' ? 'grid' : 'list';
+        const validHeaders = new Set(['auto', 'icon', 'avatar', 'index', 'none']);
+        const headerStyle = validHeaders.has(src.headerStyle) ? src.headerStyle : 'auto';
+        return {
+            titleCols: parseKeywordInput(src.titleCols || []),
+            badgeCols: parseKeywordInput(src.badgeCols || []),
+            subtitleCols: parseKeywordInput(src.subtitleCols || []),
+            hiddenCols: parseKeywordInput(src.hiddenCols || []),
+            bodyStyle,
+            headerStyle,
+        };
+    }
+
+    function hasCustomMapping(mapping) {
+        if (!mapping || typeof mapping !== 'object') return false;
+        return (
+            (mapping.titleCols && mapping.titleCols.length > 0)
+            || (mapping.badgeCols && mapping.badgeCols.length > 0)
+            || (mapping.subtitleCols && mapping.subtitleCols.length > 0)
+            || (mapping.hiddenCols && mapping.hiddenCols.length > 0)
+            || mapping.bodyStyle === 'grid'
+            || (mapping.headerStyle && mapping.headerStyle !== 'auto')
+        );
+    }
+
+    function sanitizeCustomTemplate(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const rawId = String(raw.id || '').trim();
+        const id = rawId.startsWith(CUSTOM_SPEC_ID_PREFIX) && /^custom_[a-z0-9_-]{3,40}$/i.test(rawId)
+            ? rawId
+            : `${CUSTOM_SPEC_ID_PREFIX}${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const name = String(raw.name || '').trim().slice(0, 28);
+        if (!name) return null;
+        const baseLayout = VALID_BASE_LAYOUTS.has(raw.baseLayout) ? raw.baseLayout : 'card';
+        return {
+            id,
+            name,
+            icon: sanitizeIconClass(raw.icon, 'fa-wand-magic-sparkles'),
+            enabled: raw.enabled !== false,
+            keywords: parseKeywordInput(raw.keywords || []),
+            baseLayout,
+            mapping: sanitizeMapping(raw.mapping),
+            isCustom: true,
+        };
     }
 
     function getNormalizedSpecializations(config) {
@@ -4570,7 +5539,29 @@
             const keywords = savedRule && Array.isArray(savedRule.keywords)
                 ? parseKeywordInput(savedRule.keywords)
                 : [...def.defaultKeywords];
-            rules[def.id] = { enabled, keywords };
+            const customName = savedRule && typeof savedRule.name === 'string' && savedRule.name.trim()
+                ? savedRule.name.trim().slice(0, 28)
+                : '';
+            const customIcon = savedRule && typeof savedRule.icon === 'string' && savedRule.icon.trim()
+                ? sanitizeIconClass(savedRule.icon, def.icon)
+                : '';
+            const mapping = savedRule && savedRule.mapping ? sanitizeMapping(savedRule.mapping) : sanitizeMapping(null);
+            const ruleObj = { enabled, keywords };
+            if (customName && customName !== def.name) ruleObj.name = customName;
+            if (customIcon && customIcon !== def.icon) ruleObj.icon = customIcon;
+            if (hasCustomMapping(mapping)) ruleObj.mapping = mapping;
+            rules[def.id] = ruleObj;
+        }
+
+        const customTemplates = [];
+        const customIdSet = new Set();
+        if (Array.isArray(raw.customTemplates)) {
+            for (const item of raw.customTemplates) {
+                const clean = sanitizeCustomTemplate(item);
+                if (!clean || customIdSet.has(clean.id)) continue;
+                customIdSet.add(clean.id);
+                customTemplates.push(clean);
+            }
         }
 
         const rawOverrides = raw.tableOverrides && typeof raw.tableOverrides === 'object' ? raw.tableOverrides : {};
@@ -4578,26 +5569,162 @@
         for (const [tName, specId] of Object.entries(rawOverrides)) {
             const cleanName = String(tName || '').trim();
             if (!cleanName) continue;
-            if (specId === 'default' || VALID_SPEC_IDS.has(specId)) {
+            if (specId === 'default' || VALID_BUILTIN_IDS.has(specId) || customIdSet.has(specId)) {
                 tableOverrides[cleanName] = specId;
             }
         }
 
-        return { rules, tableOverrides };
+        return { rules, customTemplates, tableOverrides };
+    }
+
+    function getAllSpecializationDefs(config = null) {
+        const { rules, customTemplates } = getNormalizedSpecializations(config);
+        const builtins = SPECIALIZATION_DEFS.map(def => {
+            const r = rules[def.id] || {};
+            return {
+                id: def.id,
+                name: r.name || def.name,
+                defaultName: def.name,
+                icon: r.icon || def.icon,
+                defaultIcon: def.icon,
+                baseLayout: def.id === 'character' ? 'character' : def.id,
+                enabled: Boolean(r.enabled),
+                keywords: r.keywords || [...def.defaultKeywords],
+                mapping: sanitizeMapping(r.mapping),
+                isCustom: false,
+            };
+        });
+        return [...customTemplates, ...builtins];
+    }
+
+    function getSpecializationDef(specId, config = null) {
+        const id = String(specId || '').trim();
+        if (!id) return null;
+        if (config) {
+            const found = getAllSpecializationDefs(config).find(d => d.id === id);
+            if (found) return found;
+        }
+        const builtin = SPEC_DEF_BY_ID.get(id);
+        if (!builtin) return null;
+        return {
+            ...builtin,
+            baseLayout: builtin.id === 'character' ? 'character' : builtin.id,
+            mapping: sanitizeMapping(null),
+            isCustom: false,
+        };
     }
 
     /**
-     * 仅按内置/用户自定义关键词规则自动匹配特化类型（不含按表手动覆盖）
+     * 新增或更新特化规则（支持新建自定义模板、编辑自定义模板、或自定义覆盖内置模板的列名映射/图标/名称）
+     */
+    function upsertSpecializationConfig(config, draft, editingId = null) {
+        const specs = getNormalizedSpecializations(config);
+        const cleanName = String(draft?.name || '').trim().slice(0, 28);
+        if (!cleanName) return { ok: false, message: '请输入特化名称' };
+
+        const targetId = String(editingId || '').trim();
+        const mapping = sanitizeMapping(draft?.mapping);
+        const keywords = parseKeywordInput(draft?.keywords || []);
+
+        if (VALID_BUILTIN_IDS.has(targetId)) {
+            const builtin = SPEC_DEF_BY_ID.get(targetId);
+            const prev = specs.rules[targetId] || { enabled: builtin.defaultEnabled, keywords: [...builtin.defaultKeywords] };
+            const nextRule = {
+                enabled: typeof draft?.enabled === 'boolean' ? draft.enabled : prev.enabled,
+                keywords,
+            };
+            if (cleanName !== builtin.name) nextRule.name = cleanName;
+            const nextIcon = sanitizeIconClass(draft?.icon, builtin.icon);
+            if (nextIcon !== builtin.icon) nextRule.icon = nextIcon;
+            if (hasCustomMapping(mapping)) nextRule.mapping = mapping;
+            specs.rules[targetId] = nextRule;
+            return { ok: true, id: targetId, specializations: specs, isCustom: false };
+        }
+
+        const customId = targetId.startsWith(CUSTOM_SPEC_ID_PREFIX)
+            ? targetId
+            : `${CUSTOM_SPEC_ID_PREFIX}${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const entry = sanitizeCustomTemplate({
+            id: customId,
+            name: cleanName,
+            icon: draft?.icon,
+            enabled: draft?.enabled !== false,
+            keywords,
+            baseLayout: draft?.baseLayout || 'card',
+            mapping,
+        });
+        if (!entry) return { ok: false, message: '特化模板数据无效' };
+
+        const idx = specs.customTemplates.findIndex(t => t.id === customId);
+        if (idx >= 0) specs.customTemplates[idx] = entry;
+        else specs.customTemplates.unshift(entry);
+        return { ok: true, id: entry.id, template: entry, specializations: specs, isCustom: true };
+    }
+
+    function deleteCustomSpecialization(config, customId) {
+        const id = String(customId || '').trim();
+        const specs = getNormalizedSpecializations(config);
+        const before = specs.customTemplates.length;
+        specs.customTemplates = specs.customTemplates.filter(t => t.id !== id);
+        if (specs.customTemplates.length === before) return { deleted: false, specializations: specs };
+        for (const [tName, assigned] of Object.entries(specs.tableOverrides)) {
+            if (assigned === id) delete specs.tableOverrides[tName];
+        }
+        return { deleted: true, specializations: specs };
+    }
+
+    function exportSpecializationsData(config) {
+        const specs = getNormalizedSpecializations(config);
+        return {
+            format: 'acu-visualizer-specializations',
+            schemaVersion: SPEC_SCHEMA_VERSION,
+            exportedAt: new Date().toISOString(),
+            specializations: specs,
+        };
+    }
+
+    function importSpecializationsData(config, payload) {
+        const rawSpecs = payload?.specializations && typeof payload.specializations === 'object'
+            ? payload.specializations
+            : (payload && typeof payload === 'object' && (payload.rules || payload.customTemplates || payload.tableOverrides) ? payload : null);
+        if (!rawSpecs) throw new Error('无效的特化配置 JSON 文件');
+        const current = getNormalizedSpecializations(config);
+        const incoming = getNormalizedSpecializations({ specializations: rawSpecs });
+        const byId = new Map(current.customTemplates.map(t => [t.id, t]));
+        for (const tpl of incoming.customTemplates) {
+            byId.set(tpl.id, tpl);
+        }
+        const merged = {
+            rules: incoming.rules,
+            customTemplates: [...byId.values()],
+            tableOverrides: { ...current.tableOverrides, ...incoming.tableOverrides },
+        };
+        return {
+            specializations: merged,
+            customCount: incoming.customTemplates.length,
+        };
+    }
+
+    /**
+     * 仅按自定义/内置关键词规则自动匹配特化类型（不含按表手动覆盖）
+     * 优先级：已启用的自定义特化模板 > 已启用的内置特化规则 > 'default'
      */
     function matchSpecializationByKeywords(tableName, config) {
         const name = String(tableName || '').trim();
         if (!name) return 'default';
         const lowerName = name.toLowerCase();
-        const { rules } = getNormalizedSpecializations(config);
+        const { rules, customTemplates } = getNormalizedSpecializations(config);
 
-        // 兼容旧版 optionTable 配置：若用户旧配置设为 none 或指定了另一张表，则不自动命中其他表的 option 规则
+        // 1. 用户自定义特化模板优先
+        for (const tpl of customTemplates) {
+            if (!tpl.enabled || !Array.isArray(tpl.keywords) || tpl.keywords.length === 0) continue;
+            if (tpl.keywords.some(kw => kw && lowerName.includes(kw.toLowerCase()))) {
+                return tpl.id;
+            }
+        }
+
+        // 2. 内置关键词规则（兼容旧版 optionTable 配置）
         const legacyOpt = typeof config?.optionTable === 'string' ? config.optionTable.trim() : 'auto';
-
         for (const def of SPECIALIZATION_DEFS) {
             const rule = rules[def.id];
             if (!rule || !rule.enabled) continue;
@@ -4628,7 +5755,10 @@
     }
 
     function isTableOptionSpecialized(tableName, config) {
-        return resolveTableSpecialization(tableName, config) === 'option';
+        const specId = resolveTableSpecialization(tableName, config);
+        if (specId === 'option') return true;
+        const def = getSpecializationDef(specId, config);
+        return Boolean(def && def.baseLayout === 'option');
     }
 
     function resolveSpecializedOptionTables(tablesByName, orderedNames, config) {
@@ -4651,27 +5781,60 @@
                     { enabled: def.defaultEnabled, keywords: [...def.defaultKeywords] },
                 ])
             ),
+            customTemplates: [],
             tableOverrides: {},
         };
     }
 
-    function findColByPattern(headers, visibleCols, pattern, excludeSet = null) {
-        for (const cIdx of visibleCols) {
-            if (excludeSet && excludeSet.has(cIdx)) continue;
-            const h = normalizeCellValue(headers[cIdx]).trim();
-            if (h && pattern.test(h)) return cIdx;
+    function headerMatchesKeywords(headerText, keywords) {
+        if (!Array.isArray(keywords) || keywords.length === 0) return false;
+        const lower = String(headerText || '').trim().toLowerCase();
+        if (!lower) return false;
+        return keywords.some(kw => kw && lower.includes(String(kw).toLowerCase()));
+    }
+
+    function findColByKeywordsOrPattern(headers, visibleCols, keywords, fallbackPattern, excludeSet = null) {
+        if (Array.isArray(keywords) && keywords.length > 0) {
+            for (const cIdx of visibleCols) {
+                if (excludeSet && excludeSet.has(cIdx)) continue;
+                const h = normalizeCellValue(headers[cIdx]).trim();
+                if (h && headerMatchesKeywords(h, keywords)) return cIdx;
+            }
+        }
+        if (fallbackPattern) {
+            for (const cIdx of visibleCols) {
+                if (excludeSet && excludeSet.has(cIdx)) continue;
+                const h = normalizeCellValue(headers[cIdx]).trim();
+                if (h && fallbackPattern.test(h)) return cIdx;
+            }
         }
         return -1;
     }
 
-    function findColsByPattern(headers, visibleCols, pattern, excludeSet, maxCount = 4) {
+    function findColsByKeywordsOrPattern(headers, visibleCols, keywords, fallbackPattern, excludeSet, maxCount = 4) {
         const matched = [];
-        for (const cIdx of visibleCols) {
-            if (excludeSet && excludeSet.has(cIdx)) continue;
-            const h = normalizeCellValue(headers[cIdx]).trim();
-            if (h && pattern.test(h)) {
-                matched.push(cIdx);
-                if (matched.length >= maxCount) break;
+        const seen = new Set();
+        if (Array.isArray(keywords) && keywords.length > 0) {
+            for (const cIdx of visibleCols) {
+                if (excludeSet && excludeSet.has(cIdx)) continue;
+                const h = normalizeCellValue(headers[cIdx]).trim();
+                if (h && headerMatchesKeywords(h, keywords) && !seen.has(cIdx)) {
+                    seen.add(cIdx);
+                    matched.push(cIdx);
+                    if (matched.length >= maxCount) return matched;
+                }
+            }
+            return matched;
+        }
+        if (fallbackPattern) {
+            for (const cIdx of visibleCols) {
+                if (excludeSet && excludeSet.has(cIdx)) continue;
+                const h = normalizeCellValue(headers[cIdx]).trim();
+                if (h && fallbackPattern.test(h) && !seen.has(cIdx)) {
+                    seen.add(cIdx);
+                    matched.push(cIdx);
+                    if (matched.length >= maxCount) break;
+                }
             }
         }
         return matched;
@@ -4689,15 +5852,16 @@
         );
     }
 
-    function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked) {
+    function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked, isGridMode = false) {
         const headers = table.headers || [];
         const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
-        const rows = [];
+        const prepared = [];
 
         for (const cIdx of colIndices) {
             const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
             const cellText = normalizeCellValue(row.cells[cIdx]);
-            if (cellText.trim() === 'auto_merged') continue;
+            const trimmed = cellText.trim();
+            if (trimmed === 'auto_merged') continue;
             const rendered = renderDiceCellContent({
                 rawHeaderName,
                 cell: cellText,
@@ -4708,13 +5872,36 @@
                 hideInvalid: true,
             });
             if (!rendered.shouldRender) continue;
+            const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
+            const isFullWidth = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || hasBreak;
+            prepared.push({ cIdx, rendered, isFullWidth });
+        }
+
+        const rows = [];
+        let gridColCount = 0;
+        for (let i = 0; i < prepared.length; i++) {
+            const { cIdx, rendered, isFullWidth } = prepared[i];
             const cellLocked = isCellLocked(table, row.dataRowIdx, cIdx);
             const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
             const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
             const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
             const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
+            let spanFull = false;
+            if (isGridMode) {
+                if (isFullWidth) {
+                    spanFull = true;
+                    gridColCount = 0;
+                } else {
+                    gridColCount++;
+                    const nextItem = prepared[i + 1];
+                    if (gridColCount % 2 === 1 && (!nextItem || nextItem.isFullWidth)) {
+                        spanFull = true;
+                        gridColCount = 0;
+                    }
+                }
+            }
             rows.push(`
-                <div class="acu-card-row acu-cell ${hideLabelCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
+                <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
                     <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
                     <div class="acu-card-value ${hlCls}">${rendered.contentHtml}</div>
                 </div>
@@ -4751,31 +5938,82 @@
         `;
     }
 
+    function renderHeaderLeadingBadge(table, rawTitle, displayTitle, realIndex, headerStyle, fallbackIcon) {
+        if (headerStyle === 'none') return '';
+        if (headerStyle === 'index') {
+            return `<span class="acu-card-index">#${realIndex + 1}</span>`;
+        }
+        if (headerStyle === 'avatar') {
+            const ch = Array.from(displayTitle || rawTitle || '?')[0] || '?';
+            return renderCustomIconSlotHtml(table.name, rawTitle, {
+                sizeClass: 'avatar',
+                fallbackHtml: `<span class="acu-spec-avatar">${escapeHtml(ch)}</span>`,
+            });
+        }
+        return renderCustomIconSlotHtml(table.name, rawTitle, {
+            sizeClass: 'sm',
+            fallbackHtml: `<span class="acu-spec-catalog-icon"><i class="fa-solid ${escapeAttr(fallbackIcon)}"></i></span>`,
+        });
+    }
+
     /**
-     * 渲染通用特化数据区 HTML（timeline / checklist / catalog / character）
+     * 渲染通用或自定义特化数据区 HTML（timeline / checklist / catalog / character / card）
      * 返回 null 时由调用方回退默认卡片渲染
      */
     function renderSpecializedRowsHtml(specId, table, slicedRows, state, config) {
         if (!specId || specId === 'default' || specId === 'option') return null;
 
+        const specDef = getSpecializationDef(specId, config);
+        if (!specDef) return null;
+        const layout = specDef.baseLayout || specId;
+        if (layout === 'option') return null;
+
+        const mapping = sanitizeMapping(specDef.mapping);
         const headers = table.headers || [];
-        const visibleCols = table.visibleColIndices || [];
+        const rawVisibleCols = table.visibleColIndices || [];
+        const visibleCols = mapping.hiddenCols.length > 0
+            ? rawVisibleCols.filter(cIdx => !headerMatchesKeywords(normalizeCellValue(headers[cIdx]), mapping.hiddenCols))
+            : rawVisibleCols;
+        if (visibleCols.length === 0) return null;
+
         const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
         const attrTableName = escapeAttr(table.name);
-        const iconClass = getIconForTableName(table.name);
+        const iconClass = specDef.icon || getIconForTableName(table.name);
+        const isGridBody = mapping.bodyStyle === 'grid';
+        const bodyViewCls = isGridBody ? 'view-grid' : 'view-list';
 
         // ===== 1. 纪要时间线 (timeline) =====
-        if (specId === 'timeline') {
+        if (layout === 'timeline') {
             const used = new Set();
-            const codeCol = findColByPattern(headers, visibleCols, /编码|索引|编号|am码|am_code|序号/i, used);
-            if (codeCol > 0) used.add(codeCol);
-            const timeCol = findColByPattern(headers, visibleCols, /时间|日期|跨度|年份|纪元|发生|date|time/i, used);
-            if (timeCol > 0) used.add(timeCol);
-            const tagCol = findColByPattern(headers, visibleCols, /写作|作者|角色|人物|类型|分类|标签|author|type|tag/i, used);
-            if (tagCol > 0) used.add(tagCol);
-            const headlineCol = findColByPattern(headers, visibleCols, /概览|标题|摘要|事件名|主题|title|summary/i, used);
+            const headlineCol = findColByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.titleCols,
+                /概览|标题|摘要|事件名|主题|title|summary/i,
+                used
+            );
             if (headlineCol > 0) used.add(headlineCol);
-            const quoteCol = findColByPattern(headers, visibleCols, /对话|台词|摘录|引语|quote|dialogue/i, used);
+
+            let metaCols = [];
+            if (mapping.badgeCols.length > 0) {
+                metaCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 4);
+                metaCols.forEach(c => used.add(c));
+            } else {
+                const codeCol = findColByKeywordsOrPattern(headers, visibleCols, null, /编码|索引|编号|am码|am_code|序号/i, used);
+                if (codeCol > 0) { used.add(codeCol); metaCols.push(codeCol); }
+                const timeCol = findColByKeywordsOrPattern(headers, visibleCols, null, /时间|日期|跨度|年份|纪元|发生|date|time/i, used);
+                if (timeCol > 0) { used.add(timeCol); metaCols.push(timeCol); }
+                const tagCol = findColByKeywordsOrPattern(headers, visibleCols, null, /写作|作者|角色|人物|类型|分类|标签|author|type|tag/i, used);
+                if (tagCol > 0) { used.add(tagCol); metaCols.push(tagCol); }
+            }
+
+            const quoteCol = findColByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.subtitleCols,
+                /对话|台词|摘录|引语|quote|dialogue/i,
+                used
+            );
             if (quoteCol > 0) used.add(quoteCol);
             const bodyCols = visibleCols.filter(c => !used.has(c));
 
@@ -4788,12 +6026,12 @@
                 const selfContext = { tableName: table.name, dataRowIdx: realIndex };
 
                 const metaPills = [];
-                for (const cIdx of [codeCol, timeCol, tagCol]) {
-                    if (cIdx <= 0) continue;
+                metaCols.forEach((cIdx, idx) => {
+                    if (cIdx <= 0) return;
                     const val = normalizeCellValue(row.cells[cIdx]).trim();
-                    if (!val || val === 'auto_merged') continue;
+                    if (!val || val === 'auto_merged') return;
                     const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    const pillCls = cIdx === codeCol ? 'acu-spec-pill-accent' : 'acu-spec-pill';
+                    const pillCls = idx === 0 ? 'acu-spec-pill-accent' : 'acu-spec-pill';
                     const rendered = renderDiceCellContent({
                         rawHeaderName: normalizeCellValue(headers[cIdx]) || '',
                         cell: val,
@@ -4803,9 +6041,9 @@
                         allowHideLabel: false,
                         hideInvalid: true,
                     });
-                    if (!rendered.shouldRender) continue;
+                    if (!rendered.shouldRender) return;
                     metaPills.push(`<span class="acu-cell ${pillCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(rendered.headerName)}">${rendered.contentHtml}</span>`);
-                }
+                });
                 if (metaPills.length === 0) {
                     metaPills.push(`<span class="acu-spec-pill-accent">#${realIndex + 1}</span>`);
                 }
@@ -4877,16 +6115,32 @@
         }
 
         // ===== 2. 任务备忘清单 (checklist) =====
-        if (specId === 'checklist') {
+        if (layout === 'checklist') {
             const used = new Set();
-            const titleCol = findColByPattern(headers, visibleCols, /标题|名称|任务|目标|事项|走向|title|name|quest|task/i, used) || visibleCols[0] || 1;
+            const foundTitle = findColByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.titleCols,
+                /标题|名称|任务|目标|事项|走向|title|name|quest|task/i,
+                used
+            );
+            const titleCol = foundTitle > 0 ? foundTitle : (visibleCols[0] || 1);
             used.add(titleCol);
-            const statusCol = findColByPattern(headers, visibleCols, /状态|进度|完成|阶段|status|state/i, used);
+            const statusCol = findColByKeywordsOrPattern(headers, visibleCols, null, /状态|进度|完成|阶段|status|state/i, used);
             if (statusCol > 0) used.add(statusCol);
-            const priorityCol = findColByPattern(headers, visibleCols, /重要|优先|紧急|级别|等级|难度|类型|priority|importance|type/i, used);
-            if (priorityCol > 0) used.add(priorityCol);
-            const dueCol = findColByPattern(headers, visibleCols, /时间|期限|截止|日期|due|time/i, used);
-            if (dueCol > 0) used.add(dueCol);
+
+            let extraBadges = [];
+            if (mapping.badgeCols.length > 0) {
+                extraBadges = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 4);
+                extraBadges.forEach(c => used.add(c));
+            } else {
+                const priorityCol = findColByKeywordsOrPattern(headers, visibleCols, null, /重要|优先|紧急|级别|等级|难度|类型|priority|importance|type/i, used);
+                if (priorityCol > 0) { used.add(priorityCol); extraBadges.push(priorityCol); }
+                const dueCol = findColByKeywordsOrPattern(headers, visibleCols, null, /时间|期限|截止|日期|due|time/i, used);
+                if (dueCol > 0) { used.add(dueCol); extraBadges.push(dueCol); }
+            }
+            const subCol = findColByKeywordsOrPattern(headers, visibleCols, mapping.subtitleCols, null, used);
+            if (subCol > 0) used.add(subCol);
             const restCols = visibleCols.filter(c => !used.has(c));
 
             const cardsHtml = slicedRows.map(({ row }) => {
@@ -4898,40 +6152,48 @@
                 const rawTitle = normalizeCellValue(row.cells[titleCol]).trim() || '未命名事项';
                 const statusText = statusCol > 0 ? normalizeCellValue(row.cells[statusCol]).trim() : '';
                 const isDone = /完成|收束|结束|已解决|关闭|done|closed|resolved/i.test(statusText);
-                const priorityText = priorityCol > 0 ? normalizeCellValue(row.cells[priorityCol]).trim() : '';
-                const dueText = dueCol > 0 ? normalizeCellValue(row.cells[dueCol]).trim() : '';
 
                 const badges = [];
                 if (statusText && statusText !== 'auto_merged') {
                     const hlCls = isCellHighlighted(table, row, statusCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
                     badges.push(`<span class="acu-cell ${isDone ? 'acu-spec-pill-done' : 'acu-spec-pill-accent'} ${hlCls}" ${buildCellAttrs(table, row, statusCol)}>${escapeHtml(statusText)}</span>`);
                 }
-                if (priorityText && priorityText !== 'auto_merged') {
-                    const hlCls = isCellHighlighted(table, row, priorityCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    badges.push(`<span class="acu-cell acu-spec-pill ${hlCls}" ${buildCellAttrs(table, row, priorityCol)}>${escapeHtml(priorityText)}</span>`);
-                }
-                if (dueText && dueText !== 'auto_merged' && dueText !== '暂无') {
-                    const hlCls = isCellHighlighted(table, row, dueCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    badges.push(`<span class="acu-cell acu-spec-pill ${hlCls}" ${buildCellAttrs(table, row, dueCol)}><i class="fa-regular fa-clock"></i> ${escapeHtml(dueText)}</span>`);
+                for (const cIdx of extraBadges) {
+                    const val = normalizeCellValue(row.cells[cIdx]).trim();
+                    if (!val || val === 'auto_merged' || val === '暂无' || val === '无') continue;
+                    const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
+                    badges.push(`<span class="acu-cell acu-spec-pill ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(normalizeCellValue(headers[cIdx]))}">${escapeHtml(val)}</span>`);
                 }
 
-                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked);
+                let introHtml = '';
+                if (subCol > 0) {
+                    const subVal = normalizeCellValue(row.cells[subCol]).trim();
+                    if (subVal && subVal !== 'auto_merged' && subVal !== '暂无' && subVal !== '无') {
+                        const hlCls = isCellHighlighted(table, row, subCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
+                        introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, subCol)}>${escapeHtmlWithLineBreaks(subVal)}</div>`;
+                    }
+                }
+
+                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, isGridBody);
 
                 return `
                     <div class="acu-data-card acu-spec-task-card ${isDone ? 'is-done' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                         ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                         <div class="acu-card-header acu-spec-task-header">
-                            ${renderCustomIconSlotHtml(table.name, rawTitle, {
-                                sizeClass: 'sm',
-                                fallbackHtml: `<i class="fa-solid ${isDone ? 'fa-circle-check' : 'fa-circle-dot'} acu-spec-task-icon ${isDone ? 'is-done' : ''}"></i>`,
-                            })}
+                            ${mapping.headerStyle === 'auto'
+                                ? renderCustomIconSlotHtml(table.name, rawTitle, {
+                                    sizeClass: 'sm',
+                                    fallbackHtml: `<i class="fa-solid ${isDone ? 'fa-circle-check' : 'fa-circle-dot'} acu-spec-task-icon ${isDone ? 'is-done' : ''}"></i>`,
+                                })
+                                : renderHeaderLeadingBadge(table, rawTitle, rawTitle, realIndex, mapping.headerStyle, iconClass)}
                             <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, titleCol)} title="${escapeAttr(rawTitle)}">${escapeHtml(rawTitle)}</span>
                             ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
                             ${renderBookmarkButton(table, row, rawTitle)}
                             ${renderMultiSelectBox(table, row, state)}
                         </div>
                         ${badges.length > 0 ? `<div class="acu-spec-subbar">${badges.join('')}</div>` : ''}
-                        <div class="acu-card-body view-list">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
+                        ${introHtml}
+                        <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
                     </div>
                 `;
             }).join('');
@@ -4940,13 +6202,33 @@
         }
 
         // ===== 3. 人物档案卡 (character) =====
-        if (specId === 'character') {
+        if (layout === 'character') {
             const used = new Set();
-            const nameCol = findColByPattern(headers, visibleCols, /姓名|名称|名字|角色名|人物名|name/i, used) || visibleCols[0] || 1;
+            const foundName = findColByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.titleCols,
+                /姓名|名称|名字|角色名|人物名|name/i,
+                used
+            );
+            const nameCol = foundName > 0 ? foundName : (visibleCols[0] || 1);
             used.add(nameCol);
-            const introCol = findColByPattern(headers, visibleCols, /一句话|介绍|简介|身份|头衔|称号|intro|bio|identity/i, used);
+            const introCol = findColByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.subtitleCols,
+                /一句话|介绍|简介|身份|头衔|称号|intro|bio|identity/i,
+                used
+            );
             if (introCol > 0) used.add(introCol);
-            const metaCols = findColsByPattern(headers, visibleCols, /性别|年龄|在场|状态|地点|位置|职业|阵营|种族|等级|gender|age|status|location/i, used, 4);
+            const metaCols = findColsByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.badgeCols,
+                /性别|年龄|在场|状态|地点|位置|职业|阵营|种族|等级|gender|age|status|location/i,
+                used,
+                4
+            );
             metaCols.forEach(c => used.add(c));
             const restCols = visibleCols.filter(c => !used.has(c));
 
@@ -4958,7 +6240,6 @@
                 const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
                 const rawName = normalizeCellValue(row.cells[nameCol]).trim() || '未命名角色';
                 const displayName = formatCardTitleDisplay(table.name, rawName, config);
-                const avatarChar = Array.from(displayName)[0] || '?';
 
                 const metaPills = metaCols.map(cIdx => {
                     const val = normalizeCellValue(row.cells[cIdx]).trim();
@@ -4978,16 +6259,14 @@
                     }
                 }
 
-                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked);
+                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, isGridBody);
+                const leadingStyle = mapping.headerStyle === 'auto' ? 'avatar' : mapping.headerStyle;
 
                 return `
                     <div class="acu-data-card acu-spec-char-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                         ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                         <div class="acu-card-header acu-spec-char-header">
-                            ${renderCustomIconSlotHtml(table.name, rawName, {
-                                sizeClass: 'avatar',
-                                fallbackHtml: `<span class="acu-spec-avatar">${escapeHtml(avatarChar)}</span>`,
-                            })}
+                            ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
                             <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
                             ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
                             ${renderBookmarkButton(table, row, rawName)}
@@ -4995,7 +6274,7 @@
                         </div>
                         ${metaPills.length > 0 ? `<div class="acu-spec-subbar">${metaPills.join('')}</div>` : ''}
                         ${introHtml}
-                        <div class="acu-card-body view-list">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
+                        <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
                     </div>
                 `;
             }).join('');
@@ -5003,14 +6282,31 @@
             return `<div class="acu-card-grid acu-spec-char-grid">${cardsHtml}</div>`;
         }
 
-        // ===== 4. 物品图鉴格 (catalog) =====
-        if (specId === 'catalog') {
+        // ===== 4. 物品图鉴格 (catalog) & 5. 自定义信息卡 (card) =====
+        if (layout === 'catalog' || layout === 'card') {
             const used = new Set();
-            const nameCol = findColByPattern(headers, visibleCols, /名称|物品|道具|装备|装扮|技能|武器|name|item/i, used) || visibleCols[0] || 1;
+            const foundName = findColByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.titleCols,
+                layout === 'catalog' ? /名称|物品|道具|装备|装扮|技能|武器|name|item/i : /名称|姓名|标题|地点|name|title/i,
+                used
+            );
+            const nameCol = foundName > 0 ? foundName : (visibleCols[0] || 1);
             used.add(nameCol);
-            const badgeCols = findColsByPattern(headers, visibleCols, /类型|分类|品质|稀有|等级|熟练|数量|状态|type|category|rarity|status|count|level/i, used, 3);
+            const badgeCols = findColsByKeywordsOrPattern(
+                headers,
+                visibleCols,
+                mapping.badgeCols,
+                layout === 'catalog' ? /类型|分类|品质|稀有|等级|熟练|数量|状态|type|category|rarity|status|count|level/i : null,
+                used,
+                4
+            );
             badgeCols.forEach(c => used.add(c));
+            const subCol = findColByKeywordsOrPattern(headers, visibleCols, mapping.subtitleCols, null, used);
+            if (subCol > 0) used.add(subCol);
             const restCols = visibleCols.filter(c => !used.has(c));
+            const leadingStyle = mapping.headerStyle === 'auto' ? 'icon' : mapping.headerStyle;
 
             const cardsHtml = slicedRows.map(({ row }) => {
                 const realIndex = row.dataRowIdx;
@@ -5018,7 +6314,8 @@
                 const isPendingDelete = state.pendingDeletes.has(deleteKey);
                 const rowLocked = isRowLocked(table, realIndex);
                 const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-                const rawName = normalizeCellValue(row.cells[nameCol]).trim() || '未命名物品';
+                const rawName = normalizeCellValue(row.cells[nameCol]).trim() || '未命名';
+                const displayName = formatCardTitleDisplay(table.name, rawName, config);
 
                 const badgePills = badgeCols.map((cIdx, i) => {
                     const val = normalizeCellValue(row.cells[cIdx]).trim();
@@ -5027,23 +6324,30 @@
                     return `<span class="acu-cell ${i === 0 ? 'acu-spec-pill-accent' : 'acu-spec-pill'} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(normalizeCellValue(headers[cIdx]))}">${escapeHtml(val)}</span>`;
                 }).filter(Boolean);
 
-                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked);
+                let introHtml = '';
+                if (subCol > 0) {
+                    const subVal = normalizeCellValue(row.cells[subCol]).trim();
+                    if (subVal && subVal !== 'auto_merged' && subVal !== '暂无' && subVal !== '无') {
+                        const hlCls = isCellHighlighted(table, row, subCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
+                        introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, subCol)}>${escapeHtmlWithLineBreaks(subVal)}</div>`;
+                    }
+                }
+
+                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, isGridBody);
 
                 return `
                     <div class="acu-data-card acu-spec-catalog-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                         ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                         <div class="acu-card-header acu-spec-catalog-header">
-                            ${renderCustomIconSlotHtml(table.name, rawName, {
-                                sizeClass: 'sm',
-                                fallbackHtml: `<span class="acu-spec-catalog-icon"><i class="fa-solid ${escapeAttr(iconClass)}"></i></span>`,
-                            })}
-                            <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(rawName)}</span>
+                            ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
+                            <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
                             ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
                             ${renderBookmarkButton(table, row, rawName)}
                             ${renderMultiSelectBox(table, row, state)}
                         </div>
                         ${badgePills.length > 0 ? `<div class="acu-spec-subbar">${badgePills.join('')}</div>` : ''}
-                        <div class="acu-card-body view-list">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
+                        ${introHtml}
+                        <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
                     </div>
                 `;
             }).join('');
@@ -5054,7 +6358,7 @@
         return null;
     }
 
-    Object.assign(exports, { parseKeywordInput, getSpecializationDef, getNormalizedSpecializations, matchSpecializationByKeywords, resolveTableSpecialization, isTableOptionSpecialized, resolveSpecializedOptionTables, createDefaultSpecializationsClone, renderSpecializedRowsHtml });
+    Object.assign(exports, { CUSTOM_SPEC_ID_PREFIX, SPEC_SCHEMA_VERSION, SPEC_BASE_LAYOUTS, SPEC_ICON_PRESETS, parseKeywordInput, getNormalizedSpecializations, getAllSpecializationDefs, getSpecializationDef, upsertSpecializationConfig, deleteCustomSpecialization, exportSpecializationsData, importSpecializationsData, matchSpecializationByKeywords, resolveTableSpecialization, isTableOptionSpecialized, resolveSpecializedOptionTables, createDefaultSpecializationsClone, renderSpecializedRowsHtml });
   },
   './styles.js': function (exports, __require) {
     /**
@@ -5065,13 +6369,15 @@
      * 4. 完整适配 龙血玄黄·数据库 2.2+ Vue V2 UI (#acu-app-v2 23 项 Token) + 旧版 popup
      */
 
-    const { FONTS, ROOT_CLASS, SCRIPT_ID, THEMES, THEME_VARS } = __require('./constants.js');
+    const { FONTS, ROOT_CLASS, SCRIPT_ID, THEME_VARS } = __require('./constants.js');
+    const { buildCustomThemesCss, getResolvedThemeVars, isValidThemeId, } = __require('./customThemes.js');
     const { getDB, getHostDocument, getHostWindow, getJQ } = __require('./host.js');
     const { getDbBubbleSynced, setDbBubbleSynced } = __require('./storage.js');
     const { resolveColor, resolveTitleColor } = __require('./utils.js');
 
     const STYLE_IDS = {
         MAIN: `${SCRIPT_ID}-styles`,
+        CUSTOM_THEMES: `${SCRIPT_ID}-custom-themes`,
         FONT: `${SCRIPT_ID}-dynamic-font`,
         WEBFONT: `${SCRIPT_ID}-webfont`,
         DB_BEAUTIFY: `${SCRIPT_ID}-db-beautify`,
@@ -5180,9 +6486,9 @@
     function resolveEffectiveDbThemeId(config) {
         if (!config || !config.dbTheme || config.dbTheme === 'default') return null;
         if (config.dbTheme === 'sync') {
-            return THEME_VARS[config.theme] ? config.theme : 'dark';
+            return isValidThemeId(config.theme) ? config.theme : 'dark';
         }
-        return THEME_VARS[config.dbTheme] ? config.dbTheme : null;
+        return isValidThemeId(config.dbTheme) ? config.dbTheme : null;
     }
 
     const CONCRETE_COLOR_RE = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.\s,%/-]+\)|hsla?\(\s*[\d.\s,%a-z/-]+\)|[a-z]{3,24})$/i;
@@ -5258,14 +6564,101 @@
         return cleaned || "'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif";
     }
 
+    function parseRgbTriple(colorStr) {
+        const s = String(colorStr || '').trim();
+        const hex3 = s.match(/^#([0-9a-f]{3})$/i);
+        if (hex3) {
+            const h = hex3[1];
+            return {
+                r: parseInt(h[0] + h[0], 16),
+                g: parseInt(h[1] + h[1], 16),
+                b: parseInt(h[2] + h[2], 16),
+            };
+        }
+        const hex6 = s.match(/^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i);
+        if (hex6) {
+            const h = hex6[1];
+            return {
+                r: parseInt(h.slice(0, 2), 16),
+                g: parseInt(h.slice(2, 4), 16),
+                b: parseInt(h.slice(4, 6), 16),
+            };
+        }
+        const rgb = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+        if (rgb) {
+            return {
+                r: Math.max(0, Math.min(255, Math.round(Number(rgb[1]) || 0))),
+                g: Math.max(0, Math.min(255, Math.round(Number(rgb[2]) || 0))),
+                b: Math.max(0, Math.min(255, Math.round(Number(rgb[3]) || 0))),
+            };
+        }
+        return null;
+    }
+
     /**
-     * 构建 龙血玄黄·数据库 2.2+ noticeBubble 浮动弹窗的外观配置（全量具体色值，绝不含 var()）
+     * 柔化高饱和荧光强调色，使数据库浮动气泡保持耐看、克制的哑光观感（拒绝刺眼荧光青/霓虹感）
+     */
+    function softenBubbleAccentColor(colorStr, isDark = true, { maxSat = 0.28, minLight = 0.62, maxLight = 0.74 } = {}) {
+        const rgb = parseRgbTriple(colorStr);
+        if (!rgb) return colorStr;
+        const r = rgb.r / 255;
+        const g = rgb.g / 255;
+        const b = rgb.b / 255;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        let h = 0;
+        let s = 0;
+        const l = (max + min) / 2;
+
+        if (max !== min) {
+            const d = max - min;
+            s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+            if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+            else if (max === g) h = (b - r) / d + 2;
+            else h = (r - g) / d + 4;
+            h /= 6;
+        }
+
+        const clampedS = Math.min(s, maxSat);
+        const clampedL = isDark
+            ? Math.max(minLight, Math.min(maxLight, l))
+            : Math.max(0.32, Math.min(0.46, l));
+
+        const hue2rgb = (p, q, t) => {
+            let tt = t;
+            if (tt < 0) tt += 1;
+            if (tt > 1) tt -= 1;
+            if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+            if (tt < 1 / 2) return q;
+            if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+            return p;
+        };
+        let nr;
+        let ng;
+        let nb;
+        if (clampedS === 0) {
+            nr = clampedL;
+            ng = clampedL;
+            nb = clampedL;
+        } else {
+            const q = clampedL < 0.5 ? clampedL * (1 + clampedS) : clampedL + clampedS - clampedL * clampedS;
+            const p = 2 * clampedL - q;
+            nr = hue2rgb(p, q, h + 1 / 3);
+            ng = hue2rgb(p, q, h);
+            nb = hue2rgb(p, q, h - 1 / 3);
+        }
+        const toHex = x => Math.max(0, Math.min(255, Math.round(x * 255))).toString(16).padStart(2, '0');
+        return `#${toHex(nr)}${toHex(ng)}${toHex(nb)}`;
+    }
+
+    /**
+     * 构建 龙血玄黄·数据库 2.2+ noticeBubble 浮动弹窗的外观配置（全量具体色值，绝不含 var()，哑光克制去荧光）
      */
     function buildNoticeBubbleAppearance(config) {
         const effectiveId = resolveEffectiveDbThemeId(config);
         if (!effectiveId || config.syncDbPopup === false) return null;
 
-        const t = THEME_VARS[effectiveId] || THEME_VARS.dark;
+        const t = getResolvedThemeVars(effectiveId) || THEME_VARS.dark;
         const isDark = t.colorScheme === 'dark';
         const fontObj = FONTS.find(f => f.id === config.fontFamily) || FONTS[0];
         const fontFamily = sanitizeBubbleFontFamily(fontObj.val);
@@ -5275,7 +6668,7 @@
         let text;
         let muted;
         let border;
-        let accent;
+        let rawAccent;
 
         if (t.isNative) {
             const native = probeNativeSmartThemeColors();
@@ -5284,19 +6677,20 @@
             text = native.text;
             muted = native.muted;
             border = native.border;
-            accent = native.accent;
+            rawAccent = native.accent;
         } else {
             bg = toOpaqueBubbleColor(t.v2Bg1 || t.cardBg || t.bgPanel, isDark ? '#252525' : '#fbfaf6');
             jokeBg = toOpaqueBubbleColor(t.v2Bg2 || t.bgNav || t.tableHead, isDark ? '#2d3035' : '#f3ead2');
             text = pickConcreteColor(t.textMain, isDark ? '#eeeeee' : '#222222');
             muted = pickConcreteColor(t.v2Text2 || t.textSub, isDark ? '#aaaaaa' : '#666666');
             border = pickConcreteColor(t.v2Border2 || t.border, isDark ? '#444444' : '#cccccc');
-            accent = pickConcreteColor(t.v2Accent || t.accent || t.uiColor, isDark ? '#9b8cd9' : '#3b82f6');
+            rawAccent = pickConcreteColor(t.v2Accent || t.accent || t.uiColor, isDark ? '#9b8cd9' : '#3b82f6');
         }
 
-        const success = pickConcreteColor(t.successText, isDark ? '#4cd964' : '#2f855a');
-        const warning = pickConcreteColor(t.warningText, isDark ? '#ffa726' : '#b7791f');
-        const danger = pickConcreteColor(t.errorText, isDark ? '#ff6b6b' : '#c53030');
+        const accent = softenBubbleAccentColor(rawAccent, isDark, { maxSat: 0.26, minLight: 0.64, maxLight: 0.74 });
+        const success = softenBubbleAccentColor(pickConcreteColor(t.successText, isDark ? '#6db884' : '#2f855a'), isDark, { maxSat: 0.34, minLight: 0.60, maxLight: 0.70 });
+        const warning = softenBubbleAccentColor(pickConcreteColor(t.warningText, isDark ? '#d4a35c' : '#b7791f'), isDark, { maxSat: 0.42, minLight: 0.60, maxLight: 0.70 });
+        const danger = softenBubbleAccentColor(pickConcreteColor(t.errorText, isDark ? '#d47c76' : '#c53030'), isDark, { maxSat: 0.42, minLight: 0.60, maxLight: 0.70 });
 
         return {
             colors: {
@@ -5360,45 +6754,110 @@
         }
     }
 
-    /**
-     * 扫描当前宿主文档的 <style> 标签（只读，零侵入），定位数据库 2.2+ 浮动通知气泡中硬编码的
-     * 浅色顶边白色内阴影（inset 0 1px 0 rgba(255,255,255,...)），返回精确选择器列表供深色主题覆写消除白条
-     */
-    function discoverNoticeBubbleWhiteBevelSelectors(doc) {
-        const found = [];
-        if (!doc || typeof doc.querySelectorAll !== 'function') return found;
+    const BUBBLE_INNER_CHILD_RE = /(__|-body\b|-content\b|-head\b|-header\b|-title\b|-text\b|-msg\b|-message\b|-dot\b|-icon\b|-indicator\b|-row\b|-actions?\b|-btn\b)/i;
+
+    function collectHostStyleCssTexts(doc) {
+        const texts = [];
+        if (!doc) return texts;
         const ownIds = new Set(Object.values(STYLE_IDS));
-        const seen = new Set();
-
         try {
-            const styleNodes = doc.querySelectorAll('style');
-            for (const node of styleNodes) {
-                if (!node || (node.id && ownIds.has(node.id))) continue;
-                const cssText = String(node.textContent || '');
-                if (!cssText || !/inset/i.test(cssText) || !/255/.test(cssText)) continue;
-                if (!/bubble|notice|pet|toast|speech|acu/i.test(cssText)) continue;
-
-                const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
-                let match;
-                while ((match = ruleRe.exec(cssText)) !== null) {
-                    const rawSel = match[1].trim();
-                    const decl = match[2];
-                    if (!rawSel || !decl) continue;
-                    if (!/box-shadow\s*:[^;]*inset[^;]*(?:rgba\(\s*255\s*,\s*255\s*,\s*255|#fff|white)/i.test(decl)) continue;
-                    const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
-                    for (const sel of selectors) {
-                        if (!/bubble|notice|pet|toast|speech|acu/i.test(sel)) continue;
-                        if (/:hover|:active|:focus|button|input/i.test(sel)) continue;
-                        if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
-                        if (!seen.has(sel)) {
-                            seen.add(sel);
-                            found.push(sel);
+            if (typeof doc.querySelectorAll === 'function') {
+                const styleNodes = doc.querySelectorAll('style');
+                for (const node of styleNodes) {
+                    if (!node || (node.id && ownIds.has(node.id))) continue;
+                    const cssText = String(node.textContent || '');
+                    if (cssText) texts.push(cssText);
+                }
+            }
+        } catch {
+            // ignore
+        }
+        try {
+            if (doc.styleSheets && doc.styleSheets.length) {
+                for (const sheet of doc.styleSheets) {
+                    try {
+                        if (sheet.ownerNode?.id && ownIds.has(sheet.ownerNode.id)) continue;
+                        const rules = sheet.cssRules;
+                        if (!rules) continue;
+                        let chunk = '';
+                        for (const rule of rules) {
+                            if (rule && rule.cssText && /bubble|notice|pet|toast|speech|acu/i.test(rule.cssText)) {
+                                chunk += `${rule.cssText}\n`;
+                            }
                         }
+                        if (chunk) texts.push(chunk);
+                    } catch {
+                        // ignore cross-origin stylesheet
                     }
                 }
             }
         } catch {
-            // ignore readonly or synthetic doc errors
+            // ignore
+        }
+        return texts;
+    }
+
+    /**
+     * 扫描当前宿主文档样式（只读，零侵入），定位数据库 2.2+ 浮动通知气泡外层容器中硬编码的
+     * 浅色顶边白色内阴影（inset 0 1px 0 rgba(255,255,255,...)），严格排除内层文本子容器
+     */
+    function discoverNoticeBubbleWhiteBevelSelectors(doc) {
+        const found = [];
+        const seen = new Set();
+
+        for (const cssText of collectHostStyleCssTexts(doc)) {
+            if (!/inset/i.test(cssText) || !/255|#fff|white/i.test(cssText)) continue;
+            if (!/bubble|notice|pet|toast|speech|acu/i.test(cssText)) continue;
+
+            const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
+            let match;
+            while ((match = ruleRe.exec(cssText)) !== null) {
+                const rawSel = match[1].trim();
+                const decl = match[2];
+                if (!rawSel || !decl) continue;
+                if (!/box-shadow\s*:[^;]*inset[^;]*(?:rgba\(\s*255\s*,\s*255\s*,\s*255|#fff|white)/i.test(decl)) continue;
+                const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+                for (const sel of selectors) {
+                    if (!/bubble|notice|pet|toast|speech|acu/i.test(sel)) continue;
+                    if (/:hover|:active|:focus|button|input/i.test(sel)) continue;
+                    if (BUBBLE_INNER_CHILD_RE.test(sel)) continue;
+                    if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
+                    if (!seen.has(sel)) {
+                        seen.add(sel);
+                        found.push(sel);
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * 扫描浮动气泡状态圆点的荧光光晕选择器，用于去除刺眼的外发光环
+     */
+    function discoverNoticeBubbleDotSelectors(doc) {
+        const found = [];
+        const seen = new Set();
+        for (const cssText of collectHostStyleCssTexts(doc)) {
+            if (!/bubble|notice|pet|toast/i.test(cssText) || !/dot|indicator|pulse/i.test(cssText)) continue;
+            const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
+            let match;
+            while ((match = ruleRe.exec(cssText)) !== null) {
+                const rawSel = match[1].trim();
+                const decl = match[2];
+                if (!rawSel || !decl) continue;
+                if (!/box-shadow\s*:|filter\s*:|animation\s*:/i.test(decl)) continue;
+                const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+                for (const sel of selectors) {
+                    if (!/dot|indicator|pulse/i.test(sel)) continue;
+                    if (!/bubble|notice|pet|toast|acu/i.test(sel)) continue;
+                    if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
+                    if (!seen.has(sel)) {
+                        seen.add(sel);
+                        found.push(sel);
+                    }
+                }
+            }
         }
         return found;
     }
@@ -5406,10 +6865,10 @@
     /**
      * 构建 龙血玄黄·数据库 2.2+ (#acu-app-v2 主界面/编辑器/AcuDialogHost 弹窗/浮动气泡) + 旧版 (.auto-card-updater-popup) 的双轨主题覆写 CSS
      */
-    function buildDatabaseThemeCss(config, extraBubbleSelectors = []) {
+    function buildDatabaseThemeCss(config, extraBubbleSelectors = [], extraDotSelectors = []) {
         const effectiveId = resolveEffectiveDbThemeId(config);
         if (!effectiveId) return '';
-        const t = THEME_VARS[effectiveId] || THEME_VARS.dark;
+        const t = getResolvedThemeVars(effectiveId) || THEME_VARS.dark;
         const h = resolveColor(config.highlightColor === 'theme' ? 'cyan' : (config.highlightColor || 'cyan'), 'cyan');
         const fontVal = (FONTS.find(f => f.id === config.fontFamily) || FONTS[0]).val;
         const isDark = t.colorScheme === 'dark';
@@ -5435,23 +6894,36 @@
         const radiusMd = isSoftRadius ? '12px' : '8px';
         const radiusSm = isSoftRadius ? '10px' : '6px';
 
-        const bubbleBaseSelectors = [
-            'html body #acu-app-v2 [class*="bubble"]:not(button)',
-            'html body #acu-app-v2 [class*="notice"]:not(button)',
-            'html body #acu-app-v2 [class*="speech"]:not(button)',
-            'html body #acu-app-v2 [class*="toast"]:not(button)',
-            'html body #acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) [role="status"]:not(button)',
-            'html body #acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) [role="alert"]:not(button)',
-            'html body #acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) [aria-live]:not(button)',
-            'html body [class*="acu-notice"][class*="bubble"]:not(button)',
-            'html body [class*="acu-pet"][class*="bubble"]:not(button)',
+        // 严格仅匹配外层气泡容器，绝不匹配内层文本子元素（避免在文字背后叠出多余暗框阴影）
+        const NOT_INNER_CHILD = ':not([class*="__"]):not([class*="-body"]):not([class*="-content"]):not([class*="-head"]):not([class*="-header"]):not([class*="-title"]):not([class*="-text"]):not([class*="-msg"]):not([class*="-message"]):not([class*="-dot"]):not([class*="-icon"]):not([class*="-indicator"]):not([class*="-row"]):not([class*="-actions"]):not(button)';
+        const bubbleOuterSelectors = [
+            `html body #acu-app-v2 [class*="notice-bubble"]${NOT_INNER_CHILD}`,
+            `html body #acu-app-v2 [class*="pet-bubble"]${NOT_INNER_CHILD}`,
+            `html body #acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) > [role="status"]${NOT_INNER_CHILD}`,
+            `html body #acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) > [role="alert"]${NOT_INNER_CHILD}`,
+            `html body .acu-notice-bubble${NOT_INNER_CHILD}`,
+            `html body .acu-v2-notice-bubble${NOT_INNER_CHILD}`,
+            `html body [data-acu-notice-bubble]${NOT_INNER_CHILD}`,
             ...(Array.isArray(extraBubbleSelectors) ? extraBubbleSelectors.map(s => `html body ${s}`) : []),
         ];
-        const darkBubbleBevelFixCss = isDark && config.syncDbPopup !== false
+        const bubbleDotSelectors = [
+            'html body #acu-app-v2 [class*="bubble"] [class*="dot"]',
+            'html body #acu-app-v2 [class*="notice"] [class*="dot"]',
+            'html body [class*="acu-notice"] [class*="dot"]',
+            'html body [class*="acu-pet"] [class*="dot"]',
+            'html body [data-acu-notice-bubble] [class*="dot"]',
+            ...(Array.isArray(extraDotSelectors) ? extraDotSelectors.map(s => `html body ${s}`) : []),
+        ];
+        const darkBubblePolishCss = isDark && config.syncDbPopup !== false
             ? `
-            /* 消除数据库 2.2+ 浮动气泡在浅色默认皮肤下硬编码的顶部 1px 白色内高光白条 (inset 0 1px 0 rgba(255,255,255,...)) */
-            ${bubbleBaseSelectors.join(',\n        ')} {
-                box-shadow: 0 10px 28px ${t.shadow} !important;
+            /* 仅清除外层气泡顶边 1px 白色内高光，并确保内层正文区域绝不产生额外暗色阴影盒 */
+            ${bubbleOuterSelectors.join(',\n        ')} {
+                box-shadow: 0 8px 24px ${t.shadow} !important;
+            }
+            /* 消除气泡状态圆点的刺眼荧光光晕，保持克制利落的纯色圆点 */
+            ${bubbleDotSelectors.join(',\n        ')} {
+                box-shadow: none !important;
+                filter: none !important;
             }`
             : '';
 
@@ -5483,7 +6955,7 @@
                 --acu-radius-sm: ${radiusSm} !important;
                 --acu-shadow: 0 14px 36px ${t.shadow} !important;
             }
-    ${darkBubbleBevelFixCss}
+    ${darkBubblePolishCss}
 
             /* 兼容旧版数据库弹窗 (.auto-card-updater-popup / .acu-window) */
             .acu-window {
@@ -5608,7 +7080,8 @@
 
         const existing = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
         const extraBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc);
-        const css = buildDatabaseThemeCss(config, extraBubbleSelectors);
+        const extraDotSelectors = discoverNoticeBubbleDotSelectors(doc);
+        const css = buildDatabaseThemeCss(config, extraBubbleSelectors, extraDotSelectors);
         const v2Root = doc.getElementById('acu-app-v2');
         const effectiveId = resolveEffectiveDbThemeId(config);
 
@@ -5623,7 +7096,7 @@
                 doc.head.appendChild(styleEl);
             }
             styleEl.textContent = css;
-            const themeObj = effectiveId ? THEME_VARS[effectiveId] : null;
+            const themeObj = effectiveId ? getResolvedThemeVars(effectiveId) : null;
             if (v2Root && themeObj?.colorScheme) {
                 v2Root.style.colorScheme = themeObj.colorScheme;
             }
@@ -5672,14 +7145,28 @@
             }
         `;
 
+        const customThemesCss = buildCustomThemesCss();
+        let customStyleEl = doc.getElementById(STYLE_IDS.CUSTOM_THEMES);
+        if (customThemesCss) {
+            if (!customStyleEl) {
+                customStyleEl = doc.createElement('style');
+                customStyleEl.id = STYLE_IDS.CUSTOM_THEMES;
+                doc.head.appendChild(customStyleEl);
+            }
+            customStyleEl.textContent = customThemesCss;
+        } else if (customStyleEl) {
+            customStyleEl.remove();
+        }
+
         if ($) {
             const cssProps = buildCssVarsObject(config);
-            const allThemeClasses = THEMES.map(t => `acu-theme-${t.id}`).join(' ');
             const themeClass = `acu-theme-${config.theme}`;
 
             $(`.${ROOT_CLASS}`).each(function () {
                 const $el = $(this);
-                $el.removeClass(allThemeClasses).addClass(themeClass).css(cssProps);
+                const currCls = String($el.attr('class') || '');
+                const stripped = currCls.replace(/\bacu-theme-[a-z0-9_-]+\b/gi, '').replace(/\s+/g, ' ').trim();
+                $el.attr('class', stripped ? `${stripped} ${themeClass}` : themeClass).css(cssProps);
             });
 
             const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
@@ -6409,7 +7896,11 @@
                 overscroll-behavior: contain;
                 -webkit-overflow-scrolling: touch;
             }
-            .acu-wrapper${R} .acu-layout-vertical .acu-panel-content {
+            .acu-wrapper${R} .acu-layout-vertical .acu-panel-content,
+            .acu-wrapper${R} .acu-panel-content.acu-panel-scroll-y,
+            .acu-wrapper${R} .acu-panel-content.acu-option-table-content,
+            .acu-wrapper${R} .acu-panel-content:has(> .acu-changes-list),
+            .acu-wrapper${R} .acu-panel-content:has(> .acu-spec-timeline-list) {
                 overflow-x: hidden !important;
                 overflow-y: auto !important;
             }
@@ -7464,10 +8955,12 @@
 
             /* 全新分栏设置工作区（左侧分类导航 + 右侧卡片主工作区，移动端自动切顶部横向胶囊栏） */
             .acu-edit-overlay${R} .acu-settings-workspace {
-                flex: 1 1 auto !important;
+                flex: 1 1 0% !important;
                 min-height: 0 !important;
+                max-height: 100% !important;
                 display: flex !important;
                 flex-direction: row !important;
+                align-items: stretch !important;
                 overflow: hidden !important;
             }
             .acu-edit-overlay${R} .acu-settings-sidebar {
@@ -7523,13 +9016,17 @@
                 opacity: 1;
             }
             .acu-edit-overlay${R} .acu-settings-pane {
-                flex: 1 1 auto !important;
+                flex: 1 1 0% !important;
+                height: 100% !important;
+                max-height: 100% !important;
                 min-width: 0 !important;
                 min-height: 0 !important;
                 overflow-y: auto !important;
                 overflow-x: hidden !important;
                 padding: 16px 20px 20px !important;
                 overscroll-behavior: contain;
+                -webkit-overflow-scrolling: touch;
+                touch-action: pan-y;
             }
             .acu-edit-overlay${R} .acu-settings-panel[hidden] {
                 display: none !important;
@@ -7581,8 +9078,7 @@
                 margin: 0 0 10px 0 !important;
                 padding: 4px 12px !important;
                 border-radius: 8px !important;
-                border: 1px solid color-mix(in srgb, var(--acu-accent) 26%, var(--acu-border)) !important;
-                border-left: 3px solid color-mix(in srgb, var(--acu-accent) 70%, var(--acu-border)) !important;
+                border: 1px solid var(--acu-border) !important;
                 background: color-mix(in srgb, var(--acu-table-head) 75%, var(--acu-bg-panel)) !important;
                 animation: acuSubRowReveal 160ms var(--acu-ease-standard);
             }
@@ -7794,9 +9290,8 @@
                 margin: 0 0 4px 10px !important;
                 padding: 6px 10px 6px 12px !important;
                 min-height: 36px !important;
-                border-bottom: none !important;
-                border-left: 2px solid color-mix(in srgb, var(--acu-accent) 60%, var(--acu-border)) !important;
-                border-radius: 0 7px 7px 0 !important;
+                border: 1px solid var(--acu-border) !important;
+                border-radius: 7px !important;
                 background: color-mix(in srgb, var(--acu-table-head) 68%, transparent) !important;
             }
             .acu-edit-overlay${R} .acu-setting-dependent-row:not([hidden]) {
@@ -8230,8 +9725,8 @@
                 align-items: flex-start;
                 gap: 7px;
                 padding: 6px 9px;
-                border-left: 3px solid var(--acu-accent);
-                border-radius: 0 6px 6px 0;
+                border: 1px solid var(--acu-border);
+                border-radius: 6px;
                 background: var(--acu-opt-bg, var(--acu-badge-bg));
                 color: var(--acu-text-sub);
                 font-size: 12px;
@@ -8942,6 +10437,17 @@
                 overflow-y: auto;
                 padding: 4px 0;
             }
+            /* 设置右侧面板内的列表不再单独形成嵌套滚动容器，确保鼠标悬停任意行时滚轮均直达 .acu-settings-pane */
+            .acu-edit-overlay${R} .acu-settings-pane .acu-table-manager-list,
+            .acu-edit-overlay${R} .acu-settings-pane .acu-settings-inline-list,
+            .acu-edit-overlay${R} .acu-settings-pane .acu-spec-override-list {
+                max-height: none !important;
+                height: auto !important;
+                overflow: visible !important;
+                overflow-x: visible !important;
+                overflow-y: visible !important;
+                overscroll-behavior: auto !important;
+            }
             .acu-edit-overlay${R} .acu-table-manager-item {
                 display: flex;
                 align-items: center;
@@ -9456,7 +10962,41 @@
                 color: var(--acu-accent) !important;
             }
 
-            /* 变更审核面板 */
+            /* 变更审核面板（按行聚合 + 清爽双行 Diff + 无粗左描边） */
+            ${R} .acu-changes-filter-bar {
+                align-items: center !important;
+            }
+            ${R} .acu-change-filter-sep {
+                display: inline-block;
+                width: 1px;
+                height: 16px;
+                background: var(--acu-border);
+                margin: 0 2px;
+                flex-shrink: 0;
+            }
+            ${R} button.acu-change-approve-pill {
+                margin-left: auto !important;
+                width: auto !important;
+                height: 26px !important;
+                padding: 0 10px !important;
+                border: 1px solid color-mix(in srgb, var(--acu-accent) 45%, var(--acu-border)) !important;
+                border-radius: 999px !important;
+                background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-btn-bg)) !important;
+                color: var(--acu-text-main) !important;
+                font-size: 11.5px !important;
+                font-weight: 600 !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                gap: 5px !important;
+                cursor: pointer !important;
+                flex-shrink: 0 !important;
+                box-shadow: none !important;
+            }
+            ${R} button.acu-change-approve-pill:hover {
+                background: var(--acu-btn-active-bg) !important;
+                color: var(--acu-btn-active-text) !important;
+                border-color: var(--acu-btn-active-bg) !important;
+            }
             ${R} .acu-changes-list {
                 display: flex;
                 flex-direction: column;
@@ -9465,13 +11005,9 @@
             ${R} .acu-change-item {
                 background: var(--acu-card-bg);
                 border: 1px solid var(--acu-border);
-                border-left-width: 3px;
                 border-radius: 8px;
                 overflow: hidden;
             }
-            ${R} .acu-change-item.is-add { border-left-color: var(--acu-success-text); }
-            ${R} .acu-change-item.is-mod { border-left-color: var(--acu-warning-text); }
-            ${R} .acu-change-item.is-del { border-left-color: var(--acu-error-text); }
             ${R} .acu-change-item-head {
                 display: flex;
                 align-items: center;
@@ -9494,7 +11030,8 @@
             ${R} .acu-change-type-badge.is-add { background: var(--acu-success-bg); color: var(--acu-success-text); }
             ${R} .acu-change-type-badge.is-mod { background: var(--acu-warning-bg); color: var(--acu-warning-text); }
             ${R} .acu-change-type-badge.is-del { background: var(--acu-error-bg); color: var(--acu-error-text); }
-            ${R} .acu-change-table-chip {
+            ${R} .acu-change-table-chip,
+            ${R} .acu-change-count-pill {
                 display: inline-flex;
                 align-items: center;
                 gap: 4px;
@@ -9504,6 +11041,10 @@
                 color: var(--acu-text-sub);
                 font-size: 11px;
                 flex-shrink: 0;
+            }
+            ${R} .acu-change-count-pill {
+                color: var(--acu-accent);
+                font-weight: 600;
             }
             ${R} .acu-change-row-title {
                 flex: 1 1 120px;
@@ -9523,7 +11064,8 @@
                 margin-left: auto;
                 flex-shrink: 0;
             }
-            ${R} button.acu-change-revert-btn {
+            ${R} button.acu-change-revert-btn,
+            ${R} button.acu-change-revert-group-btn {
                 width: auto !important;
                 height: 24px !important;
                 margin: 0 !important;
@@ -9538,8 +11080,15 @@
                 gap: 4px !important;
                 cursor: pointer !important;
                 box-shadow: none !important;
+                flex-shrink: 0 !important;
             }
-            ${R} button.acu-change-revert-btn:hover {
+            ${R} button.acu-change-revert-mini {
+                height: 22px !important;
+                padding: 0 7px !important;
+                font-size: 11px !important;
+            }
+            ${R} button.acu-change-revert-btn:hover,
+            ${R} button.acu-change-revert-group-btn:hover {
                 border-color: var(--acu-accent) !important;
                 color: var(--acu-accent) !important;
                 background: var(--acu-btn-hover) !important;
@@ -9548,10 +11097,60 @@
                 padding: 8px 10px;
                 display: flex;
                 flex-direction: column;
-                gap: 5px;
+                gap: 8px;
                 text-align: left;
             }
-            ${R} .acu-change-diff-row,
+            ${R} .acu-change-field-block {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                padding-bottom: 8px;
+                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 50%, transparent);
+            }
+            ${R} .acu-change-field-block:last-child {
+                padding-bottom: 0;
+                border-bottom: none;
+            }
+            ${R} .acu-change-field-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+            }
+            ${R} .acu-change-diff-stack {
+                display: flex;
+                flex-direction: column;
+                gap: 3px;
+            }
+            ${R} .acu-change-diff-line {
+                display: flex;
+                align-items: flex-start;
+                gap: 6px;
+                padding: 4px 8px;
+                border-radius: 5px;
+                font-size: 12px;
+                line-height: 1.45;
+                word-break: break-word;
+            }
+            ${R} .acu-change-diff-line.is-old {
+                background: color-mix(in srgb, var(--acu-error-bg) 70%, transparent);
+                color: var(--acu-error-text);
+            }
+            ${R} .acu-change-diff-line.is-new {
+                background: color-mix(in srgb, var(--acu-success-bg) 70%, transparent);
+                color: var(--acu-success-text);
+            }
+            ${R} .acu-change-diff-sign {
+                flex: 0 0 12px;
+                font-weight: 700;
+                text-align: center;
+                user-select: none;
+                opacity: 0.85;
+            }
+            ${R} .acu-change-diff-text {
+                flex: 1 1 auto;
+                min-width: 0;
+            }
             ${R} .acu-change-kv-line {
                 display: flex;
                 align-items: flex-start;
@@ -9561,44 +11160,332 @@
             }
             ${R} .acu-change-field-name {
                 flex: 0 0 auto;
-                min-width: 68px;
-                max-width: 120px;
+                min-width: 56px;
+                max-width: 140px;
                 color: var(--acu-text-sub);
-                font-weight: 500;
-            }
-            ${R} .acu-change-diff-vals {
-                flex: 1 1 auto;
-                min-width: 0;
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 6px;
-            }
-            ${R} .acu-change-old {
-                padding: 1px 6px;
-                border-radius: 4px;
-                background: var(--acu-error-bg);
-                color: var(--acu-error-text);
-                text-decoration: line-through;
-                word-break: break-word;
-            }
-            ${R} .acu-change-arrow {
-                font-size: 10px;
-                color: var(--acu-text-sub);
-                opacity: 0.7;
-            }
-            ${R} .acu-change-new {
-                padding: 1px 6px;
-                border-radius: 4px;
-                background: var(--acu-success-bg);
-                color: var(--acu-success-text);
-                word-break: break-word;
+                font-size: 12px;
+                font-weight: 600;
             }
             ${R} .acu-change-kv-text {
                 flex: 1 1 auto;
                 min-width: 0;
                 color: var(--acu-text-main);
                 word-break: break-word;
+            }
+
+            /* 自定义背景主题编辑器 + 自定义表格特化编辑器 */
+            .acu-edit-overlay${R} .acu-theme-row-actions {
+                display: inline-flex !important;
+                align-items: center !important;
+                gap: 6px !important;
+                flex-shrink: 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-section-actions {
+                display: inline-flex !important;
+                align-items: center !important;
+                flex-wrap: wrap !important;
+                gap: 6px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-rule-actions {
+                display: inline-flex !important;
+                align-items: center !important;
+                gap: 5px !important;
+                flex-shrink: 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-custom-tag {
+                display: inline-flex;
+                align-items: center;
+                padding: 1px 6px;
+                border-radius: 999px;
+                background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-badge-bg));
+                color: var(--acu-accent);
+                font-size: 10.5px;
+                font-weight: 600;
+                flex-shrink: 0;
+            }
+            .acu-edit-overlay${R} .acu-edit-dialog.acu-theme-studio-dialog {
+                width: min(94vw, 760px) !important;
+                max-width: min(94vw, 760px) !important;
+                height: min(86dvh, 640px) !important;
+                max-height: min(90dvh, 700px) !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-body {
+                flex: 1 1 0% !important;
+                min-height: 0 !important;
+                display: flex !important;
+                flex-direction: row !important;
+                overflow: hidden !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-sidebar {
+                flex: 0 0 205px !important;
+                width: 205px !important;
+                border-right: 1px solid var(--acu-border) !important;
+                background: color-mix(in srgb, var(--acu-table-head) 75%, var(--acu-bg-panel)) !important;
+                padding: 10px !important;
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 8px !important;
+                min-height: 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-list {
+                flex: 1 1 0% !important;
+                min-height: 0 !important;
+                overflow-y: auto !important;
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 5px !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-item {
+                display: flex !important;
+                align-items: center !important;
+                gap: 7px !important;
+                padding: 7px 8px !important;
+                border-radius: 7px !important;
+                border: 1px solid var(--acu-border) !important;
+                background: var(--acu-card-bg) !important;
+                cursor: pointer !important;
+                transition: border-color var(--acu-motion-fast) var(--acu-ease-standard), background-color var(--acu-motion-fast) var(--acu-ease-standard);
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-item.active {
+                border-color: var(--acu-accent) !important;
+                background: color-mix(in srgb, var(--acu-accent) 14%, var(--acu-card-bg)) !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-swatches {
+                display: inline-flex;
+                gap: 2px;
+                flex-shrink: 0;
+            }
+            .acu-edit-overlay${R} .acu-theme-swatches i {
+                display: inline-block;
+                width: 10px;
+                height: 10px;
+                border-radius: 3px;
+                border: 1px solid rgba(128, 128, 128, 0.35);
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-item-name {
+                flex: 1 1 auto;
+                min-width: 0;
+                font-size: 12px;
+                font-weight: 500;
+                color: var(--acu-text-main);
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                text-align: left;
+            }
+            .acu-edit-overlay${R} .acu-theme-current-dot {
+                width: 6px;
+                height: 6px;
+                border-radius: 50%;
+                background: var(--acu-accent);
+                flex-shrink: 0;
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-io {
+                display: flex !important;
+                gap: 6px !important;
+                flex-shrink: 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-studio-editor {
+                flex: 1 1 0% !important;
+                min-width: 0 !important;
+                min-height: 0 !important;
+                overflow-y: auto !important;
+                padding: 14px 16px !important;
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 12px !important;
+                text-align: left !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-preview-box {
+                border-radius: 10px;
+                border: 1px solid var(--acu-border);
+                padding: 10px;
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            }
+            .acu-edit-overlay${R} .acu-ts-prev-nav {
+                display: flex;
+                gap: 6px;
+                padding: 6px;
+                border-radius: 7px;
+                border: 1px solid transparent;
+            }
+            .acu-edit-overlay${R} .acu-ts-prev-tab {
+                padding: 3px 10px;
+                border-radius: 5px;
+                border: 1px solid transparent;
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+            .acu-edit-overlay${R} .acu-ts-prev-card {
+                border-radius: 7px;
+                border: 1px solid transparent;
+                padding: 8px 10px;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .acu-edit-overlay${R} .acu-ts-prev-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+            }
+            .acu-edit-overlay${R} .acu-ts-prev-title {
+                font-size: 12.5px;
+                font-weight: 700;
+            }
+            .acu-edit-overlay${R} .acu-ts-prev-badge {
+                padding: 1px 7px;
+                border-radius: 999px;
+                border: 1px solid transparent;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            .acu-edit-overlay${R} .acu-ts-prev-row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                font-size: 12px;
+            }
+            .acu-edit-overlay${R} .acu-theme-form-top {
+                display: grid !important;
+                grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+                gap: 8px !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-form-field {
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 4px !important;
+                min-width: 0 !important;
+                text-align: left !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-form-field label {
+                font-size: 11.5px !important;
+                color: var(--acu-text-sub) !important;
+                font-weight: 600 !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-colors-grid {
+                display: grid !important;
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                gap: 7px 10px !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-color-field {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                gap: 8px !important;
+                padding: 5px 8px !important;
+                border-radius: 7px !important;
+                border: 1px solid var(--acu-border) !important;
+                background: var(--acu-card-bg) !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-color-label {
+                font-size: 12px !important;
+                color: var(--acu-text-main) !important;
+                white-space: nowrap !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-color-inputs {
+                display: inline-flex !important;
+                align-items: center !important;
+                gap: 5px !important;
+            }
+            .acu-edit-overlay${R} input.acu-theme-color-picker {
+                width: 24px !important;
+                height: 24px !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border: 1px solid var(--acu-border) !important;
+                border-radius: 5px !important;
+                background: transparent !important;
+                cursor: pointer !important;
+                flex-shrink: 0 !important;
+            }
+            .acu-edit-overlay${R} input.acu-theme-color-hex {
+                width: 72px !important;
+                height: 24px !important;
+                padding: 0 6px !important;
+                margin: 0 !important;
+                border: 1px solid var(--acu-border) !important;
+                border-radius: 5px !important;
+                background: var(--acu-input-bg) !important;
+                color: var(--acu-text-main) !important;
+                font-family: Consolas, Monaco, monospace !important;
+                font-size: 11.5px !important;
+                text-align: center !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-bgimg-box {
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 8px !important;
+                padding: 10px 12px !important;
+                border-radius: 8px !important;
+                border: 1px solid var(--acu-border) !important;
+                background: var(--acu-card-bg) !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-sliders-row {
+                display: grid !important;
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                gap: 10px !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-slider-field {
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 4px !important;
+                font-size: 11.5px !important;
+                color: var(--acu-text-sub) !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-slider-field strong {
+                color: var(--acu-text-main) !important;
+            }
+            .acu-edit-overlay${R} .acu-edit-dialog.acu-spec-editor-dialog {
+                width: min(94vw, 540px) !important;
+                max-width: min(94vw, 540px) !important;
+                max-height: min(88dvh, 660px) !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-editor-body {
+                flex: 1 1 0% !important;
+                min-height: 0 !important;
+                overflow-y: auto !important;
+                padding: 14px 16px !important;
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 10px !important;
+                text-align: left !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-form-grid {
+                display: grid !important;
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                gap: 9px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-icon-grid {
+                display: flex !important;
+                flex-wrap: wrap !important;
+                gap: 5px !important;
+            }
+            .acu-edit-overlay${R} button.acu-spec-icon-pick {
+                width: 30px !important;
+                height: 30px !important;
+                min-width: 30px !important;
+                min-height: 30px !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border: 1px solid var(--acu-border) !important;
+                border-radius: 6px !important;
+                background: var(--acu-btn-bg) !important;
+                color: var(--acu-text-sub) !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                cursor: pointer !important;
+                box-shadow: none !important;
+            }
+            .acu-edit-overlay${R} button.acu-spec-icon-pick.active,
+            .acu-edit-overlay${R} button.acu-spec-icon-pick:hover {
+                border-color: var(--acu-accent) !important;
+                background: color-mix(in srgb, var(--acu-accent) 18%, var(--acu-card-bg)) !important;
+                color: var(--acu-accent) !important;
             }
 
             /* Debug控制台与配置方案弹窗 */
@@ -9721,7 +11608,7 @@
                 margin-top: 8px;
             }
 
-            /* ========== 移动端响应式适配 ========== */
+            /* ========== 平板与手机端响应式适配 ========== */
             @media (max-width: 768px) {
                 .acu-wrapper${R} button.acu-nav-btn {
                     padding: 4px !important;
@@ -9744,10 +11631,10 @@
                     width: 130px !important;
                 }
                 .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog {
-                    width: 94vw !important;
-                    max-width: 94vw !important;
-                    height: 86dvh !important;
-                    max-height: 86dvh !important;
+                    width: 96vw !important;
+                    max-width: 96vw !important;
+                    height: 88dvh !important;
+                    max-height: 88dvh !important;
                 }
                 .acu-edit-overlay${R} .acu-settings-workspace {
                     flex-direction: column !important;
@@ -9758,6 +11645,8 @@
                     flex-direction: row !important;
                     overflow-x: auto !important;
                     overflow-y: hidden !important;
+                    scroll-snap-type: x proximity;
+                    -webkit-overflow-scrolling: touch;
                     border-right: none !important;
                     border-bottom: 1px solid var(--acu-border) !important;
                     padding: 8px 10px !important;
@@ -9765,16 +11654,134 @@
                 }
                 .acu-edit-overlay${R} button.acu-settings-nav-item {
                     width: auto !important;
-                    min-height: 32px !important;
-                    padding: 0 11px !important;
+                    min-height: 34px !important;
+                    padding: 0 12px !important;
                     white-space: nowrap !important;
                     flex-shrink: 0 !important;
+                    scroll-snap-align: start;
                 }
                 .acu-edit-overlay${R} .acu-settings-pane {
-                    padding: 12px 14px 16px !important;
+                    padding: 12px 14px 18px !important;
                 }
                 .acu-edit-overlay${R} .acu-set-tools-grid {
                     grid-template-columns: 1fr !important;
+                }
+                .acu-edit-overlay${R} .acu-theme-studio-body {
+                    flex-direction: column !important;
+                }
+                .acu-edit-overlay${R} .acu-theme-studio-sidebar {
+                    flex: 0 0 auto !important;
+                    width: 100% !important;
+                    max-height: 155px !important;
+                    border-right: none !important;
+                    border-bottom: 1px solid var(--acu-border) !important;
+                }
+                .acu-edit-overlay${R} .acu-theme-form-top {
+                    grid-template-columns: 1fr !important;
+                }
+            }
+
+            /* 手机端全屏设置工作区与触控防挤压适配（≤640px） */
+            @media (max-width: 640px) {
+                .acu-edit-overlay${R} {
+                    padding: 0 !important;
+                }
+                .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog,
+                .acu-edit-overlay${R} .acu-edit-dialog.acu-theme-studio-dialog,
+                .acu-edit-overlay${R} .acu-edit-dialog.acu-spec-editor-dialog,
+                .acu-edit-overlay${R} .acu-edit-dialog.acu-icon-manager-dialog,
+                .acu-edit-overlay${R} .acu-edit-dialog.acu-regex-manager-dialog,
+                .acu-edit-overlay${R} .acu-edit-dialog.acu-debug-console-dialog {
+                    width: 100vw !important;
+                    max-width: 100vw !important;
+                    height: 100dvh !important;
+                    max-height: 100dvh !important;
+                    border-radius: 0 !important;
+                    border: none !important;
+                }
+                .acu-edit-overlay${R} .acu-settings-header {
+                    padding: max(12px, env(safe-area-inset-top)) 14px 12px !important;
+                }
+                .acu-edit-overlay${R} .acu-settings-pane {
+                    padding: 12px 12px max(24px, env(safe-area-inset-bottom)) !important;
+                }
+                .acu-edit-overlay${R} .acu-dialog-btns {
+                    padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
+                }
+                .acu-edit-overlay${R} .acu-set-card {
+                    padding: 4px 12px !important;
+                }
+                .acu-edit-overlay${R} .acu-setting-row {
+                    flex-wrap: wrap !important;
+                    row-gap: 8px !important;
+                    column-gap: 10px !important;
+                    padding: 10px 0 !important;
+                }
+                .acu-edit-overlay${R} .acu-setting-info {
+                    flex: 1 1 auto !important;
+                    min-width: 110px !important;
+                }
+                .acu-edit-overlay${R} .acu-setting-row:has(.acu-setting-segmented-option:nth-child(3)) .acu-setting-segmented,
+                .acu-edit-overlay${R} .acu-setting-row:has(select.acu-setting-select) select.acu-setting-select,
+                .acu-edit-overlay${R} .acu-setting-row:has(.acu-theme-row-actions) .acu-theme-row-actions,
+                .acu-edit-overlay${R} .acu-setting-row:has(.acu-color-row) .acu-color-row {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                }
+                .acu-edit-overlay${R} .acu-theme-row-actions select.acu-setting-select {
+                    flex: 1 1 auto !important;
+                    width: auto !important;
+                    min-width: 0 !important;
+                }
+                .acu-edit-overlay${R} .acu-setting-segmented {
+                    max-width: 100% !important;
+                }
+                .acu-edit-overlay${R} .acu-setting-row:has(.acu-setting-segmented-option:nth-child(3)) .acu-setting-segmented-option {
+                    flex: 1 1 0% !important;
+                    min-height: 32px !important;
+                    padding: 0 6px !important;
+                    text-align: center !important;
+                    justify-content: center !important;
+                }
+                .acu-edit-overlay${R} .acu-table-manager-item {
+                    padding: 8px 8px !important;
+                    gap: 6px !important;
+                }
+                .acu-edit-overlay${R} .acu-drag-handle {
+                    width: 28px !important;
+                    height: 32px !important;
+                    font-size: 14px !important;
+                }
+                .acu-edit-overlay${R} button.acu-table-mini-btn {
+                    width: 28px !important;
+                    height: 28px !important;
+                    min-width: 28px !important;
+                    min-height: 28px !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-rule-head {
+                    flex-wrap: wrap !important;
+                    row-gap: 6px !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-override-row {
+                    flex-direction: column !important;
+                    align-items: stretch !important;
+                    gap: 6px !important;
+                    padding: 8px !important;
+                }
+                .acu-edit-overlay${R} select.acu-setting-select.acu-spec-table-select {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                }
+                .acu-edit-overlay${R} .acu-settings-actions-row {
+                    flex-direction: column !important;
+                }
+                .acu-edit-overlay${R} .acu-theme-colors-grid,
+                .acu-edit-overlay${R} .acu-theme-sliders-row,
+                .acu-edit-overlay${R} .acu-spec-form-grid {
+                    grid-template-columns: 1fr !important;
+                }
+                ${R} button.acu-change-approve-pill {
+                    margin-left: 0 !important;
                 }
             }
         `;
@@ -9811,68 +11818,72 @@
         if (v2Root) v2Root.style.removeProperty('color-scheme');
     }
 
-    Object.assign(exports, { STYLE_IDS, buildCssVarsObject, cssVarsToInlineStyle, resolveEffectiveDbThemeId, buildNoticeBubbleAppearance, syncDatabaseNoticeBubble, discoverNoticeBubbleWhiteBevelSelectors, buildDatabaseThemeCss, applyDatabaseToastMute, injectDatabaseStyles, applyConfigStyles, buildMainStylesText, installMainStyles, uninstallAllStyles });
+    Object.assign(exports, { STYLE_IDS, buildCssVarsObject, cssVarsToInlineStyle, resolveEffectiveDbThemeId, softenBubbleAccentColor, buildNoticeBubbleAppearance, syncDatabaseNoticeBubble, discoverNoticeBubbleWhiteBevelSelectors, discoverNoticeBubbleDotSelectors, buildDatabaseThemeCss, applyDatabaseToastMute, injectDatabaseStyles, applyConfigStyles, buildMainStylesText, installMainStyles, uninstallAllStyles });
   },
   './changesPanel.js': function (exports, __require) {
     /**
-     * 变更审核面板（基于 row_id 的精细化 Diff 对比、单项还原与一键通过）：
-     * 1. 精确列出上次快照以来的全部新增行、修改单元格（旧值 → 新值）与删除行
-     * 2. 支持按类型筛选（全部 / 新增 / 修改 / 删除）与关键词搜索
-     * 3. 单项「还原」全部走 2.2+ 安全增量 CRUD（updateCell / deleteRow / insertRow），严守表锁绝不调用 importTableAsJson
-     * 4. 点击「全部通过」立即将当前状态固化为新基准快照，清零未审核计数
+     * 变更审核面板（更新审核）：
+     * 1. 基于当前快照与最新表数据，按稳定 row_id 精确列出：新增行、修改单元格（旧值 → 新值）与删除行
+     * 2. 同行多处修改自动聚合成单张卡片（按表分组、支持按表筛选 + 类型筛选 + 搜索），告别重复标题刷屏
+     * 3. 支持清爽的双行 Diff 展示、单字段精确还原、整行一键还原、跳转定位到源表、全部通过
+     * 4. 还原操作严格走 2.2+ 增量 CRUD 且遵守表锁（零 importTableAsJson 危险降级）
      */
 
     const { TAB_CHANGES } = __require('./constants.js');
     const { crudService, isCellLocked, isRowDeleteBlockedByLock } = __require('./data.js');
-    const { escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue } = __require('./utils.js');
+    const { escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, } = __require('./utils.js');
 
-    function indexSheetRowsById(content) {
+    function getRowTitleFromArray(rowArr, headers) {
+        if (!Array.isArray(rowArr)) return '未命名';
+        for (let c = 1; c < rowArr.length; c++) {
+            const val = normalizeCellValue(rowArr[c]).trim();
+            if (val && val !== 'auto_merged') {
+                return val.length > 48 ? `${val.slice(0, 48)}…` : val;
+            }
+        }
+        const firstHeader = Array.isArray(headers) ? normalizeCellValue(headers[1]).trim() : '';
+        return firstHeader || '未命名';
+    }
+
+    function buildRowMapById(content) {
         const map = new Map();
         if (!Array.isArray(content) || content.length <= 1) return map;
-        for (let i = 1; i < content.length; i++) {
-            const row = content[i];
+        for (let r = 1; r < content.length; r++) {
+            const row = content[r];
             if (!Array.isArray(row)) continue;
-            const rowId = String(row[0] ?? `idx_${i}`);
-            map.set(rowId, { row, dataRowIdx: i - 1 });
+            const rowId = row[0] !== null && row[0] !== undefined && String(row[0]) !== ''
+                ? String(row[0])
+                : `__idx_${r - 1}`;
+            map.set(rowId, { row, dataRowIdx: r - 1 });
         }
         return map;
     }
 
-    function getRowTitleFromArray(row, headers) {
-        if (!Array.isArray(row)) return '未命名';
-        for (let c = 1; c < row.length; c++) {
-            const val = normalizeCellValue(row[c]).trim();
-            if (val && val !== 'auto_merged') return val;
-        }
-        return `#${row[0] ?? '?'}`;
-    }
-
     /**
-     * 收集上次快照与当前数据之间的全部细粒度变更条目
+     * 计算详细变更列表（用于「更新审核」面板与导航角标计数）
      */
     function collectDetailedChanges(prevRaw, currRaw) {
         const changes = [];
-        if (!prevRaw || !currRaw || typeof prevRaw !== 'object' || typeof currRaw !== 'object') {
-            return changes;
-        }
+        if (!prevRaw || !currRaw || typeof currRaw !== 'object') return changes;
 
-        const sheetKeys = new Set([
-            ...Object.keys(prevRaw).filter(k => k.startsWith('sheet_')),
+        const allSheetKeys = new Set([
             ...Object.keys(currRaw).filter(k => k.startsWith('sheet_')),
+            ...Object.keys(prevRaw).filter(k => k.startsWith('sheet_')),
         ]);
 
-        for (const sheetKey of sheetKeys) {
-            const prevSheet = prevRaw[sheetKey];
+        for (const sheetKey of allSheetKeys) {
             const currSheet = currRaw[sheetKey];
+            const prevSheet = prevRaw[sheetKey];
+            const currContent = Array.isArray(currSheet?.content) ? currSheet.content : null;
+            const prevContent = Array.isArray(prevSheet?.content) ? prevSheet.content : null;
+            if (!currContent && !prevContent) continue;
+
+            const headers = (currContent && currContent[0]) || (prevContent && prevContent[0]) || [];
             const tableName = String(currSheet?.name || prevSheet?.name || sheetKey);
-            const currContent = Array.isArray(currSheet?.content) ? currSheet.content : [];
-            const prevContent = Array.isArray(prevSheet?.content) ? prevSheet.content : [];
-            const headers = currContent[0] || prevContent[0] || [];
+            const prevMap = buildRowMapById(prevContent);
+            const currMap = buildRowMapById(currContent);
 
-            const prevMap = indexSheetRowsById(prevContent);
-            const currMap = indexSheetRowsById(currContent);
-
-            // 新增行 & 修改单元格
+            // 新增行 & 单元格修改
             for (const [rowId, { row: currRow, dataRowIdx }] of currMap.entries()) {
                 const title = getRowTitleFromArray(currRow, headers);
                 if (!prevMap.has(rowId)) {
@@ -9883,7 +11894,7 @@
                         fields.push({
                             colIdx: c,
                             header: normalizeCellValue(headers[c]) || `列${c}`,
-                            value: val,
+                            value: normalizeCellValue(currRow[c]),
                         });
                     }
                     changes.push({
@@ -10004,10 +12015,70 @@
         return { ok: false, message: '未知变更类型' };
     }
 
+    /**
+     * 批量还原同一行内的多条字段修改（严格遵守锁检查）
+     */
+    async function revertChangeBatch(api, changes, tablesByKey) {
+        const list = Array.isArray(changes) ? changes : [];
+        let reverted = 0;
+        let skipped = 0;
+        let lastError = '';
+        for (const item of list) {
+            const res = await revertSingleChange(api, item, tablesByKey);
+            if (res.ok) reverted++;
+            else {
+                skipped++;
+                if (res.message) lastError = res.message;
+            }
+        }
+        return {
+            ok: reverted > 0,
+            reverted,
+            skipped,
+            message: lastError,
+        };
+    }
+
+    function groupChangesByRow(filteredChanges) {
+        const groups = [];
+        const modGroupMap = new Map();
+
+        for (const c of filteredChanges) {
+            if (c.type === 'cell_modified') {
+                const gKey = `${c.sheetKey}::${c.rowId}`;
+                let grp = modGroupMap.get(gKey);
+                if (!grp) {
+                    grp = {
+                        kind: 'cell_modified',
+                        sheetKey: c.sheetKey,
+                        tableName: c.tableName,
+                        rowId: c.rowId,
+                        title: c.title,
+                        items: [],
+                    };
+                    modGroupMap.set(gKey, grp);
+                    groups.push(grp);
+                }
+                grp.items.push(c);
+            } else {
+                groups.push({
+                    kind: c.type,
+                    sheetKey: c.sheetKey,
+                    tableName: c.tableName,
+                    rowId: c.rowId,
+                    title: c.title,
+                    items: [c],
+                });
+            }
+        }
+        return groups;
+    }
+
     function renderChangesPanelHtml(
         changes,
         {
             filterType = 'all',
+            filterTable = '',
             searchTerm = '',
         } = {}
     ) {
@@ -10017,8 +12088,17 @@
         const countDel = all.filter(c => c.type === 'row_deleted').length;
         const normalizedSearch = String(searchTerm || '').trim().toLowerCase();
 
+        const tableCounts = new Map();
+        for (const c of all) {
+            const tn = String(c.tableName || '');
+            if (!tn) continue;
+            tableCounts.set(tn, (tableCounts.get(tn) || 0) + 1);
+        }
+        const activeTableFilter = filterTable && tableCounts.has(filterTable) ? filterTable : '';
+
         const filtered = all.filter(c => {
             if (filterType !== 'all' && c.type !== filterType) return false;
+            if (activeTableFilter && c.tableName !== activeTableFilter) return false;
             if (!normalizedSearch) return true;
             const hay = [
                 c.tableName,
@@ -10031,38 +12111,70 @@
             return hay.includes(normalizedSearch);
         });
 
+        const grouped = groupChangesByRow(filtered);
+
+        const tableChipsHtml = tableCounts.size > 1
+            ? `
+                <span class="acu-change-filter-sep"></span>
+                <button type="button" class="acu-fav-filter-chip ${!activeTableFilter ? 'active' : ''}" data-change-table="">全部表</button>
+                ${[...tableCounts.entries()].map(([tName, cnt]) => `
+                    <button type="button" class="acu-fav-filter-chip ${activeTableFilter === tName ? 'active' : ''}" data-change-table="${escapeAttr(tName)}">
+                        <i class="fa-solid ${escapeAttr(getIconForTableName(tName))}"></i> ${escapeHtml(tName)} (${cnt})
+                    </button>
+                `).join('')}
+            `
+            : '';
+
         const filterBarHtml = `
-            <div class="acu-fav-tag-bar">
+            <div class="acu-fav-tag-bar acu-changes-filter-bar">
                 <button type="button" class="acu-fav-filter-chip ${filterType === 'all' ? 'active' : ''}" data-change-filter="all">全部 (${all.length})</button>
-                <button type="button" class="acu-fav-filter-chip ${filterType === 'row_added' ? 'active' : ''}" data-change-filter="row_added">新增 (${countAdd})</button>
-                <button type="button" class="acu-fav-filter-chip ${filterType === 'cell_modified' ? 'active' : ''}" data-change-filter="cell_modified">修改 (${countMod})</button>
-                <button type="button" class="acu-fav-filter-chip ${filterType === 'row_deleted' ? 'active' : ''}" data-change-filter="row_deleted">删除 (${countDel})</button>
+                ${countAdd > 0 || filterType === 'row_added' ? `<button type="button" class="acu-fav-filter-chip ${filterType === 'row_added' ? 'active' : ''}" data-change-filter="row_added">新增 (${countAdd})</button>` : ''}
+                ${countMod > 0 || filterType === 'cell_modified' ? `<button type="button" class="acu-fav-filter-chip ${filterType === 'cell_modified' ? 'active' : ''}" data-change-filter="cell_modified">修改 (${countMod})</button>` : ''}
+                ${countDel > 0 || filterType === 'row_deleted' ? `<button type="button" class="acu-fav-filter-chip ${filterType === 'row_deleted' ? 'active' : ''}" data-change-filter="row_deleted">删除 (${countDel})</button>` : ''}
+                ${tableChipsHtml}
+                ${all.length > 0 ? `
+                    <button type="button" class="acu-change-approve-pill" id="acu-btn-approve-all-changes" title="确认全部变更并刷新基准快照">
+                        <i class="fa-solid fa-check-double"></i> 全部通过
+                    </button>
+                ` : ''}
             </div>
         `;
 
-        const listHtml = filtered.length > 0
-            ? filtered.map(c => {
-                const typeMeta = c.type === 'row_added'
+        const listHtml = grouped.length > 0
+            ? grouped.map(group => {
+                const typeMeta = group.kind === 'row_added'
                     ? { label: '新增行', cls: 'is-add', icon: 'fa-plus' }
-                    : (c.type === 'row_deleted'
+                    : (group.kind === 'row_deleted'
                         ? { label: '已删除', cls: 'is-del', icon: 'fa-trash-can' }
                         : { label: '已修改', cls: 'is-mod', icon: 'fa-pen' });
-                const tIcon = getIconForTableName(c.tableName);
+                const tIcon = getIconForTableName(group.tableName);
+                const firstItem = group.items[0];
+                const isMultiFieldMod = group.kind === 'cell_modified' && group.items.length > 1;
 
                 let detailHtml = '';
-                if (c.type === 'cell_modified') {
-                    detailHtml = `
-                        <div class="acu-change-diff-row">
-                            <span class="acu-change-field-name">${escapeHtml(c.header)}</span>
-                            <div class="acu-change-diff-vals">
-                                <span class="acu-change-old">${escapeHtmlWithLineBreaks(c.oldValue || '（空）')}</span>
-                                <i class="fa-solid fa-arrow-right acu-change-arrow"></i>
-                                <span class="acu-change-new">${escapeHtmlWithLineBreaks(c.newValue || '（空）')}</span>
+                if (group.kind === 'cell_modified') {
+                    detailHtml = group.items.map(c => `
+                        <div class="acu-change-field-block" data-change-id="${escapeAttr(c.id)}">
+                            <div class="acu-change-field-head">
+                                <span class="acu-change-field-name">${escapeHtml(c.header)}</span>
+                                <button type="button" class="acu-change-revert-btn acu-change-revert-mini" data-change-id="${escapeAttr(c.id)}" title="还原「${escapeAttr(c.header)}」">
+                                    <i class="fa-solid fa-rotate-left"></i> 还原
+                                </button>
+                            </div>
+                            <div class="acu-change-diff-stack">
+                                <div class="acu-change-diff-line is-old">
+                                    <span class="acu-change-diff-sign">−</span>
+                                    <span class="acu-change-diff-text">${escapeHtmlWithLineBreaks(c.oldValue || '（空）')}</span>
+                                </div>
+                                <div class="acu-change-diff-line is-new">
+                                    <span class="acu-change-diff-sign">+</span>
+                                    <span class="acu-change-diff-text">${escapeHtmlWithLineBreaks(c.newValue || '（空）')}</span>
+                                </div>
                             </div>
                         </div>
-                    `;
+                    `).join('');
                 } else {
-                    detailHtml = (c.fields || []).slice(0, 6).map(f => `
+                    detailHtml = (firstItem.fields || []).slice(0, 8).map(f => `
                         <div class="acu-change-kv-line">
                             <span class="acu-change-field-name">${escapeHtml(f.header)}</span>
                             <span class="acu-change-kv-text">${escapeHtmlWithLineBreaks(f.value)}</span>
@@ -10070,23 +12182,28 @@
                     `).join('') || '<div class="acu-empty-hint">无字段内容</div>';
                 }
 
+                const headRevertBtn = isMultiFieldMod
+                    ? `<button type="button" class="acu-change-revert-group-btn" data-change-ids="${escapeAttr(group.items.map(i => i.id).join('||'))}" title="还原此行全部 ${group.items.length} 处修改"><i class="fa-solid fa-rotate-left"></i> 整行还原</button>`
+                    : (group.kind !== 'cell_modified'
+                        ? `<button type="button" class="acu-change-revert-btn" data-change-id="${escapeAttr(firstItem.id)}" title="撤销/还原此条变更"><i class="fa-solid fa-rotate-left"></i> 还原</button>`
+                        : '');
+
                 return `
-                    <div class="acu-change-item ${typeMeta.cls}" data-change-id="${escapeAttr(c.id)}">
+                    <div class="acu-change-item ${typeMeta.cls}" data-change-id="${escapeAttr(firstItem.id)}">
                         <div class="acu-change-item-head">
                             <span class="acu-change-type-badge ${typeMeta.cls}">
                                 <i class="fa-solid ${typeMeta.icon}"></i> ${typeMeta.label}
                             </span>
                             <span class="acu-change-table-chip">
-                                <i class="fa-solid ${escapeAttr(tIcon)}"></i> ${escapeHtml(c.tableName)}
+                                <i class="fa-solid ${escapeAttr(tIcon)}"></i> ${escapeHtml(group.tableName)}
                             </span>
-                            <span class="acu-change-row-title" title="${escapeAttr(c.title)}">${escapeHtml(c.title)}</span>
+                            <span class="acu-change-row-title" title="${escapeAttr(group.title)}">${escapeHtml(group.title)}</span>
+                            ${isMultiFieldMod ? `<span class="acu-change-count-pill">${group.items.length} 处字段</span>` : ''}
                             <div class="acu-change-item-actions">
-                                <button type="button" class="acu-fav-mini-btn acu-dash-table-link" data-table="${escapeAttr(c.tableName)}" title="定位到「${escapeAttr(c.tableName)}」">
+                                <button type="button" class="acu-fav-mini-btn acu-dash-table-link" data-table="${escapeAttr(group.tableName)}" title="定位到「${escapeAttr(group.tableName)}」">
                                     <i class="fa-solid fa-arrow-up-right-from-square"></i>
                                 </button>
-                                <button type="button" class="acu-change-revert-btn" data-change-id="${escapeAttr(c.id)}" title="撤销/还原此条变更">
-                                    <i class="fa-solid fa-rotate-left"></i> 还原
-                                </button>
+                                ${headRevertBtn}
                             </div>
                         </div>
                         <div class="acu-change-item-body">${detailHtml}</div>
@@ -10107,15 +12224,10 @@
                         <i class="fa-solid fa-code-compare"></i>
                         <span class="acu-title-text">更新审核</span>
                     </div>
-                    <div class="acu-title-sub">共 ${all.length} 处变更（新增 ${countAdd} / 修改 ${countMod} / 删除 ${countDel}）</div>
+                    <div class="acu-title-sub">共 ${all.length} 处变更（${grouped.length} 条记录 · 新增 ${countAdd} / 修改 ${countMod} / 删除 ${countDel}）</div>
                 </div>
                 <div class="acu-header-actions acu-table-header-actions">
                     <div class="acu-table-action-set">
-                        ${all.length > 0 ? `
-                            <button type="button" class="acu-view-btn active" id="acu-btn-approve-all-changes" title="确认全部变更并刷新基准快照">
-                                <i class="fa-solid fa-check-double"></i>
-                            </button>
-                        ` : ''}
                         <div class="acu-search-wrapper">
                             <i class="fa-solid fa-search acu-search-icon"></i>
                             <input type="text" class="acu-search-input" id="acu-changes-search-input" placeholder="筛选变更..." value="${escapeAttr(searchTerm || '')}" />
@@ -10135,13 +12247,13 @@
                 </div>
             </div>
             ${filterBarHtml}
-            <div class="acu-panel-content">
+            <div class="acu-panel-content acu-panel-scroll-y">
                 <div class="acu-changes-list">${listHtml}</div>
             </div>
         `;
     }
 
-    Object.assign(exports, { collectDetailedChanges, revertSingleChange, renderChangesPanelHtml });
+    Object.assign(exports, { collectDetailedChanges, revertSingleChange, revertChangeBatch, renderChangesPanelHtml });
   },
   './variablesPanel.js': function (exports, __require) {
     /**
@@ -10638,6 +12750,7 @@
      */
 
     const { ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS } = __require('./constants.js');
+    const { clearCustomThemesCacheForTests } = __require('./customThemes.js');
     const { clearFavoritesCacheForTests } = __require('./favorites.js');
     const { getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
     const { clearIconPresetCacheForTests, safeFileReadAsText } = __require('./iconPresets.js');
@@ -10720,6 +12833,7 @@
         // 忽略未知键防止污染第三方存储
         const ignoredKeys = Object.keys(payload.data).filter(k => !allowedSet.has(k)).length;
         clearStorageCacheForTests();
+        clearCustomThemesCacheForTests();
         clearIconPresetCacheForTests();
         clearRegexPresetCacheForTests();
         clearFavoritesCacheForTests();
@@ -11661,10 +13775,10 @@
 
     function renderTablePanelHtml(table, state, config) {
         const specId = table ? resolveTableSpecialization(table.name, config) : 'default';
-        if (table && specId === 'option') {
+        const specDef = specId !== 'default' ? getSpecializationDef(specId, config) : null;
+        if (table && (specId === 'option' || specDef?.baseLayout === 'option')) {
             return renderOptionTablePanelHtml(table, state, config);
         }
-        const specDef = specId !== 'default' ? getSpecializationDef(specId) : null;
 
         const tableName = table.name;
         const safeTableName = escapeHtml(tableName);
@@ -11702,7 +13816,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="acu-panel-content">
+                <div class="acu-panel-content ${specDef?.baseLayout === 'timeline' ? 'acu-panel-scroll-y' : ''}">
                     <div class="acu-empty-state">
                         <i class="fa-regular fa-folder-open"></i>
                         <span>暂无数据，点击右上角「+」可直接新增记录</span>
@@ -11818,7 +13932,7 @@
                     </div>
                 </div>
             </div>
-            <div class="acu-panel-content">
+            <div class="acu-panel-content ${specDef?.baseLayout === 'timeline' ? 'acu-panel-scroll-y' : ''}">
         `;
 
         const specializedHtml = (slicedRows.length > 0 && specId !== 'default')
@@ -12106,8 +14220,9 @@
      * - 骰子风格 380px 设置弹窗（可折叠分组、分段开关、步进器、内置表格显示/倒序/排序管理、2.2+ 主题同步）
      */
 
-    const { ACTION_BUTTON_DEFS, DEFAULT_ACTION_ORDER, EVENT_NS, FONTS, HIGHLIGHT_COLORS, ROOT_CLASS, SCRIPT_VERSION, SPECIALIZATION_DEFS, TAB_CHANGES, TAB_DASHBOARD, TAB_FAVORITES, TAB_VARIABLES, THEMES, } = __require('./constants.js');
+    const { ACTION_BUTTON_DEFS, DEFAULT_ACTION_ORDER, EVENT_NS, FONTS, HIGHLIGHT_COLORS, ROOT_CLASS, SCRIPT_VERSION, TAB_CHANGES, TAB_DASHBOARD, TAB_FAVORITES, TAB_VARIABLES, } = __require('./constants.js');
     const { showConfigBackupModal } = __require('./configBackup.js');
+    const { getAllThemeOptions, showCustomThemeStudioModal, } = __require('./customThemes.js');
     const { DASHBOARD_ALL_SLOT_IDS, resolveEffectiveDashSlots, } = __require('./dashboard.js');
     const { crudService, isCellLocked, isRowDeleteBlockedByLock, isRowLocked, } = __require('./data.js');
     const { showDebugConsoleModal } = __require('./debugTools.js');
@@ -12115,7 +14230,7 @@
     const { getAllFavoriteTags, isRowFavorited, toggleFavoriteRow } = __require('./favorites.js');
     const { getDB, getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
     const { buildIconPackExportData, collectIconPresetCandidates, deleteIconPreset, getIconPresetEntry, importIconPackData, resolveIconAssetUrl, safeFileReadAsDataUrl, safeFileReadAsText, saveLocalIconPreset, saveUrlIconPreset, validateLocalIconFile, } = __require('./iconPresets.js');
-    const { createDefaultSpecializationsClone, getNormalizedSpecializations, getSpecializationDef, isTableOptionSpecialized, matchSpecializationByKeywords, parseKeywordInput, } = __require('./specialize.js');
+    const { SPEC_BASE_LAYOUTS, SPEC_ICON_PRESETS, createDefaultSpecializationsClone, deleteCustomSpecialization, exportSpecializationsData, getAllSpecializationDefs, getNormalizedSpecializations, getSpecializationDef, importSpecializationsData, isTableOptionSpecialized, matchSpecializationByKeywords, parseKeywordInput, upsertSpecializationConfig, } = __require('./specialize.js');
     const { DEFAULT_REGEX_PRESET_ID, REGEX_PRESET_VERSION, createRegexPreset, deleteRegexPreset, deleteRegexRule, exportActiveRegexPresetData, formatRuleScopeSummary, getActiveRegexPreset, getAllRegexPresets, importRegexPresetData, importTavernRegexPayload, isRegexAutoApplyEnabled, resetDefaultRegexPreset, setActiveRegexPreset, setRegexAutoApplyEnabled, toggleRegexRuleEnabled, upsertRegexRule, } = __require('./tableRegex.js');
     const { clearLocalFrontendCache, getActiveTabState, getConfig, getDashConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSettingsActiveTab, getTableStyles, saveActionOrder, saveConfig, saveDashConfig, saveHiddenTables, saveReverseOrderTables, saveSettingsActiveTab, saveTableOrder, saveTableStyles, } = __require('./storage.js');
     const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
@@ -13797,17 +15912,34 @@
             [TAB_VARIABLES]: { label: '变量', icon: 'fa-code-branch', cfgKey: 'showVariablesTab' },
             [TAB_FAVORITES]: { label: '收藏夹', icon: 'fa-star', cfgKey: 'showFavoritesTab' },
         };
-        const TAIL_SYSTEM_TABS = [TAB_CHANGES, TAB_VARIABLES, TAB_FAVORITES];
+        const HEAD_SYSTEM_TABS = [TAB_DASHBOARD, TAB_CHANGES, TAB_FAVORITES, TAB_VARIABLES];
 
         const getOrderedNavKeysForManager = () => {
-            const allValid = [TAB_DASHBOARD, ...safeTableNames, ...TAIL_SYSTEM_TABS];
+            const allValid = [...HEAD_SYSTEM_TABS, ...safeTableNames];
             const savedOrder = getSavedTableOrder();
             if (!savedOrder || savedOrder.length === 0) return allValid;
             const validSaved = savedOrder.filter(key => allValid.includes(key));
-            const hasDash = validSaved.includes(TAB_DASHBOARD);
+            const missingHead = HEAD_SYSTEM_TABS.filter(key => !validSaved.includes(key));
             const remainderTables = safeTableNames.filter(name => !validSaved.includes(name));
-            const remainderTail = TAIL_SYSTEM_TABS.filter(key => !validSaved.includes(key));
-            return (hasDash ? [] : [TAB_DASHBOARD]).concat(validSaved, remainderTables, remainderTail);
+            return missingHead.concat(validSaved, remainderTables);
+        };
+
+        const buildThemeOptionsHtml = (selectedId, { includeSyncAndDefault = false } = {}) => {
+            const allOpts = getAllThemeOptions();
+            const builtins = allOpts.filter(t => !t.isCustom);
+            const customs = allOpts.filter(t => t.isCustom);
+            let html = '';
+            if (includeSyncAndDefault) {
+                html += `<option value="sync" ${selectedId === 'sync' ? 'selected' : ''}>跟随前端</option>`;
+                html += `<option value="default" ${selectedId === 'default' ? 'selected' : ''}>不覆写</option>`;
+            }
+            if (customs.length > 0) {
+                html += `<optgroup label="自定义主题">${customs.map(t => `<option value="${escapeAttr(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}</optgroup>`;
+                html += `<optgroup label="内置主题">${builtins.map(t => `<option value="${escapeAttr(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}</optgroup>`;
+            } else {
+                html += builtins.map(t => `<option value="${escapeAttr(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('');
+            }
+            return html;
         };
 
         const getOrderedActionIdsForManager = () => {
@@ -13820,20 +15952,29 @@
 
         const buildSpecRulesHtml = () => {
             const currCfg = getConfig();
-            const { rules } = getNormalizedSpecializations(currCfg);
-            return SPECIALIZATION_DEFS.map(def => {
-                const rule = rules[def.id] || { enabled: def.defaultEnabled, keywords: def.defaultKeywords };
-                const kwStr = (rule.keywords || []).join(', ');
+            const defs = getAllSpecializationDefs(currCfg);
+            return defs.map(def => {
+                const kwStr = (def.keywords || []).join(', ');
+                const delBtnHtml = def.isCustom
+                    ? `<button type="button" class="acu-table-mini-btn acu-spec-del-btn" data-spec-id="${escapeAttr(def.id)}" title="删除自定义特化"><i class="fa-solid fa-trash"></i></button>`
+                    : '';
                 return `
                     <div class="acu-spec-rule-card" data-spec-id="${escapeAttr(def.id)}">
                         <div class="acu-spec-rule-head">
                             <span class="acu-spec-rule-title">
                                 <i class="fa-solid ${escapeAttr(def.icon)}"></i>
                                 <span>${escapeHtml(def.name)}</span>
+                                ${def.isCustom ? '<span class="acu-spec-custom-tag">自定义</span>' : ''}
                             </span>
-                            <div class="acu-setting-segmented acu-spec-rule-toggle" data-spec-id="${escapeAttr(def.id)}" role="radiogroup" aria-label="${escapeAttr(def.name)}">
-                                <button type="button" class="acu-setting-segmented-option ${rule.enabled ? 'active' : ''}" data-value="enabled" role="radio" aria-checked="${rule.enabled ? 'true' : 'false'}">启用</button>
-                                <button type="button" class="acu-setting-segmented-option ${!rule.enabled ? 'active' : ''}" data-value="disabled" role="radio" aria-checked="${!rule.enabled ? 'true' : 'false'}">禁用</button>
+                            <div class="acu-spec-rule-actions">
+                                <button type="button" class="acu-table-mini-btn acu-spec-edit-btn" data-spec-id="${escapeAttr(def.id)}" title="自定义名称、图标与列映射">
+                                    <i class="fa-solid fa-sliders"></i>
+                                </button>
+                                ${delBtnHtml}
+                                <div class="acu-setting-segmented acu-spec-rule-toggle" data-spec-id="${escapeAttr(def.id)}" role="radiogroup" aria-label="${escapeAttr(def.name)}">
+                                    <button type="button" class="acu-setting-segmented-option ${def.enabled ? 'active' : ''}" data-value="enabled" role="radio" aria-checked="${def.enabled ? 'true' : 'false'}">启用</button>
+                                    <button type="button" class="acu-setting-segmented-option ${!def.enabled ? 'active' : ''}" data-value="disabled" role="radio" aria-checked="${!def.enabled ? 'true' : 'false'}">禁用</button>
+                                </div>
                             </div>
                         </div>
                         <input type="text" class="acu-spec-kw-input" data-spec-id="${escapeAttr(def.id)}" placeholder="关键词（逗号分隔，自动匹配表名）" value="${escapeAttr(kwStr)}" />
@@ -13845,12 +15986,13 @@
         const buildSpecOverridesHtml = () => {
             const currCfg = getConfig();
             const { tableOverrides } = getNormalizedSpecializations(currCfg);
+            const allDefs = getAllSpecializationDefs(currCfg);
             if (safeTableNames.length === 0) {
                 return '<div class="acu-empty-hint">当前聊天暂无数据表</div>';
             }
             return safeTableNames.map(tName => {
                 const matchedId = matchSpecializationByKeywords(tName, currCfg);
-                const matchedDef = matchedId !== 'default' ? getSpecializationDef(matchedId) : null;
+                const matchedDef = matchedId !== 'default' ? getSpecializationDef(matchedId, currCfg) : null;
                 const autoLabel = matchedDef ? `自动 (${matchedDef.name})` : '自动 (默认卡片)';
                 const overrideVal = Object.prototype.hasOwnProperty.call(tableOverrides, tName) ? tableOverrides[tName] : 'auto';
                 const iconClass = getIconForTableName(tName);
@@ -13863,7 +16005,7 @@
                         <select class="acu-setting-select acu-spec-table-select" data-table="${escapeAttr(tName)}">
                             <option value="auto" ${overrideVal === 'auto' ? 'selected' : ''}>${escapeHtml(autoLabel)}</option>
                             <option value="default" ${overrideVal === 'default' ? 'selected' : ''}>默认卡片</option>
-                            ${SPECIALIZATION_DEFS.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.name)}</option>`).join('')}
+                            ${allDefs.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.isCustom ? `[自定义] ${def.name}` : def.name)}</option>`).join('')}
                         </select>
                     </div>
                 `;
@@ -13978,17 +16120,20 @@
                                     <div class="acu-set-card">
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">背景主题</span></div>
-                                            <select id="cfg-theme" class="acu-setting-select">
-                                                ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.theme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
-                                            </select>
+                                            <div class="acu-theme-row-actions">
+                                                <select id="cfg-theme" class="acu-setting-select">
+                                                    ${buildThemeOptionsHtml(config.theme)}
+                                                </select>
+                                                <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn" style="min-width:auto; padding:0 10px;" title="新建或编辑自定义背景主题">
+                                                    <i class="fa-solid fa-palette"></i> 自定义
+                                                </button>
+                                            </div>
                                         </div>
                                         <div class="acu-set-block">
                                             <div class="acu-setting-row">
                                                 <div class="acu-setting-info"><span class="acu-setting-label">数据库面板主题</span></div>
                                                 <select id="cfg-db-theme" class="acu-setting-select">
-                                                    <option value="sync" ${config.dbTheme === 'sync' ? 'selected' : ''}>跟随前端</option>
-                                                    <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>不覆写</option>
-                                                    ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.dbTheme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
+                                                    ${buildThemeOptionsHtml(config.dbTheme || 'sync', { includeSyncAndDefault: true })}
                                                 </select>
                                             </div>
                                             <div class="acu-set-subpanel" id="row-sync-db-popup" ${config.dbTheme === 'default' ? 'hidden' : ''}>
@@ -14117,20 +16262,16 @@
                                                 </div>
                                             </div>
                                         </div>
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
-                                                ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-auto-send" ${config.showOptionPanel ? '' : 'hidden'}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
-                                                    ${renderSegmented('cfg-auto-send', '点击选项后', [
-                                                        { value: 'send', label: '直接发送' },
-                                                        { value: 'input', label: '填入输入框' },
-                                                    ], config.clickOptionToAutoSend ? 'send' : 'input')}
-                                                </div>
-                                            </div>
+                                        <div class="acu-setting-row">
+                                            <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
+                                            ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                                        </div>
+                                        <div class="acu-setting-row" id="row-auto-send">
+                                            <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
+                                            ${renderSegmented('cfg-auto-send', '点击选项后', [
+                                                { value: 'send', label: '直接发送' },
+                                                { value: 'input', label: '填入输入框' },
+                                            ], config.clickOptionToAutoSend ? 'send' : 'input')}
                                         </div>
                                     </div>
                                 </div>
@@ -14206,14 +16347,25 @@
                                 </div>
                             </section>
 
-                            <!-- 4. 表格特化（直接内嵌） -->
+                            <!-- 4. 表格特化（支持新建/编辑自定义特化与导入导出） -->
                             <section class="acu-settings-panel" data-settings-panel="specialize" ${initialTab === 'specialize' ? '' : 'hidden'}>
                                 <div class="acu-set-section">
                                     <div class="acu-set-section-title">
-                                        <span>内置关键词特化</span>
-                                        <button type="button" class="acu-setting-action-btn" id="btn-reset-specializations" style="height:26px; min-width:auto; padding:0 10px;">
-                                            <i class="fa-solid fa-rotate-left"></i> 恢复默认
-                                        </button>
+                                        <span>关键词与特化模板</span>
+                                        <div class="acu-spec-section-actions">
+                                            <button type="button" class="acu-setting-action-btn" id="btn-add-custom-spec" style="height:26px; min-width:auto; padding:0 10px;">
+                                                <i class="fa-solid fa-plus"></i> 新建特化
+                                            </button>
+                                            <button type="button" class="acu-setting-action-btn" id="btn-import-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导入特化方案 JSON">
+                                                <i class="fa-solid fa-file-import"></i>
+                                            </button>
+                                            <button type="button" class="acu-setting-action-btn" id="btn-export-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导出特化方案 JSON">
+                                                <i class="fa-solid fa-file-export"></i>
+                                            </button>
+                                            <button type="button" class="acu-setting-action-btn" id="btn-reset-specializations" style="height:26px; min-width:auto; padding:0 10px;">
+                                                <i class="fa-solid fa-rotate-left"></i> 恢复默认
+                                            </button>
+                                        </div>
                                     </div>
                                     <div class="acu-set-card acu-set-card-padded">
                                         <div class="acu-spec-rule-list" id="acu-spec-rules-list">
@@ -14230,6 +16382,7 @@
                                         </div>
                                     </div>
                                 </div>
+                                <input type="file" id="acu-spec-import-file" accept=".json,application/json" hidden />
                             </section>
 
                             <!-- 5. 兼容选项 -->
@@ -14399,11 +16552,18 @@
             $dialog.find('#acu-spec-overrides-list').html(buildSpecOverridesHtml());
         };
 
-        // 左侧分类导航切换并记忆当前分类
+        // 左侧分类导航切换并记忆当前分类（手机端横向胶囊栏自动滚动居中可见）
         $dialog.find('.acu-settings-sidebar').on('click', '.acu-settings-nav-item', function () {
             const tabId = String($(this).attr('data-settings-tab') || 'appearance');
             $dialog.find('.acu-settings-nav-item').removeClass('active');
             $(this).addClass('active');
+            try {
+                if (typeof this.scrollIntoView === 'function') {
+                    this.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+                }
+            } catch {
+                // ignore
+            }
             $dialog.find('.acu-settings-panel').prop('hidden', true);
             $dialog.find(`.acu-settings-panel[data-settings-panel="${tabId}"]`).prop('hidden', false);
             if (tabId === 'tables') {
@@ -14416,13 +16576,56 @@
             saveSettingsActiveTab(tabId);
         });
 
+        const applyDialogThemeClass = newTheme => {
+            const targetCls = `acu-theme-${newTheme}`;
+            const swapCls = $el => {
+                const curr = String($el.attr('class') || '');
+                const stripped = curr.replace(/\bacu-theme-[a-z0-9_-]+\b/gi, '').replace(/\s+/g, ' ').trim();
+                $el.attr('class', stripped ? `${stripped} ${targetCls}` : targetCls);
+            };
+            swapCls($dialog);
+            $dialog.find('.acu-edit-dialog, .acu-settings-manager-dialog').each(function () {
+                swapCls($(this));
+            });
+        };
+
+        const refreshThemeSelects = () => {
+            const currCfg = getConfig();
+            $dialog.find('#cfg-theme').html(buildThemeOptionsHtml(currCfg.theme));
+            $dialog.find('#cfg-db-theme').html(buildThemeOptionsHtml(currCfg.dbTheme || 'sync', { includeSyncAndDefault: true }));
+        };
+
         // 外观控件
         $dialog.find('#cfg-theme').on('change', function () {
             const newTheme = String($(this).val() || 'dark');
-            const allThemes = THEMES.map(t => `acu-theme-${t.id}`).join(' ');
-            $dialog.removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
-            $dialog.find('.acu-edit-dialog, .acu-settings-manager-dialog').removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
+            applyDialogThemeClass(newTheme);
             updateCfg({ theme: newTheme });
+        });
+        $dialog.find('#cfg-open-theme-studio').on('click', () => {
+            const currCfg = getConfig();
+            showCustomThemeStudioModal({
+                currentThemeId: currCfg.theme,
+                overlayStyleAttr: getOverlayStyleAttr(currCfg),
+                onApplyTheme: themeId => {
+                    applyDialogThemeClass(themeId);
+                    updateCfg({ theme: themeId }, true);
+                    refreshThemeSelects();
+                },
+                onThemesChanged: deletedId => {
+                    const latest = getConfig();
+                    if (deletedId && (latest.theme === deletedId || latest.dbTheme === deletedId)) {
+                        const patch = {};
+                        if (latest.theme === deletedId) patch.theme = 'dark';
+                        if (latest.dbTheme === deletedId) patch.dbTheme = 'sync';
+                        const merged = saveConfig(patch);
+                        applyDialogThemeClass(merged.theme);
+                        applyConfigStyles(merged);
+                    } else {
+                        applyConfigStyles(latest);
+                    }
+                    refreshThemeSelects();
+                },
+            });
         });
         $dialog.find('#cfg-db-theme').on('change', function () {
             const nextDbTheme = String($(this).val() || 'sync');
@@ -14496,9 +16699,7 @@
         });
         bindSegmented('cfg-collapse-pos', val => updateCfg({ collapsePosition: val }, true));
         bindSegmented('cfg-show-option', val => {
-            const enabled = val === 'enabled';
-            $dialog.find('#row-auto-send').prop('hidden', !enabled);
-            updateCfg({ showOptionPanel: enabled }, true);
+            updateCfg({ showOptionPanel: val === 'enabled' }, true);
         });
         bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
 
@@ -14544,8 +16745,193 @@
             closeSubModals();
         });
 
-        // 表格特化（独立管理：内置关键词规则 + 按表指定特化）
+        // 表格特化编辑器弹窗（支持新建/编辑自定义特化与覆盖内置特化的列映射、图标和布局）
+        const openSpecEditorModal = editingSpecId => {
+            $('.acu-spec-editor-overlay').remove();
+            const currCfg = getConfig();
+            const existingDef = editingSpecId ? getSpecializationDef(editingSpecId, currCfg) : null;
+            const isEditingBuiltin = Boolean(existingDef && !existingDef.isCustom);
+            const mapping = existingDef?.mapping || {};
+            const selectedIcon = existingDef?.icon || 'fa-wand-magic-sparkles';
+            const selectedLayout = existingDef?.baseLayout || 'card';
+            const currThemeCls = `acu-theme-${escapeAttr(currCfg.theme)}`;
+
+            const $edOverlay = $(`
+                <div class="acu-edit-overlay acu-sub-overlay acu-spec-editor-overlay ${ROOT_CLASS} ${currThemeCls}" style="${getOverlayStyleAttr(currCfg)}">
+                    <div class="acu-edit-dialog acu-spec-editor-dialog ${currThemeCls}" role="dialog" aria-modal="true">
+                        <div class="acu-settings-header">
+                            <div class="acu-settings-title">
+                                <span class="acu-settings-title-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+                                <span>${existingDef ? `配置特化：${escapeHtml(existingDef.name)}` : '新建自定义特化'}</span>
+                            </div>
+                            <button type="button" class="acu-close-btn" id="acu-se-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+                        <div class="acu-spec-editor-body">
+                            <div class="acu-spec-form-grid">
+                                <div class="acu-theme-form-field">
+                                    <label>特化名称</label>
+                                    <input type="text" id="acu-se-name" class="acu-card-edit-input" maxlength="28" value="${escapeAttr(existingDef ? existingDef.name : '')}" placeholder="如：世界地点卡 / 技能格" />
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>布局骨架</label>
+                                    <select id="acu-se-layout" class="acu-setting-select" style="width:100% !important;" ${isEditingBuiltin ? 'disabled' : ''}>
+                                        ${isEditingBuiltin && existingDef.id === 'character'
+                                            ? '<option value="character" selected>人物档案卡</option>'
+                                            : SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="acu-theme-form-field">
+                                <label>自动匹配表名关键词（逗号分隔）</label>
+                                <input type="text" id="acu-se-keywords" class="acu-card-edit-input" value="${escapeAttr((existingDef?.keywords || []).join(', '))}" placeholder="如：地点, 地图, 区域, location" />
+                            </div>
+
+                            <div class="acu-theme-form-field">
+                                <label>图标选择</label>
+                                <div class="acu-spec-icon-grid" id="acu-se-icon-grid">
+                                    ${SPEC_ICON_PRESETS.map(ic => `
+                                        <button type="button" class="acu-spec-icon-pick ${selectedIcon === ic ? 'active' : ''}" data-icon="${escapeAttr(ic)}" title="${escapeAttr(ic)}">
+                                            <i class="fa-solid ${escapeAttr(ic)}"></i>
+                                        </button>
+                                    `).join('')}
+                                </div>
+                                <input type="text" id="acu-se-icon-input" class="acu-card-edit-input" value="${escapeAttr(selectedIcon)}" placeholder="或填写 FontAwesome 类名，如 fa-dragon" style="margin-top:6px;" />
+                            </div>
+
+                            <div class="acu-spec-form-grid" id="acu-se-card-opts">
+                                <div class="acu-theme-form-field">
+                                    <label>卡片顶标样式</label>
+                                    <select id="acu-se-header-style" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="auto" ${(mapping.headerStyle || 'auto') === 'auto' ? 'selected' : ''}>自动默认</option>
+                                        <option value="icon" ${mapping.headerStyle === 'icon' ? 'selected' : ''}>图标方框</option>
+                                        <option value="avatar" ${mapping.headerStyle === 'avatar' ? 'selected' : ''}>首字头像</option>
+                                        <option value="index" ${mapping.headerStyle === 'index' ? 'selected' : ''}>序号徽标</option>
+                                        <option value="none" ${mapping.headerStyle === 'none' ? 'selected' : ''}>无顶标</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>正文排布</label>
+                                    <select id="acu-se-body-style" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="list" ${(mapping.bodyStyle || 'list') === 'list' ? 'selected' : ''}>单列列表</option>
+                                        <option value="grid" ${mapping.bodyStyle === 'grid' ? 'selected' : ''}>双列网格</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>标题列关键词（留空自动识别）</label>
+                                    <input type="text" id="acu-se-title-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.titleCols || []).join(', '))}" placeholder="如：名称, 姓名, 地点名" />
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>顶栏胶囊标签列关键词</label>
+                                    <input type="text" id="acu-se-badge-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.badgeCols || []).join(', '))}" placeholder="如：类型, 状态, 品质, 等级" />
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>副标题 / 引语列关键词</label>
+                                    <input type="text" id="acu-se-sub-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.subtitleCols || []).join(', '))}" placeholder="如：简介, 一句话介绍, 台词" />
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>隐藏不展示列关键词</label>
+                                    <input type="text" id="acu-se-hide-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.hiddenCols || []).join(', '))}" placeholder="如：内部备注, 索引码" />
+                                </div>
+                            </div>
+                        </div>
+                        <div class="acu-dialog-btns">
+                            <button type="button" class="acu-dialog-btn" id="acu-se-cancel">取消</button>
+                            <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-se-save"><i class="fa-solid fa-check"></i> 保存配置</button>
+                        </div>
+                    </div>
+                </div>
+            `.trim());
+
+            $('body').append($edOverlay);
+            const closeEd = () => $edOverlay.remove();
+
+            const syncLayoutOptsVisibility = () => {
+                const lay = String($edOverlay.find('#acu-se-layout').val() || 'card');
+                $edOverlay.find('#acu-se-card-opts').prop('hidden', lay === 'option');
+            };
+            syncLayoutOptsVisibility();
+            $edOverlay.find('#acu-se-layout').on('change', syncLayoutOptsVisibility);
+
+            $edOverlay.find('#acu-se-close, #acu-se-cancel').on('click', closeEd);
+            $edOverlay.on('click', e => {
+                if ($(e.target).hasClass('acu-spec-editor-overlay')) closeEd();
+            });
+            $edOverlay.find('#acu-se-icon-grid').on('click', '.acu-spec-icon-pick', function () {
+                const ic = String($(this).attr('data-icon') || '');
+                if (!ic) return;
+                $edOverlay.find('.acu-spec-icon-pick').removeClass('active');
+                $(this).addClass('active');
+                $edOverlay.find('#acu-se-icon-input').val(ic);
+            });
+            $edOverlay.find('#acu-se-save').on('click', () => {
+                const res = upsertSpecializationConfig(getConfig(), {
+                    name: String($edOverlay.find('#acu-se-name').val() || '').trim(),
+                    icon: String($edOverlay.find('#acu-se-icon-input').val() || '').trim(),
+                    keywords: String($edOverlay.find('#acu-se-keywords').val() || ''),
+                    baseLayout: String($edOverlay.find('#acu-se-layout').val() || 'card'),
+                    enabled: existingDef ? existingDef.enabled : true,
+                    mapping: {
+                        headerStyle: String($edOverlay.find('#acu-se-header-style').val() || 'auto'),
+                        bodyStyle: String($edOverlay.find('#acu-se-body-style').val() || 'list'),
+                        titleCols: String($edOverlay.find('#acu-se-title-cols').val() || ''),
+                        badgeCols: String($edOverlay.find('#acu-se-badge-cols').val() || ''),
+                        subtitleCols: String($edOverlay.find('#acu-se-sub-cols').val() || ''),
+                        hiddenCols: String($edOverlay.find('#acu-se-hide-cols').val() || ''),
+                    },
+                }, editingSpecId || null);
+                if (!res.ok) {
+                    showToast('warning', res.message || '保存失败');
+                    return;
+                }
+                updateCfg({ specializations: res.specializations, optionTable: 'auto' }, true);
+                refreshSpecializeRulesList();
+                refreshSpecializeOverridesList();
+                closeEd();
+                showToast('success', existingDef ? '特化配置已更新' : '已新建自定义特化');
+            });
+        };
+
+        // 表格特化（独立管理：自定义特化新建/编辑/删除 + 内置规则自定义 + 导入/导出 + 按表指定特化）
+        $dialog.find('#btn-add-custom-spec').on('click', () => openSpecEditorModal(null));
+        $dialog.find('#btn-export-specs').on('click', () => {
+            const ok = triggerJsonDownload(
+                `acu-specializations-${new Date().toISOString().slice(0, 10)}.json`,
+                exportSpecializationsData(getConfig())
+            );
+            showToast(ok ? 'success' : 'warning', ok ? '已导出特化方案 JSON' : '导出失败');
+        });
+        $dialog.find('#btn-import-specs').on('click', () => $dialog.find('#acu-spec-import-file').trigger('click'));
+        $dialog.find('#acu-spec-import-file').on('change', async function () {
+            const file = this.files && this.files[0];
+            this.value = '';
+            if (!file) return;
+            try {
+                const text = await safeFileReadAsText(file);
+                const res = importSpecializationsData(getConfig(), JSON.parse(text));
+                updateCfg({ specializations: res.specializations, optionTable: 'auto' }, true);
+                refreshSpecializeRulesList();
+                refreshSpecializeOverridesList();
+                showToast('success', `已导入特化方案（含 ${res.customCount} 套自定义特化）`);
+            } catch (err) {
+                showToast('error', `导入失败: ${err?.message || '格式无效'}`);
+            }
+        });
         $dialog.find('#acu-spec-rules-list')
+            .on('click', '.acu-spec-edit-btn', function () {
+                const specId = String($(this).attr('data-spec-id') || '');
+                if (specId) openSpecEditorModal(specId);
+            })
+            .on('click', '.acu-spec-del-btn', function () {
+                const specId = String($(this).attr('data-spec-id') || '');
+                if (!specId) return;
+                const res = deleteCustomSpecialization(getConfig(), specId);
+                if (!res.deleted) return;
+                updateCfg({ specializations: res.specializations, optionTable: 'auto' }, true);
+                refreshSpecializeRulesList();
+                refreshSpecializeOverridesList();
+                showToast('info', '已删除自定义特化');
+            })
             .on('click', '.acu-spec-rule-toggle .acu-setting-segmented-option', function () {
                 const $opt = $(this);
                 const $toggle = $opt.closest('.acu-spec-rule-toggle');
@@ -14555,7 +16941,12 @@
                 $opt.siblings().removeClass('active').attr('aria-checked', 'false');
                 $opt.addClass('active').attr('aria-checked', 'true');
                 const specs = getNormalizedSpecializations(getConfig());
-                if (specs.rules[specId]) specs.rules[specId].enabled = enabled;
+                if (specs.rules[specId]) {
+                    specs.rules[specId].enabled = enabled;
+                } else {
+                    const custom = specs.customTemplates.find(t => t.id === specId);
+                    if (custom) custom.enabled = enabled;
+                }
                 updateCfg({ specializations: specs, optionTable: 'auto' }, true);
                 refreshSpecializeOverridesList();
             })
@@ -14564,7 +16955,12 @@
                 if (!specId) return;
                 const keywords = parseKeywordInput($(this).val());
                 const specs = getNormalizedSpecializations(getConfig());
-                if (specs.rules[specId]) specs.rules[specId].keywords = keywords;
+                if (specs.rules[specId]) {
+                    specs.rules[specId].keywords = keywords;
+                } else {
+                    const custom = specs.customTemplates.find(t => t.id === specId);
+                    if (custom) custom.keywords = keywords;
+                }
                 updateCfg({ specializations: specs, optionTable: 'auto' }, true);
                 refreshSpecializeOverridesList();
             });
@@ -14811,7 +17207,7 @@
      */
 
     const { DEFAULT_ACTION_ORDER, EVENT_NS, INSTANCE_KEY, ROOT_CLASS, TAB_CHANGES, TAB_DASHBOARD, TAB_FAVORITES, TAB_VARIABLES, } = __require('./constants.js');
-    const { collectDetailedChanges, renderChangesPanelHtml, revertSingleChange, } = __require('./changesPanel.js');
+    const { collectDetailedChanges, renderChangesPanelHtml, revertChangeBatch, revertSingleChange, } = __require('./changesPanel.js');
     const { mountEmbeddedDashboard, renderDashboardHtml, toggleEmbeddedDashboardCollapse, } = __require('./dashboard.js');
     const { computeDiffMap, crudService, isRowDeleteBlockedByLock, processJsonData, readTableDataSnapshot, } = __require('./data.js');
     const { pushDebugLog } = __require('./debugTools.js');
@@ -14844,6 +17240,7 @@
             diffMap: new Set(),
             changesList: [],
             changesFilter: 'all',
+            changesFilterTable: '',
             changesSearchTerm: '',
             favActiveTag: '',
             favSearchTerm: '',
@@ -14884,20 +17281,20 @@
 
         const getOrderedNavKeys = (regularNames, regularMap, config) => {
             const showDashInNav = Boolean(config.showDashboard && config.dashboardPosition === 'panel');
-            const tailSystemTabs = [];
-            if (config.showChangesTab !== false) tailSystemTabs.push(TAB_CHANGES);
-            if (config.showVariablesTab !== false) tailSystemTabs.push(TAB_VARIABLES);
-            if (config.showFavoritesTab !== false) tailSystemTabs.push(TAB_FAVORITES);
+            const headSystemTabs = [];
+            if (showDashInNav) headSystemTabs.push(TAB_DASHBOARD);
+            if (config.showChangesTab !== false) headSystemTabs.push(TAB_CHANGES);
+            if (config.showFavoritesTab !== false) headSystemTabs.push(TAB_FAVORITES);
+            if (config.showVariablesTab !== false) headSystemTabs.push(TAB_VARIABLES);
 
-            const defaultKeys = (showDashInNav ? [TAB_DASHBOARD] : []).concat(regularNames, tailSystemTabs);
+            const defaultKeys = headSystemTabs.concat(regularNames);
             const savedOrder = getSavedTableOrder();
             if (!savedOrder || savedOrder.length === 0) return defaultKeys;
             const validSet = new Set(defaultKeys);
             const validSaved = savedOrder.filter(key => validSet.has(key));
-            const hasDash = validSaved.includes(TAB_DASHBOARD);
+            const missingHeadTabs = headSystemTabs.filter(key => !validSaved.includes(key));
             const remainderTables = regularNames.filter(name => !validSaved.includes(name));
-            const remainderTail = tailSystemTabs.filter(key => !validSaved.includes(key));
-            return (showDashInNav && !hasDash ? [TAB_DASHBOARD] : []).concat(validSaved, remainderTables, remainderTail);
+            return missingHeadTabs.concat(validSaved, remainderTables);
         };
 
         const getActionButtonsHtml = () => {
@@ -14926,6 +17323,7 @@
             state.rawData = null;
             state.diffMap.clear();
             state.changesList = [];
+            state.changesFilterTable = '';
             state.changesSearchTerm = '';
             state.favSearchTerm = '';
             state.varSearchTerm = '';
@@ -15172,6 +17570,7 @@
             } else if (activeTab === TAB_CHANGES) {
                 $area.html(renderChangesPanelHtml(state.changesList, {
                     filterType: state.changesFilter,
+                    filterTable: state.changesFilterTable,
                     searchTerm: state.changesSearchTerm,
                 }));
             } else if (activeTab === TAB_VARIABLES) {
@@ -15443,6 +17842,7 @@
                 state.changesSearchTerm = '';
                 $area.html(renderChangesPanelHtml(state.changesList, {
                     filterType: state.changesFilter,
+                    filterTable: state.changesFilterTable,
                     searchTerm: state.changesSearchTerm,
                 }));
             } else if (tableName === TAB_VARIABLES) {
@@ -15702,6 +18102,7 @@
             if (!$ || getActiveTabState() !== TAB_CHANGES) return;
             const fullHtml = renderChangesPanelHtml(state.changesList, {
                 filterType: state.changesFilter,
+                filterTable: state.changesFilterTable,
                 searchTerm: state.changesSearchTerm,
             });
             const $temp = $('<div>').html(fullHtml);
@@ -16217,6 +18618,11 @@
                 state.changesFilter = String($(this).attr('data-change-filter') || 'all');
                 renderActiveTablePanelOnly();
             });
+            $body.on(`click${EVENT_NS}`, `${rootSel} [data-change-table]`, function (e) {
+                e.stopPropagation();
+                state.changesFilterTable = String($(this).attr('data-change-table') || '');
+                renderActiveTablePanelOnly();
+            });
             $body.on(`input${EVENT_NS}`, `${rootSel} #acu-changes-search-input`, function () {
                 state.changesSearchTerm = String($(this).val() || '');
                 debouncedChangesSearchUpdate();
@@ -16226,6 +18632,7 @@
                 saveContextSnapshot(state.contextKey, state.rawData);
                 state.diffMap.clear();
                 state.changesList = [];
+                state.changesFilterTable = '';
                 showToast('success', '已确认全部变更');
                 pushDebugLog('info', '已在审核面板确认全部变更');
                 renderInterface(false);
@@ -16242,8 +18649,27 @@
                     pushDebugLog('error', `还原变更失败 (${target.tableName})`, res.message || '');
                     return;
                 }
-                showToast('success', `已还原「${target.tableName} · ${target.title}」`);
+                showToast('success', `已还原「${target.tableName} · ${target.header || target.title}」`);
                 pushDebugLog('info', `已还原变更：${target.tableName} · ${target.title}`);
+                state.rawData = null;
+                renderInterface(true);
+            });
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-revert-group-btn`, async function (e) {
+                e.stopPropagation();
+                const rawIds = String($(this).attr('data-change-ids') || '');
+                const ids = rawIds.split('||').filter(Boolean);
+                const targets = ids.map(id => state.changesList.find(c => c.id === id)).filter(Boolean);
+                if (targets.length === 0) return;
+                const api = getDB();
+                const res = await runWithWriteGuard(() => revertChangeBatch(api, targets, state.tablesByKey));
+                if (!res.ok) {
+                    showToast('error', res.message || '整行还原失败');
+                    pushDebugLog('error', `整行还原失败 (${targets[0].tableName})`, res.message || '');
+                    return;
+                }
+                const skipNote = res.skipped > 0 ? `（跳过 ${res.skipped} 处已锁定）` : '';
+                showToast('success', `已整行还原 ${res.reverted} 处字段${skipNote}`);
+                pushDebugLog('info', `整行还原：${targets[0].tableName} · ${targets[0].title} (${res.reverted})`);
                 state.rawData = null;
                 renderInterface(true);
             });

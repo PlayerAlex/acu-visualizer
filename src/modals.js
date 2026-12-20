@@ -14,14 +14,16 @@ import {
     HIGHLIGHT_COLORS,
     ROOT_CLASS,
     SCRIPT_VERSION,
-    SPECIALIZATION_DEFS,
     TAB_CHANGES,
     TAB_DASHBOARD,
     TAB_FAVORITES,
     TAB_VARIABLES,
-    THEMES,
 } from './constants.js';
 import { showConfigBackupModal } from './configBackup.js';
+import {
+    getAllThemeOptions,
+    showCustomThemeStudioModal,
+} from './customThemes.js';
 import {
     DASHBOARD_ALL_SLOT_IDS,
     resolveEffectiveDashSlots,
@@ -55,12 +57,19 @@ import {
     validateLocalIconFile,
 } from './iconPresets.js';
 import {
+    SPEC_BASE_LAYOUTS,
+    SPEC_ICON_PRESETS,
     createDefaultSpecializationsClone,
+    deleteCustomSpecialization,
+    exportSpecializationsData,
+    getAllSpecializationDefs,
     getNormalizedSpecializations,
     getSpecializationDef,
+    importSpecializationsData,
     isTableOptionSpecialized,
     matchSpecializationByKeywords,
     parseKeywordInput,
+    upsertSpecializationConfig,
 } from './specialize.js';
 import {
     DEFAULT_REGEX_PRESET_ID,
@@ -1787,17 +1796,34 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         [TAB_VARIABLES]: { label: '变量', icon: 'fa-code-branch', cfgKey: 'showVariablesTab' },
         [TAB_FAVORITES]: { label: '收藏夹', icon: 'fa-star', cfgKey: 'showFavoritesTab' },
     };
-    const TAIL_SYSTEM_TABS = [TAB_CHANGES, TAB_VARIABLES, TAB_FAVORITES];
+    const HEAD_SYSTEM_TABS = [TAB_DASHBOARD, TAB_CHANGES, TAB_FAVORITES, TAB_VARIABLES];
 
     const getOrderedNavKeysForManager = () => {
-        const allValid = [TAB_DASHBOARD, ...safeTableNames, ...TAIL_SYSTEM_TABS];
+        const allValid = [...HEAD_SYSTEM_TABS, ...safeTableNames];
         const savedOrder = getSavedTableOrder();
         if (!savedOrder || savedOrder.length === 0) return allValid;
         const validSaved = savedOrder.filter(key => allValid.includes(key));
-        const hasDash = validSaved.includes(TAB_DASHBOARD);
+        const missingHead = HEAD_SYSTEM_TABS.filter(key => !validSaved.includes(key));
         const remainderTables = safeTableNames.filter(name => !validSaved.includes(name));
-        const remainderTail = TAIL_SYSTEM_TABS.filter(key => !validSaved.includes(key));
-        return (hasDash ? [] : [TAB_DASHBOARD]).concat(validSaved, remainderTables, remainderTail);
+        return missingHead.concat(validSaved, remainderTables);
+    };
+
+    const buildThemeOptionsHtml = (selectedId, { includeSyncAndDefault = false } = {}) => {
+        const allOpts = getAllThemeOptions();
+        const builtins = allOpts.filter(t => !t.isCustom);
+        const customs = allOpts.filter(t => t.isCustom);
+        let html = '';
+        if (includeSyncAndDefault) {
+            html += `<option value="sync" ${selectedId === 'sync' ? 'selected' : ''}>跟随前端</option>`;
+            html += `<option value="default" ${selectedId === 'default' ? 'selected' : ''}>不覆写</option>`;
+        }
+        if (customs.length > 0) {
+            html += `<optgroup label="自定义主题">${customs.map(t => `<option value="${escapeAttr(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}</optgroup>`;
+            html += `<optgroup label="内置主题">${builtins.map(t => `<option value="${escapeAttr(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}</optgroup>`;
+        } else {
+            html += builtins.map(t => `<option value="${escapeAttr(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('');
+        }
+        return html;
     };
 
     const getOrderedActionIdsForManager = () => {
@@ -1810,20 +1836,29 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
 
     const buildSpecRulesHtml = () => {
         const currCfg = getConfig();
-        const { rules } = getNormalizedSpecializations(currCfg);
-        return SPECIALIZATION_DEFS.map(def => {
-            const rule = rules[def.id] || { enabled: def.defaultEnabled, keywords: def.defaultKeywords };
-            const kwStr = (rule.keywords || []).join(', ');
+        const defs = getAllSpecializationDefs(currCfg);
+        return defs.map(def => {
+            const kwStr = (def.keywords || []).join(', ');
+            const delBtnHtml = def.isCustom
+                ? `<button type="button" class="acu-table-mini-btn acu-spec-del-btn" data-spec-id="${escapeAttr(def.id)}" title="删除自定义特化"><i class="fa-solid fa-trash"></i></button>`
+                : '';
             return `
                 <div class="acu-spec-rule-card" data-spec-id="${escapeAttr(def.id)}">
                     <div class="acu-spec-rule-head">
                         <span class="acu-spec-rule-title">
                             <i class="fa-solid ${escapeAttr(def.icon)}"></i>
                             <span>${escapeHtml(def.name)}</span>
+                            ${def.isCustom ? '<span class="acu-spec-custom-tag">自定义</span>' : ''}
                         </span>
-                        <div class="acu-setting-segmented acu-spec-rule-toggle" data-spec-id="${escapeAttr(def.id)}" role="radiogroup" aria-label="${escapeAttr(def.name)}">
-                            <button type="button" class="acu-setting-segmented-option ${rule.enabled ? 'active' : ''}" data-value="enabled" role="radio" aria-checked="${rule.enabled ? 'true' : 'false'}">启用</button>
-                            <button type="button" class="acu-setting-segmented-option ${!rule.enabled ? 'active' : ''}" data-value="disabled" role="radio" aria-checked="${!rule.enabled ? 'true' : 'false'}">禁用</button>
+                        <div class="acu-spec-rule-actions">
+                            <button type="button" class="acu-table-mini-btn acu-spec-edit-btn" data-spec-id="${escapeAttr(def.id)}" title="自定义名称、图标与列映射">
+                                <i class="fa-solid fa-sliders"></i>
+                            </button>
+                            ${delBtnHtml}
+                            <div class="acu-setting-segmented acu-spec-rule-toggle" data-spec-id="${escapeAttr(def.id)}" role="radiogroup" aria-label="${escapeAttr(def.name)}">
+                                <button type="button" class="acu-setting-segmented-option ${def.enabled ? 'active' : ''}" data-value="enabled" role="radio" aria-checked="${def.enabled ? 'true' : 'false'}">启用</button>
+                                <button type="button" class="acu-setting-segmented-option ${!def.enabled ? 'active' : ''}" data-value="disabled" role="radio" aria-checked="${!def.enabled ? 'true' : 'false'}">禁用</button>
+                            </div>
                         </div>
                     </div>
                     <input type="text" class="acu-spec-kw-input" data-spec-id="${escapeAttr(def.id)}" placeholder="关键词（逗号分隔，自动匹配表名）" value="${escapeAttr(kwStr)}" />
@@ -1835,12 +1870,13 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     const buildSpecOverridesHtml = () => {
         const currCfg = getConfig();
         const { tableOverrides } = getNormalizedSpecializations(currCfg);
+        const allDefs = getAllSpecializationDefs(currCfg);
         if (safeTableNames.length === 0) {
             return '<div class="acu-empty-hint">当前聊天暂无数据表</div>';
         }
         return safeTableNames.map(tName => {
             const matchedId = matchSpecializationByKeywords(tName, currCfg);
-            const matchedDef = matchedId !== 'default' ? getSpecializationDef(matchedId) : null;
+            const matchedDef = matchedId !== 'default' ? getSpecializationDef(matchedId, currCfg) : null;
             const autoLabel = matchedDef ? `自动 (${matchedDef.name})` : '自动 (默认卡片)';
             const overrideVal = Object.prototype.hasOwnProperty.call(tableOverrides, tName) ? tableOverrides[tName] : 'auto';
             const iconClass = getIconForTableName(tName);
@@ -1853,7 +1889,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                     <select class="acu-setting-select acu-spec-table-select" data-table="${escapeAttr(tName)}">
                         <option value="auto" ${overrideVal === 'auto' ? 'selected' : ''}>${escapeHtml(autoLabel)}</option>
                         <option value="default" ${overrideVal === 'default' ? 'selected' : ''}>默认卡片</option>
-                        ${SPECIALIZATION_DEFS.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.name)}</option>`).join('')}
+                        ${allDefs.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.isCustom ? `[自定义] ${def.name}` : def.name)}</option>`).join('')}
                     </select>
                 </div>
             `;
@@ -1968,17 +2004,20 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                 <div class="acu-set-card">
                                     <div class="acu-setting-row">
                                         <div class="acu-setting-info"><span class="acu-setting-label">背景主题</span></div>
-                                        <select id="cfg-theme" class="acu-setting-select">
-                                            ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.theme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
-                                        </select>
+                                        <div class="acu-theme-row-actions">
+                                            <select id="cfg-theme" class="acu-setting-select">
+                                                ${buildThemeOptionsHtml(config.theme)}
+                                            </select>
+                                            <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn" style="min-width:auto; padding:0 10px;" title="新建或编辑自定义背景主题">
+                                                <i class="fa-solid fa-palette"></i> 自定义
+                                            </button>
+                                        </div>
                                     </div>
                                     <div class="acu-set-block">
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">数据库面板主题</span></div>
                                             <select id="cfg-db-theme" class="acu-setting-select">
-                                                <option value="sync" ${config.dbTheme === 'sync' ? 'selected' : ''}>跟随前端</option>
-                                                <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>不覆写</option>
-                                                ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.dbTheme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
+                                                ${buildThemeOptionsHtml(config.dbTheme || 'sync', { includeSyncAndDefault: true })}
                                             </select>
                                         </div>
                                         <div class="acu-set-subpanel" id="row-sync-db-popup" ${config.dbTheme === 'default' ? 'hidden' : ''}>
@@ -2107,20 +2146,16 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                             </div>
                                         </div>
                                     </div>
-                                    <div class="acu-set-block">
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
-                                            ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
-                                        </div>
-                                        <div class="acu-set-subpanel" id="row-auto-send" ${config.showOptionPanel ? '' : 'hidden'}>
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
-                                                ${renderSegmented('cfg-auto-send', '点击选项后', [
-                                                    { value: 'send', label: '直接发送' },
-                                                    { value: 'input', label: '填入输入框' },
-                                                ], config.clickOptionToAutoSend ? 'send' : 'input')}
-                                            </div>
-                                        </div>
+                                    <div class="acu-setting-row">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
+                                        ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                                    </div>
+                                    <div class="acu-setting-row" id="row-auto-send">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
+                                        ${renderSegmented('cfg-auto-send', '点击选项后', [
+                                            { value: 'send', label: '直接发送' },
+                                            { value: 'input', label: '填入输入框' },
+                                        ], config.clickOptionToAutoSend ? 'send' : 'input')}
                                     </div>
                                 </div>
                             </div>
@@ -2196,14 +2231,25 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             </div>
                         </section>
 
-                        <!-- 4. 表格特化（直接内嵌） -->
+                        <!-- 4. 表格特化（支持新建/编辑自定义特化与导入导出） -->
                         <section class="acu-settings-panel" data-settings-panel="specialize" ${initialTab === 'specialize' ? '' : 'hidden'}>
                             <div class="acu-set-section">
                                 <div class="acu-set-section-title">
-                                    <span>内置关键词特化</span>
-                                    <button type="button" class="acu-setting-action-btn" id="btn-reset-specializations" style="height:26px; min-width:auto; padding:0 10px;">
-                                        <i class="fa-solid fa-rotate-left"></i> 恢复默认
-                                    </button>
+                                    <span>关键词与特化模板</span>
+                                    <div class="acu-spec-section-actions">
+                                        <button type="button" class="acu-setting-action-btn" id="btn-add-custom-spec" style="height:26px; min-width:auto; padding:0 10px;">
+                                            <i class="fa-solid fa-plus"></i> 新建特化
+                                        </button>
+                                        <button type="button" class="acu-setting-action-btn" id="btn-import-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导入特化方案 JSON">
+                                            <i class="fa-solid fa-file-import"></i>
+                                        </button>
+                                        <button type="button" class="acu-setting-action-btn" id="btn-export-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导出特化方案 JSON">
+                                            <i class="fa-solid fa-file-export"></i>
+                                        </button>
+                                        <button type="button" class="acu-setting-action-btn" id="btn-reset-specializations" style="height:26px; min-width:auto; padding:0 10px;">
+                                            <i class="fa-solid fa-rotate-left"></i> 恢复默认
+                                        </button>
+                                    </div>
                                 </div>
                                 <div class="acu-set-card acu-set-card-padded">
                                     <div class="acu-spec-rule-list" id="acu-spec-rules-list">
@@ -2220,6 +2266,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     </div>
                                 </div>
                             </div>
+                            <input type="file" id="acu-spec-import-file" accept=".json,application/json" hidden />
                         </section>
 
                         <!-- 5. 兼容选项 -->
@@ -2389,11 +2436,18 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         $dialog.find('#acu-spec-overrides-list').html(buildSpecOverridesHtml());
     };
 
-    // 左侧分类导航切换并记忆当前分类
+    // 左侧分类导航切换并记忆当前分类（手机端横向胶囊栏自动滚动居中可见）
     $dialog.find('.acu-settings-sidebar').on('click', '.acu-settings-nav-item', function () {
         const tabId = String($(this).attr('data-settings-tab') || 'appearance');
         $dialog.find('.acu-settings-nav-item').removeClass('active');
         $(this).addClass('active');
+        try {
+            if (typeof this.scrollIntoView === 'function') {
+                this.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+            }
+        } catch {
+            // ignore
+        }
         $dialog.find('.acu-settings-panel').prop('hidden', true);
         $dialog.find(`.acu-settings-panel[data-settings-panel="${tabId}"]`).prop('hidden', false);
         if (tabId === 'tables') {
@@ -2406,13 +2460,56 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         saveSettingsActiveTab(tabId);
     });
 
+    const applyDialogThemeClass = newTheme => {
+        const targetCls = `acu-theme-${newTheme}`;
+        const swapCls = $el => {
+            const curr = String($el.attr('class') || '');
+            const stripped = curr.replace(/\bacu-theme-[a-z0-9_-]+\b/gi, '').replace(/\s+/g, ' ').trim();
+            $el.attr('class', stripped ? `${stripped} ${targetCls}` : targetCls);
+        };
+        swapCls($dialog);
+        $dialog.find('.acu-edit-dialog, .acu-settings-manager-dialog').each(function () {
+            swapCls($(this));
+        });
+    };
+
+    const refreshThemeSelects = () => {
+        const currCfg = getConfig();
+        $dialog.find('#cfg-theme').html(buildThemeOptionsHtml(currCfg.theme));
+        $dialog.find('#cfg-db-theme').html(buildThemeOptionsHtml(currCfg.dbTheme || 'sync', { includeSyncAndDefault: true }));
+    };
+
     // 外观控件
     $dialog.find('#cfg-theme').on('change', function () {
         const newTheme = String($(this).val() || 'dark');
-        const allThemes = THEMES.map(t => `acu-theme-${t.id}`).join(' ');
-        $dialog.removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
-        $dialog.find('.acu-edit-dialog, .acu-settings-manager-dialog').removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
+        applyDialogThemeClass(newTheme);
         updateCfg({ theme: newTheme });
+    });
+    $dialog.find('#cfg-open-theme-studio').on('click', () => {
+        const currCfg = getConfig();
+        showCustomThemeStudioModal({
+            currentThemeId: currCfg.theme,
+            overlayStyleAttr: getOverlayStyleAttr(currCfg),
+            onApplyTheme: themeId => {
+                applyDialogThemeClass(themeId);
+                updateCfg({ theme: themeId }, true);
+                refreshThemeSelects();
+            },
+            onThemesChanged: deletedId => {
+                const latest = getConfig();
+                if (deletedId && (latest.theme === deletedId || latest.dbTheme === deletedId)) {
+                    const patch = {};
+                    if (latest.theme === deletedId) patch.theme = 'dark';
+                    if (latest.dbTheme === deletedId) patch.dbTheme = 'sync';
+                    const merged = saveConfig(patch);
+                    applyDialogThemeClass(merged.theme);
+                    applyConfigStyles(merged);
+                } else {
+                    applyConfigStyles(latest);
+                }
+                refreshThemeSelects();
+            },
+        });
     });
     $dialog.find('#cfg-db-theme').on('change', function () {
         const nextDbTheme = String($(this).val() || 'sync');
@@ -2486,9 +2583,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
     bindSegmented('cfg-collapse-pos', val => updateCfg({ collapsePosition: val }, true));
     bindSegmented('cfg-show-option', val => {
-        const enabled = val === 'enabled';
-        $dialog.find('#row-auto-send').prop('hidden', !enabled);
-        updateCfg({ showOptionPanel: enabled }, true);
+        updateCfg({ showOptionPanel: val === 'enabled' }, true);
     });
     bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
 
@@ -2534,8 +2629,193 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         closeSubModals();
     });
 
-    // 表格特化（独立管理：内置关键词规则 + 按表指定特化）
+    // 表格特化编辑器弹窗（支持新建/编辑自定义特化与覆盖内置特化的列映射、图标和布局）
+    const openSpecEditorModal = editingSpecId => {
+        $('.acu-spec-editor-overlay').remove();
+        const currCfg = getConfig();
+        const existingDef = editingSpecId ? getSpecializationDef(editingSpecId, currCfg) : null;
+        const isEditingBuiltin = Boolean(existingDef && !existingDef.isCustom);
+        const mapping = existingDef?.mapping || {};
+        const selectedIcon = existingDef?.icon || 'fa-wand-magic-sparkles';
+        const selectedLayout = existingDef?.baseLayout || 'card';
+        const currThemeCls = `acu-theme-${escapeAttr(currCfg.theme)}`;
+
+        const $edOverlay = $(`
+            <div class="acu-edit-overlay acu-sub-overlay acu-spec-editor-overlay ${ROOT_CLASS} ${currThemeCls}" style="${getOverlayStyleAttr(currCfg)}">
+                <div class="acu-edit-dialog acu-spec-editor-dialog ${currThemeCls}" role="dialog" aria-modal="true">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-settings-title-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+                            <span>${existingDef ? `配置特化：${escapeHtml(existingDef.name)}` : '新建自定义特化'}</span>
+                        </div>
+                        <button type="button" class="acu-close-btn" id="acu-se-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="acu-spec-editor-body">
+                        <div class="acu-spec-form-grid">
+                            <div class="acu-theme-form-field">
+                                <label>特化名称</label>
+                                <input type="text" id="acu-se-name" class="acu-card-edit-input" maxlength="28" value="${escapeAttr(existingDef ? existingDef.name : '')}" placeholder="如：世界地点卡 / 技能格" />
+                            </div>
+                            <div class="acu-theme-form-field">
+                                <label>布局骨架</label>
+                                <select id="acu-se-layout" class="acu-setting-select" style="width:100% !important;" ${isEditingBuiltin ? 'disabled' : ''}>
+                                    ${isEditingBuiltin && existingDef.id === 'character'
+                                        ? '<option value="character" selected>人物档案卡</option>'
+                                        : SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="acu-theme-form-field">
+                            <label>自动匹配表名关键词（逗号分隔）</label>
+                            <input type="text" id="acu-se-keywords" class="acu-card-edit-input" value="${escapeAttr((existingDef?.keywords || []).join(', '))}" placeholder="如：地点, 地图, 区域, location" />
+                        </div>
+
+                        <div class="acu-theme-form-field">
+                            <label>图标选择</label>
+                            <div class="acu-spec-icon-grid" id="acu-se-icon-grid">
+                                ${SPEC_ICON_PRESETS.map(ic => `
+                                    <button type="button" class="acu-spec-icon-pick ${selectedIcon === ic ? 'active' : ''}" data-icon="${escapeAttr(ic)}" title="${escapeAttr(ic)}">
+                                        <i class="fa-solid ${escapeAttr(ic)}"></i>
+                                    </button>
+                                `).join('')}
+                            </div>
+                            <input type="text" id="acu-se-icon-input" class="acu-card-edit-input" value="${escapeAttr(selectedIcon)}" placeholder="或填写 FontAwesome 类名，如 fa-dragon" style="margin-top:6px;" />
+                        </div>
+
+                        <div class="acu-spec-form-grid" id="acu-se-card-opts">
+                            <div class="acu-theme-form-field">
+                                <label>卡片顶标样式</label>
+                                <select id="acu-se-header-style" class="acu-setting-select" style="width:100% !important;">
+                                    <option value="auto" ${(mapping.headerStyle || 'auto') === 'auto' ? 'selected' : ''}>自动默认</option>
+                                    <option value="icon" ${mapping.headerStyle === 'icon' ? 'selected' : ''}>图标方框</option>
+                                    <option value="avatar" ${mapping.headerStyle === 'avatar' ? 'selected' : ''}>首字头像</option>
+                                    <option value="index" ${mapping.headerStyle === 'index' ? 'selected' : ''}>序号徽标</option>
+                                    <option value="none" ${mapping.headerStyle === 'none' ? 'selected' : ''}>无顶标</option>
+                                </select>
+                            </div>
+                            <div class="acu-theme-form-field">
+                                <label>正文排布</label>
+                                <select id="acu-se-body-style" class="acu-setting-select" style="width:100% !important;">
+                                    <option value="list" ${(mapping.bodyStyle || 'list') === 'list' ? 'selected' : ''}>单列列表</option>
+                                    <option value="grid" ${mapping.bodyStyle === 'grid' ? 'selected' : ''}>双列网格</option>
+                                </select>
+                            </div>
+                            <div class="acu-theme-form-field">
+                                <label>标题列关键词（留空自动识别）</label>
+                                <input type="text" id="acu-se-title-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.titleCols || []).join(', '))}" placeholder="如：名称, 姓名, 地点名" />
+                            </div>
+                            <div class="acu-theme-form-field">
+                                <label>顶栏胶囊标签列关键词</label>
+                                <input type="text" id="acu-se-badge-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.badgeCols || []).join(', '))}" placeholder="如：类型, 状态, 品质, 等级" />
+                            </div>
+                            <div class="acu-theme-form-field">
+                                <label>副标题 / 引语列关键词</label>
+                                <input type="text" id="acu-se-sub-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.subtitleCols || []).join(', '))}" placeholder="如：简介, 一句话介绍, 台词" />
+                            </div>
+                            <div class="acu-theme-form-field">
+                                <label>隐藏不展示列关键词</label>
+                                <input type="text" id="acu-se-hide-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.hiddenCols || []).join(', '))}" placeholder="如：内部备注, 索引码" />
+                            </div>
+                        </div>
+                    </div>
+                    <div class="acu-dialog-btns">
+                        <button type="button" class="acu-dialog-btn" id="acu-se-cancel">取消</button>
+                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-se-save"><i class="fa-solid fa-check"></i> 保存配置</button>
+                    </div>
+                </div>
+            </div>
+        `.trim());
+
+        $('body').append($edOverlay);
+        const closeEd = () => $edOverlay.remove();
+
+        const syncLayoutOptsVisibility = () => {
+            const lay = String($edOverlay.find('#acu-se-layout').val() || 'card');
+            $edOverlay.find('#acu-se-card-opts').prop('hidden', lay === 'option');
+        };
+        syncLayoutOptsVisibility();
+        $edOverlay.find('#acu-se-layout').on('change', syncLayoutOptsVisibility);
+
+        $edOverlay.find('#acu-se-close, #acu-se-cancel').on('click', closeEd);
+        $edOverlay.on('click', e => {
+            if ($(e.target).hasClass('acu-spec-editor-overlay')) closeEd();
+        });
+        $edOverlay.find('#acu-se-icon-grid').on('click', '.acu-spec-icon-pick', function () {
+            const ic = String($(this).attr('data-icon') || '');
+            if (!ic) return;
+            $edOverlay.find('.acu-spec-icon-pick').removeClass('active');
+            $(this).addClass('active');
+            $edOverlay.find('#acu-se-icon-input').val(ic);
+        });
+        $edOverlay.find('#acu-se-save').on('click', () => {
+            const res = upsertSpecializationConfig(getConfig(), {
+                name: String($edOverlay.find('#acu-se-name').val() || '').trim(),
+                icon: String($edOverlay.find('#acu-se-icon-input').val() || '').trim(),
+                keywords: String($edOverlay.find('#acu-se-keywords').val() || ''),
+                baseLayout: String($edOverlay.find('#acu-se-layout').val() || 'card'),
+                enabled: existingDef ? existingDef.enabled : true,
+                mapping: {
+                    headerStyle: String($edOverlay.find('#acu-se-header-style').val() || 'auto'),
+                    bodyStyle: String($edOverlay.find('#acu-se-body-style').val() || 'list'),
+                    titleCols: String($edOverlay.find('#acu-se-title-cols').val() || ''),
+                    badgeCols: String($edOverlay.find('#acu-se-badge-cols').val() || ''),
+                    subtitleCols: String($edOverlay.find('#acu-se-sub-cols').val() || ''),
+                    hiddenCols: String($edOverlay.find('#acu-se-hide-cols').val() || ''),
+                },
+            }, editingSpecId || null);
+            if (!res.ok) {
+                showToast('warning', res.message || '保存失败');
+                return;
+            }
+            updateCfg({ specializations: res.specializations, optionTable: 'auto' }, true);
+            refreshSpecializeRulesList();
+            refreshSpecializeOverridesList();
+            closeEd();
+            showToast('success', existingDef ? '特化配置已更新' : '已新建自定义特化');
+        });
+    };
+
+    // 表格特化（独立管理：自定义特化新建/编辑/删除 + 内置规则自定义 + 导入/导出 + 按表指定特化）
+    $dialog.find('#btn-add-custom-spec').on('click', () => openSpecEditorModal(null));
+    $dialog.find('#btn-export-specs').on('click', () => {
+        const ok = triggerJsonDownload(
+            `acu-specializations-${new Date().toISOString().slice(0, 10)}.json`,
+            exportSpecializationsData(getConfig())
+        );
+        showToast(ok ? 'success' : 'warning', ok ? '已导出特化方案 JSON' : '导出失败');
+    });
+    $dialog.find('#btn-import-specs').on('click', () => $dialog.find('#acu-spec-import-file').trigger('click'));
+    $dialog.find('#acu-spec-import-file').on('change', async function () {
+        const file = this.files && this.files[0];
+        this.value = '';
+        if (!file) return;
+        try {
+            const text = await safeFileReadAsText(file);
+            const res = importSpecializationsData(getConfig(), JSON.parse(text));
+            updateCfg({ specializations: res.specializations, optionTable: 'auto' }, true);
+            refreshSpecializeRulesList();
+            refreshSpecializeOverridesList();
+            showToast('success', `已导入特化方案（含 ${res.customCount} 套自定义特化）`);
+        } catch (err) {
+            showToast('error', `导入失败: ${err?.message || '格式无效'}`);
+        }
+    });
     $dialog.find('#acu-spec-rules-list')
+        .on('click', '.acu-spec-edit-btn', function () {
+            const specId = String($(this).attr('data-spec-id') || '');
+            if (specId) openSpecEditorModal(specId);
+        })
+        .on('click', '.acu-spec-del-btn', function () {
+            const specId = String($(this).attr('data-spec-id') || '');
+            if (!specId) return;
+            const res = deleteCustomSpecialization(getConfig(), specId);
+            if (!res.deleted) return;
+            updateCfg({ specializations: res.specializations, optionTable: 'auto' }, true);
+            refreshSpecializeRulesList();
+            refreshSpecializeOverridesList();
+            showToast('info', '已删除自定义特化');
+        })
         .on('click', '.acu-spec-rule-toggle .acu-setting-segmented-option', function () {
             const $opt = $(this);
             const $toggle = $opt.closest('.acu-spec-rule-toggle');
@@ -2545,7 +2825,12 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             $opt.siblings().removeClass('active').attr('aria-checked', 'false');
             $opt.addClass('active').attr('aria-checked', 'true');
             const specs = getNormalizedSpecializations(getConfig());
-            if (specs.rules[specId]) specs.rules[specId].enabled = enabled;
+            if (specs.rules[specId]) {
+                specs.rules[specId].enabled = enabled;
+            } else {
+                const custom = specs.customTemplates.find(t => t.id === specId);
+                if (custom) custom.enabled = enabled;
+            }
             updateCfg({ specializations: specs, optionTable: 'auto' }, true);
             refreshSpecializeOverridesList();
         })
@@ -2554,7 +2839,12 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             if (!specId) return;
             const keywords = parseKeywordInput($(this).val());
             const specs = getNormalizedSpecializations(getConfig());
-            if (specs.rules[specId]) specs.rules[specId].keywords = keywords;
+            if (specs.rules[specId]) {
+                specs.rules[specId].keywords = keywords;
+            } else {
+                const custom = specs.customTemplates.find(t => t.id === specId);
+                if (custom) custom.keywords = keywords;
+            }
             updateCfg({ specializations: specs, optionTable: 'auto' }, true);
             refreshSpecializeOverridesList();
         });

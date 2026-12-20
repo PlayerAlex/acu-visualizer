@@ -29,10 +29,23 @@ import {
     buildDatabaseThemeCss,
     buildMainStylesText,
     buildNoticeBubbleAppearance,
+    discoverNoticeBubbleDotSelectors,
     discoverNoticeBubbleWhiteBevelSelectors,
     resolveEffectiveDbThemeId,
+    softenBubbleAccentColor,
     syncDatabaseNoticeBubble,
 } from '../src/styles.js';
+import {
+    buildCustomThemesCss,
+    clearCustomThemesCacheForTests,
+    deleteCustomTheme,
+    exportCustomThemesData,
+    getCustomThemes,
+    getResolvedThemeVars,
+    importCustomThemesData,
+    sanitizeBackgroundImageUrl,
+    saveCustomTheme,
+} from '../src/customThemes.js';
 import {
     buildIconPackExportData,
     clearIconPresetCacheForTests,
@@ -71,6 +84,7 @@ import {
 import {
     collectDetailedChanges,
     renderChangesPanelHtml,
+    revertChangeBatch,
     revertSingleChange,
 } from '../src/changesPanel.js';
 import {
@@ -93,9 +107,15 @@ import {
 } from '../src/configBackup.js';
 import {
     createDefaultSpecializationsClone,
+    deleteCustomSpecialization,
+    exportSpecializationsData,
+    importSpecializationsData,
+    isTableOptionSpecialized,
     matchSpecializationByKeywords,
     parseKeywordInput,
+    renderSpecializedRowsHtml,
     resolveTableSpecialization,
+    upsertSpecializationConfig,
 } from '../src/specialize.js';
 import {
     buildCharacterRefIndex,
@@ -963,15 +983,17 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.equal(resolveEffectiveDbThemeId({ theme: 'dark', dbTheme: 'default' }), null);
     assert.equal(buildDatabaseThemeCss({ theme: 'dark', dbTheme: 'default' }), '', '不覆写时不应输出数据库覆写 CSS');
 
-    const dbCss = buildDatabaseThemeCss({ theme: 'default-dark', dbTheme: 'sync', highlightColor: 'cyan', fontFamily: 'default', syncDbPopup: true }, ['.acu-pet-bubble[data-v-test123]']);
-    assert.ok(dbCss.includes('html body .acu-pet-bubble[data-v-test123]'), '深色主题下应覆写动态探测到的气泡白边选择器');
-    assert.ok(dbCss.includes('html body #acu-app-v2 [class*="bubble"]:not(button)'), '深色主题下应清除数据库浮动气泡的白色顶边 inset 阴影');
+    const dbCss = buildDatabaseThemeCss({ theme: 'default-dark', dbTheme: 'sync', highlightColor: 'cyan', fontFamily: 'default', syncDbPopup: true }, ['.acu-pet-bubble[data-v-test123]'], ['.acu-pet-bubble__dot[data-v-test123]']);
+    assert.ok(dbCss.includes('html body .acu-pet-bubble[data-v-test123]'), '深色主题下应覆写动态探测到的气泡外层白边选择器');
+    assert.ok(dbCss.includes('html body .acu-pet-bubble__dot[data-v-test123]'), '深色主题下应消除气泡状态点的刺眼荧光光晕');
+    assert.equal(dbCss.includes('html body #acu-app-v2 [class*="bubble"]:not(button)'), false, '绝不可使用宽泛通配给气泡内层正文 div 叠加暗色阴影盒');
     const mockStyleDoc = {
         querySelectorAll: () => [
-            { id: 'shujuku-v2-style', textContent: '.acu-pet-bubble[data-v-abcd]{box-shadow:0 12px 28px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,0.55);}' },
+            { id: 'shujuku-v2-style', textContent: '.acu-pet-bubble[data-v-abcd]{box-shadow:0 12px 28px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,0.55);} .acu-pet-bubble__body[data-v-abcd]{box-shadow:inset 0 1px 0 rgba(255,255,255,0.55);} .acu-pet-bubble__dot[data-v-abcd]{box-shadow:0 0 8px #7fd6ca;}' },
         ],
     };
     assert.deepEqual(discoverNoticeBubbleWhiteBevelSelectors(mockStyleDoc), ['.acu-pet-bubble[data-v-abcd]']);
+    assert.deepEqual(discoverNoticeBubbleDotSelectors(mockStyleDoc), ['.acu-pet-bubble__dot[data-v-abcd]']);
     assert.ok(dbCss.includes('html body #acu-app-v2'), '应以高优先级 html body #acu-app-v2 压过懒加载注入的 #acu-app-v2');
     assert.ok(dbCss.includes('--acu-bg-0: #1F2428 !important'));
     assert.ok(dbCss.includes('--acu-accent: #7FD6CA !important'));
@@ -1008,7 +1030,9 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
         assert.equal(bubbleUpdates.length, 1);
         const darkColors = bubbleUpdates[0].colors;
         assert.equal(darkColors.background, '#24292E');
-        assert.equal(darkColors.info, '#7FD6CA');
+        assert.notEqual(darkColors.info.toLowerCase(), '#7fd6ca', '气泡强调色应自动去荧光柔化，避免刺眼荧光青');
+        assert.equal(/^#[0-9a-f]{6}$/i.test(darkColors.info), true, '柔化后的气泡强调色应为合法十六进制色值');
+        assert.notEqual(softenBubbleAccentColor('#00f3ff', true).toLowerCase(), '#00f3ff');
         for (const [k, v] of Object.entries(darkColors)) {
             assert.equal(/var\(|color-mix\(|;/i.test(v), false, `noticeBubble 颜色字段 ${k} 不得含 var()/color-mix()`);
         }
@@ -1065,6 +1089,11 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.ok(mainCss.includes('color: var(--acu-menu-text, var(--acu-text-main)) !important;'), '单元格菜单常规项颜色应带 !important 隔离外部污染');
     assert.ok(mainCss.includes('scrollbar-width: none !important') && mainCss.includes('::-webkit-scrollbar'), '应隐藏卡片与面板内的浏览器原生滚动条');
     assert.ok(mainCss.includes('.acu-settings-workspace') && mainCss.includes('.acu-settings-sidebar') && mainCss.includes('.acu-set-subpanel'), '应包含全新双栏设置工作区与内嵌子面板样式');
+    assert.equal(/border-left:\s*[23]px\s+solid/i.test(mainCss), false, '应彻底清除 2px/3px 厚重彩色左描边');
+    assert.equal(/border-left-width:\s*3px/i.test(mainCss), false, '审核卡片应去除 3px 粗左描边');
+    assert.ok(mainCss.includes('.acu-panel-content.acu-panel-scroll-y') && mainCss.includes('overflow-y: auto !important'), '更新审核/时间线等纵向列表面板在横向布局下也应支持鼠标滚轮滚动');
+    assert.ok(mainCss.includes('.acu-settings-pane .acu-table-manager-list') && mainCss.includes('overflow-y: visible !important'), '设置页表格导航列表不应形成嵌套滚动容器阻塞滚轮');
+    assert.ok(mainCss.includes('@media (max-width: 640px)') && mainCss.includes('height: 100dvh !important') && mainCss.includes('env(safe-area-inset-bottom)'), '设置页应完整适配手机端全屏与触控换行布局');
     assert.equal(mainCss.includes('@import url'), false);
 });
 
@@ -1198,6 +1227,17 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.equal(html.includes('id="cfg-option-table"'), false, '旧版单一选项表下拉应由独立“表格特化”分类承接');
         assert.ok(html.includes('id="acu-table-manager-list"'), '表格导航应直接内嵌仪表盘与数据表统一列表');
         assert.ok(html.includes(`data-nav-key="${TAB_DASHBOARD}"`), '表格导航列表应包含仪表盘');
+        assert.ok(html.includes('id="cfg-open-theme-studio"'), '外观样式应提供背景主题自定义入口按钮');
+        assert.ok(html.includes('id="btn-add-custom-spec"') && html.includes('acu-spec-edit-btn'), '表格特化应支持新建与编辑自定义特化规则');
+        // 验证“点击选项后”无论选项面板是否开启均始终可见（不带 hidden）
+        assert.ok(html.includes('<div class="acu-setting-row" id="row-auto-send">'), '点击选项后应始终显示，不随选项面板开关隐藏');
+        // 验证默认前四个导航面板顺序：仪表盘 -> 审核 -> 收藏夹 -> 变量 -> 常规数据表
+        const idxDash = html.indexOf(`data-nav-key="${TAB_DASHBOARD}"`);
+        const idxChg = html.indexOf(`data-nav-key="${TAB_CHANGES}"`);
+        const idxFav = html.indexOf(`data-nav-key="${TAB_FAVORITES}"`);
+        const idxVar = html.indexOf(`data-nav-key="${TAB_VARIABLES}"`);
+        const idxReg = html.indexOf('data-nav-key="全局数据表"');
+        assert.ok(idxDash > 0 && idxDash < idxChg && idxChg < idxFav && idxFav < idxVar && idxVar < idxReg, '默认顺序应为：仪表盘 -> 审核 -> 收藏夹 -> 变量 在最前面');
         assert.ok(html.includes('acu-table-move-up') && html.includes('acu-table-move-down'), '表格导航应直接提供上下排序按钮');
         assert.ok(html.includes('acu-drag-handle') && html.includes('fa-grip-vertical'), '表格与操作按钮管理列表应提供摇杆拖拽把手');
         assert.ok(html.includes('id="acu-action-manager-list"'), '表格导航应包含底部 5 个快捷操作按钮的顺序管理列表');
@@ -1720,5 +1760,157 @@ test('收藏夹与标签 + 审核面板 + 变量面板 + Debug控制台 + 配置
         clearStorageCacheForTests();
         clearFavoritesCacheForTests();
         clearDebugLogs();
+    }
+});
+
+test('V14.80 新增能力: 自定义背景主题、自定义表格特化、按行聚合审核与安全校验', async () => {
+    const map = new Map();
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: { head: null, body: null, querySelector: () => null },
+        localStorage: {
+            getItem: k => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: k => map.delete(k),
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+    clearCustomThemesCacheForTests();
+
+    try {
+        // 1. 自定义背景主题 CRUD、安全 URL 过滤、CSS 派生、配置持久化与导入导出
+        assert.equal(sanitizeBackgroundImageUrl('javascript:alert(1)'), '');
+        assert.equal(sanitizeBackgroundImageUrl('https://img.example.com/a.jpg);body{color:red}'), '');
+        assert.equal(sanitizeBackgroundImageUrl('https://img.example.com/bg.webp'), 'https://img.example.com/bg.webp');
+
+        const created = saveCustomTheme({
+            name: '暮色茶馆',
+            colorScheme: 'dark',
+            palette: {
+                bgPanel: '#1f1c19',
+                bgNav: '#28231f',
+                cardBg: '#2b2520',
+                inputBg: '#191613',
+                border: '#4a4038',
+                textMain: '#f2eadf',
+                textSub: '#b8aa99',
+                accent: '#c89b6e',
+                btnBg: '#362f29',
+                btnActiveBg: '#a67a50',
+                btnActiveText: '#ffffff',
+                bgImage: 'https://img.example.com/tea.jpg',
+                bgImageOpacity: 80,
+                bgImageBlur: 4,
+            },
+        });
+        assert.equal(created.ok, true);
+        assert.equal(getCustomThemes().length, 1);
+        const ctId = created.theme.id;
+        assert.ok(getResolvedThemeVars(ctId)?.v2Bg0 === '#1f1c19');
+        const customCss = buildCustomThemesCss();
+        assert.ok(customCss.includes(`.acu-theme-${ctId}`) && customCss.includes('https://img.example.com/tea.jpg') && customCss.includes('backdrop-filter: blur(4px)'));
+
+        map.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ theme: ctId, dbTheme: 'sync' }));
+        clearStorageCacheForTests();
+        const cfg = getConfig();
+        assert.equal(cfg.theme, ctId, 'getConfig 应保留有效的自定义主题 ID');
+        assert.equal(resolveEffectiveDbThemeId(cfg), ctId, '自定义主题应可同步到数据库面板与气泡');
+
+        const exportedThemes = exportCustomThemesData();
+        assert.equal(deleteCustomTheme(ctId), true);
+        assert.equal(getCustomThemes().length, 0);
+        const importedThemes = importCustomThemesData(exportedThemes);
+        assert.equal(importedThemes.imported, 1);
+
+        // 2. 自定义表格特化 CRUD、列映射、隐藏列、双列排布、选项布局与导入导出
+        const customSpecRes = upsertSpecializationConfig(DEFAULT_CONFIG, {
+            name: '世界地点卡',
+            icon: 'fa-map-location-dot',
+            keywords: '地点, 区域',
+            baseLayout: 'card',
+            enabled: true,
+            mapping: {
+                titleCols: '地点名',
+                badgeCols: '所属区域, 危险度',
+                subtitleCols: '一句话描述',
+                hiddenCols: '内部备注',
+                bodyStyle: 'grid',
+                headerStyle: 'avatar',
+            },
+        });
+        assert.equal(customSpecRes.ok, true);
+        const cfgWithSpec = { ...DEFAULT_CONFIG, specializations: customSpecRes.specializations };
+        assert.equal(resolveTableSpecialization('世界地点表', cfgWithSpec), customSpecRes.id, '自定义特化关键词应自动匹配命中');
+
+        const mockPlaceTable = {
+            key: 'sheet_loc',
+            name: '世界地点表',
+            headers: ['row_id', '地点名', '所属区域', '危险度', '一句话描述', '风土详情', '内部备注'],
+            visibleColIndices: [1, 2, 3, 4, 5, 6],
+            rows: [{
+                rowId: '1',
+                dataRowIdx: 0,
+                cells: ['1', '江心洲', '水南里', '安全', '夏夜吹风看灯的小岛', '渡船每小时一班', '隐藏内容不可见'],
+            }],
+            locks: { rows: new Set(), cols: new Set(), cells: new Set() },
+        };
+        const specHtml = renderSpecializedRowsHtml(
+            customSpecRes.id,
+            mockPlaceTable,
+            [{ row: mockPlaceTable.rows[0], hasChange: false }],
+            { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {} },
+            cfgWithSpec
+        );
+        assert.ok(specHtml.includes('江心洲') && specHtml.includes('水南里') && specHtml.includes('夏夜吹风看灯的小岛') && specHtml.includes('view-grid') && specHtml.includes('acu-spec-avatar'));
+        assert.equal(specHtml.includes('隐藏内容不可见'), false, '自定义隐藏列关键词应生效');
+
+        const customOptRes = upsertSpecializationConfig(cfgWithSpec, {
+            name: '剧情分支',
+            icon: 'fa-bolt',
+            keywords: '分支',
+            baseLayout: 'option',
+            enabled: true,
+        });
+        assert.equal(isTableOptionSpecialized('剧情分支表', { ...DEFAULT_CONFIG, specializations: customOptRes.specializations }), true, 'baseLayout 为 option 的自定义特化应识别为选项表');
+
+        const exportedSpecs = exportSpecializationsData({ ...DEFAULT_CONFIG, specializations: customOptRes.specializations });
+        const delSpecRes = deleteCustomSpecialization({ ...DEFAULT_CONFIG, specializations: customOptRes.specializations }, customSpecRes.id);
+        assert.equal(delSpecRes.deleted, true);
+        const reimportedSpecs = importSpecializationsData(DEFAULT_CONFIG, exportedSpecs);
+        assert.equal(reimportedSpecs.customCount, 2);
+
+        // 3. 更新审核按行聚合与整行还原
+        const prevOpt = {
+            sheet_opt: { name: '选项表', content: [['row_id', '选项一', '选项二'], ['1', '旧选项A', '旧选项B']] },
+            sheet_inv: { name: '物品表', content: [['row_id', '名称', '状态'], ['1', '钥匙', '旧状态']] },
+        };
+        const currOpt = {
+            sheet_opt: { name: '选项表', content: [['row_id', '选项一', '选项二'], ['1', '新选项A', '新选项B']] },
+            sheet_inv: { name: '物品表', content: [['row_id', '名称', '状态'], ['1', '钥匙', '新状态']] },
+        };
+        const multiChanges = collectDetailedChanges(prevOpt, currOpt);
+        assert.equal(multiChanges.length, 3);
+        const groupedHtml = renderChangesPanelHtml(multiChanges);
+        assert.ok(groupedHtml.includes('2 处字段') && groupedHtml.includes('整行还原'), '同行多处修改应聚合成单张卡片并提供整行还原');
+        assert.ok(groupedHtml.includes('acu-panel-scroll-y') && groupedHtml.includes('data-change-table="选项表"'), '更新审核应支持纵向滚轮与按表筛选');
+
+        const batchCalls = [];
+        const { tablesByKey: optTablesByKey } = processJsonData(currOpt);
+        const batchRes = await revertChangeBatch(
+            { updateCell: async opts => { batchCalls.push(opts); return true; } },
+            multiChanges.filter(c => c.tableName === '选项表'),
+            optTablesByKey
+        );
+        assert.equal(batchRes.ok, true);
+        assert.equal(batchRes.reverted, 2);
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        clearCustomThemesCacheForTests();
     }
 });

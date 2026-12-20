@@ -182,10 +182,10 @@ function renderOptionTablePanelHtml(table, state, config) {
 
 export function renderTablePanelHtml(table, state, config) {
     const specId = table ? resolveTableSpecialization(table.name, config) : 'default';
-    if (table && specId === 'option') {
+    const specDef = specId !== 'default' ? getSpecializationDef(specId, config) : null;
+    if (table && (specId === 'option' || specDef?.baseLayout === 'option')) {
         return renderOptionTablePanelHtml(table, state, config);
     }
-    const specDef = specId !== 'default' ? getSpecializationDef(specId) : null;
 
     const tableName = table.name;
     const safeTableName = escapeHtml(tableName);
@@ -223,7 +223,7 @@ export function renderTablePanelHtml(table, state, config) {
                     </div>
                 </div>
             </div>
-            <div class="acu-panel-content">
+            <div class="acu-panel-content ${specDef?.baseLayout === 'timeline' ? 'acu-panel-scroll-y' : ''}">
                 <div class="acu-empty-state">
                     <i class="fa-regular fa-folder-open"></i>
                     <span>暂无数据，点击右上角「+」可直接新增记录</span>
@@ -339,7 +339,7 @@ export function renderTablePanelHtml(table, state, config) {
                 </div>
             </div>
         </div>
-        <div class="acu-panel-content">
+        <div class="acu-panel-content ${specDef?.baseLayout === 'timeline' ? 'acu-panel-scroll-y' : ''}">
     `;
 
     const specializedHtml = (slicedRows.length > 0 && specId !== 'default')
