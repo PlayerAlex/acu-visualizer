@@ -3,13 +3,16 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.50';
+export const SCRIPT_VERSION = '14.60';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const EVENT_NS = '.acu_fe';
 export const ROOT_CLASS = 'acu-fe-root';
 
 export const TAB_DASHBOARD = 'acu_tab_dashboard_home';
+export const TAB_CHANGES = 'acu_tab_changes_review';
+export const TAB_VARIABLES = 'acu_tab_variables_mvu';
+export const TAB_FAVORITES = 'acu_tab_favorites';
 
 // 使用独立的前端排序键，避免被旧版 V13.50 / 骰子前端遗留的 acu_table_order 覆盖数据库 orderNo 表序
 export const STORAGE_KEYS = {
@@ -27,6 +30,10 @@ export const STORAGE_KEYS = {
     DASH_EMB_COLLAPSE: 'acu_dash_emb_collapse_state',
     SETTINGS_GROUPS: 'acu_fe_settings_groups_v1',
     DB_BUBBLE_SYNCED: 'acu_fe_db_bubble_synced_v1',
+    ICON_PRESETS: 'acu_fe_icon_presets_v1',
+    REGEX_PRESETS: 'acu_fe_regex_presets_v1',
+    FAVORITES: 'acu_fe_favorites_v1',
+    CONFIG_PROFILES: 'acu_fe_config_profiles_v1',
 };
 
 export const ACTION_BUTTON_DEFS = [
@@ -99,6 +106,9 @@ export const DEFAULT_CONFIG = {
     layout: 'horizontal',
     limitLongText: false,
     showDashboard: true,
+    showChangesTab: true,
+    showVariablesTab: true,
+    showFavoritesTab: true,
     customTitleColor: false,
     titleColor: 'orange',
     gridColumns: 0,
@@ -117,6 +127,7 @@ export const DEFAULT_CONFIG = {
     diceDisplayCompat: true,
     diceCharPreview: false,
     diceNumericBadge: false,
+    dbToastEnabled: true,
     dbTheme: 'sync',
     syncDbPopup: true,
 };

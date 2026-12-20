@@ -12,8 +12,16 @@ import {
     EVENT_NS,
     INSTANCE_KEY,
     ROOT_CLASS,
+    TAB_CHANGES,
     TAB_DASHBOARD,
+    TAB_FAVORITES,
+    TAB_VARIABLES,
 } from './constants.js';
+import {
+    collectDetailedChanges,
+    renderChangesPanelHtml,
+    revertSingleChange,
+} from './changesPanel.js';
 import {
     mountEmbeddedDashboard,
     renderDashboardHtml,
@@ -26,7 +34,24 @@ import {
     processJsonData,
     readTableDataSnapshot,
 } from './data.js';
+import { pushDebugLog } from './debugTools.js';
 import { isDiceCharPreviewEnabled } from './diceCompat.js';
+import {
+    addTagToFavorite,
+    clearFavoritesCacheForTests,
+    createGlobalFavoriteTag,
+    deleteGlobalFavoriteTag,
+    getAllFavoriteTags,
+    removeTagFromFavorite,
+    renderFavoritesPanelHtml,
+    toggleFavoriteRow,
+} from './favorites.js';
+import { clearIconPresetCacheForTests, hydrateCustomIconsIn } from './iconPresets.js';
+import {
+    applyActiveRegexPresetToDatabase,
+    clearRegexPresetCacheForTests,
+    isRegexAutoApplyEnabled,
+} from './tableRegex.js';
 import {
     fillOrSendOptionText,
     getDB,
@@ -47,6 +72,7 @@ import {
     showDashSlotModal,
     showQuickViewModal,
     showSettingsModal,
+    showTagInputModal,
 } from './modals.js';
 import {
     computeOptionGridColumns,
@@ -54,6 +80,10 @@ import {
     mountEmbeddedOptions,
     toggleEmbeddedOptionsCollapse,
 } from './optionsPanel.js';
+import {
+    readLiveVariablesSnapshot,
+    renderVariablesPanelHtml,
+} from './variablesPanel.js';
 import {
     getActiveTabState,
     getConfig,
@@ -107,6 +137,14 @@ export function createVisualizerApp() {
         regularOrderedNames: [],
         optionTables: [],
         diffMap: new Set(),
+        changesList: [],
+        changesFilter: 'all',
+        changesSearchTerm: '',
+        favActiveTag: '',
+        favSearchTerm: '',
+        varSnapshot: { source: '未检测到变量源', data: {} },
+        varSearchTerm: '',
+        varNumericOnly: false,
         isCollapsed: getUiCollapsed(),
         isEditingOrder: false,
         isDashEditing: false,
@@ -136,16 +174,25 @@ export function createVisualizerApp() {
     let suppressFloatingExpandClick = false;
     let resizeBoundWin = null;
 
+    const isSystemTab = key =>
+        key === TAB_DASHBOARD || key === TAB_CHANGES || key === TAB_VARIABLES || key === TAB_FAVORITES;
+
     const getOrderedNavKeys = (regularNames, regularMap, config) => {
         const showDashInNav = Boolean(config.showDashboard && config.dashboardPosition === 'panel');
-        const defaultKeys = showDashInNav ? [TAB_DASHBOARD, ...regularNames] : [...regularNames];
+        const tailSystemTabs = [];
+        if (config.showChangesTab !== false) tailSystemTabs.push(TAB_CHANGES);
+        if (config.showVariablesTab !== false) tailSystemTabs.push(TAB_VARIABLES);
+        if (config.showFavoritesTab !== false) tailSystemTabs.push(TAB_FAVORITES);
+
+        const defaultKeys = (showDashInNav ? [TAB_DASHBOARD] : []).concat(regularNames, tailSystemTabs);
         const savedOrder = getSavedTableOrder();
         if (!savedOrder || savedOrder.length === 0) return defaultKeys;
         const validSet = new Set(defaultKeys);
         const validSaved = savedOrder.filter(key => validSet.has(key));
         const hasDash = validSaved.includes(TAB_DASHBOARD);
         const remainderTables = regularNames.filter(name => !validSaved.includes(name));
-        return (showDashInNav && !hasDash ? [TAB_DASHBOARD] : []).concat(validSaved, remainderTables);
+        const remainderTail = tailSystemTabs.filter(key => !validSaved.includes(key));
+        return (showDashInNav && !hasDash ? [TAB_DASHBOARD] : []).concat(validSaved, remainderTables, remainderTail);
     };
 
     const getActionButtonsHtml = () => {
@@ -173,6 +220,10 @@ export function createVisualizerApp() {
         state.contextKey = nextKey;
         state.rawData = null;
         state.diffMap.clear();
+        state.changesList = [];
+        state.changesSearchTerm = '';
+        state.favSearchTerm = '';
+        state.varSearchTerm = '';
         state.pendingDeletes.clear();
         state.isMultiSelectMode = false;
         state.isDashEditing = false;
@@ -264,7 +315,9 @@ export function createVisualizerApp() {
             : [];
         state.isFillBusy = state.manualCallPending || isFillInProgress();
         if (state.isFillBusy) ensureFillWatcher();
-        state.diffMap = computeDiffMap(loadContextSnapshot(state.contextKey), state.rawData);
+        const prevSnapshot = loadContextSnapshot(state.contextKey);
+        state.diffMap = computeDiffMap(prevSnapshot, state.rawData);
+        state.changesList = collectDetailedChanges(prevSnapshot, state.rawData);
     };
 
     const isFloatingCollapseActive = config =>
@@ -411,9 +464,26 @@ export function createVisualizerApp() {
                 activeTabs: state.dashActiveTabs,
                 searchTerm: state.dashSearchTerm,
             }));
+        } else if (activeTab === TAB_CHANGES) {
+            $area.html(renderChangesPanelHtml(state.changesList, {
+                filterType: state.changesFilter,
+                searchTerm: state.changesSearchTerm,
+            }));
+        } else if (activeTab === TAB_VARIABLES) {
+            $area.html(renderVariablesPanelHtml(state.varSnapshot, {
+                searchTerm: state.varSearchTerm,
+                numericOnly: state.varNumericOnly,
+            }));
+        } else if (activeTab === TAB_FAVORITES) {
+            $area.html(renderFavoritesPanelHtml(state.regularTables, {
+                config,
+                activeTag: state.favActiveTag,
+                searchTerm: state.favSearchTerm,
+            }));
         } else if (state.regularTables[activeTab]) {
             $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
         }
+        hydrateCustomIconsIn($area[0]);
     };
 
     const renderInterface = (forceRefresh = false) => {
@@ -434,8 +504,11 @@ export function createVisualizerApp() {
 
             let currentTabName = getActiveTabState();
             if (state.isEditingOrder) currentTabName = null;
-            if (currentTabName === TAB_DASHBOARD && config.dashboardPosition !== 'panel') currentTabName = null;
-            if (currentTabName && currentTabName !== TAB_DASHBOARD && !state.regularTables[currentTabName]) {
+            if (currentTabName === TAB_DASHBOARD && (!config.showDashboard || config.dashboardPosition !== 'panel')) currentTabName = null;
+            if (currentTabName === TAB_CHANGES && config.showChangesTab === false) currentTabName = null;
+            if (currentTabName === TAB_VARIABLES && config.showVariablesTab === false) currentTabName = null;
+            if (currentTabName === TAB_FAVORITES && config.showFavoritesTab === false) currentTabName = null;
+            if (currentTabName && !isSystemTab(currentTabName) && !state.regularTables[currentTabName]) {
                 currentTabName = null;
             }
 
@@ -475,6 +548,23 @@ export function createVisualizerApp() {
                     activeTabs: state.dashActiveTabs,
                     searchTerm: state.dashSearchTerm,
                 });
+            } else if (currentTabName === TAB_CHANGES) {
+                panelHtml = renderChangesPanelHtml(state.changesList, {
+                    filterType: state.changesFilter,
+                    searchTerm: state.changesSearchTerm,
+                });
+            } else if (currentTabName === TAB_VARIABLES) {
+                state.varSnapshot = readLiveVariablesSnapshot();
+                panelHtml = renderVariablesPanelHtml(state.varSnapshot, {
+                    searchTerm: state.varSearchTerm,
+                    numericOnly: state.varNumericOnly,
+                });
+            } else if (currentTabName === TAB_FAVORITES) {
+                panelHtml = renderFavoritesPanelHtml(state.regularTables, {
+                    config,
+                    activeTag: state.favActiveTag,
+                    searchTerm: state.favSearchTerm,
+                });
             } else if (currentTabName && state.regularTables[currentTabName]) {
                 panelHtml = renderTablePanelHtml(state.regularTables[currentTabName], state, config);
             }
@@ -490,13 +580,24 @@ export function createVisualizerApp() {
                 : '<div class="acu-order-controls" id="acu-order-hint"></div>';
 
             const navTabBtns = orderedNavKeys
-                .filter(key => key === TAB_DASHBOARD || !hiddenTables.includes(key))
+                .filter(key => isSystemTab(key) || !hiddenTables.includes(key))
                 .map(key => {
+                    const activeCls = currentTabName === key ? 'active' : '';
                     if (key === TAB_DASHBOARD) {
-                        return `<button type="button" class="acu-nav-btn acu-nav-dash-btn ${currentTabName === TAB_DASHBOARD ? 'active' : ''}" data-table="${TAB_DASHBOARD}" title="仪表盘"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></button>`;
+                        return `<button type="button" class="acu-nav-btn acu-nav-dash-btn ${activeCls}" data-table="${TAB_DASHBOARD}" title="仪表盘"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></button>`;
+                    }
+                    if (key === TAB_CHANGES) {
+                        const count = state.changesList.length;
+                        const label = count > 0 ? `审核(${count})` : '审核';
+                        return `<button type="button" class="acu-nav-btn acu-nav-changes-btn ${activeCls}" data-table="${TAB_CHANGES}" title="更新审核"><i class="fa-solid fa-code-compare"></i><span>${label}</span></button>`;
+                    }
+                    if (key === TAB_VARIABLES) {
+                        return `<button type="button" class="acu-nav-btn acu-nav-vars-btn ${activeCls}" data-table="${TAB_VARIABLES}" title="变量"><i class="fa-solid fa-code-branch"></i><span>变量</span></button>`;
+                    }
+                    if (key === TAB_FAVORITES) {
+                        return `<button type="button" class="acu-nav-btn acu-nav-fav-btn ${activeCls}" data-table="${TAB_FAVORITES}" title="收藏夹"><i class="fa-solid fa-star"></i><span>收藏夹</span></button>`;
                     }
                     const iconClass = getIconForTableName(key);
-                    const activeCls = currentTabName === key ? 'active' : '';
                     return `<button type="button" class="acu-nav-btn ${activeCls}" data-table="${escapeAttr(key)}" title="${escapeAttr(key)}"><i class="fa-solid ${escapeAttr(iconClass)}"></i><span>${escapeHtml(key)}</span></button>`;
                 })
                 .join('');
@@ -576,9 +677,11 @@ export function createVisualizerApp() {
                 $('.acu-panel-content').scrollTop(state.panelScrollTop);
             }
             if (showPanel) syncPanelDirection();
+            hydrateCustomIconsIn($wrapper[0]);
             state.sortSelectedEl = null;
         } catch (err) {
             console.error('[ACU-FE] 界面渲染异常:', err);
+            pushDebugLog('error', '界面渲染异常', err?.message || String(err));
         }
     };
 
@@ -631,6 +734,26 @@ export function createVisualizerApp() {
                 activeTabs: state.dashActiveTabs,
                 searchTerm: state.dashSearchTerm,
             }));
+        } else if (tableName === TAB_CHANGES) {
+            state.changesSearchTerm = '';
+            $area.html(renderChangesPanelHtml(state.changesList, {
+                filterType: state.changesFilter,
+                searchTerm: state.changesSearchTerm,
+            }));
+        } else if (tableName === TAB_VARIABLES) {
+            state.varSearchTerm = '';
+            state.varSnapshot = readLiveVariablesSnapshot();
+            $area.html(renderVariablesPanelHtml(state.varSnapshot, {
+                searchTerm: state.varSearchTerm,
+                numericOnly: state.varNumericOnly,
+            }));
+        } else if (tableName === TAB_FAVORITES) {
+            state.favSearchTerm = '';
+            $area.html(renderFavoritesPanelHtml(state.regularTables, {
+                config,
+                activeTag: state.favActiveTag,
+                searchTerm: state.favSearchTerm,
+            }));
         } else if (state.regularTables[tableName]) {
             state.isDashEditing = false;
             $area.html(renderTablePanelHtml(state.regularTables[tableName], state, config));
@@ -646,6 +769,7 @@ export function createVisualizerApp() {
             })
             .addClass('visible');
         syncPanelDirection();
+        hydrateCustomIconsIn($area[0]);
 
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`)
@@ -685,6 +809,8 @@ export function createVisualizerApp() {
             renderInterface(true);
             saveContextSnapshot(state.contextKey, state.rawData);
             state.diffMap.clear();
+            state.changesList = [];
+            renderInterface(false);
         },
 
         async saveRowEdit(table, row, updateObj) {
@@ -707,6 +833,8 @@ export function createVisualizerApp() {
                 renderInterface(true);
                 saveContextSnapshot(state.contextKey, state.rawData);
                 state.diffMap.clear();
+                state.changesList = [];
+                renderInterface(false);
             }
         },
 
@@ -727,6 +855,8 @@ export function createVisualizerApp() {
             renderInterface(true);
             saveContextSnapshot(state.contextKey, state.rawData);
             state.diffMap.clear();
+            state.changesList = [];
+            renderInterface(false);
         },
 
         markPendingDelete(sheetKey, tableName, rowId) {
@@ -862,6 +992,45 @@ export function createVisualizerApp() {
         $('#acu-data-area').find('.acu-panel-content').html($temp.find('.acu-panel-content').html());
     }, 120);
 
+    const debouncedChangesSearchUpdate = debounce(() => {
+        const $ = getJQ();
+        if (!$ || getActiveTabState() !== TAB_CHANGES) return;
+        const fullHtml = renderChangesPanelHtml(state.changesList, {
+            filterType: state.changesFilter,
+            searchTerm: state.changesSearchTerm,
+        });
+        const $temp = $('<div>').html(fullHtml);
+        $('#acu-data-area').find('.acu-panel-content').html($temp.find('.acu-panel-content').html());
+    }, 120);
+
+    const debouncedVarSearchUpdate = debounce(() => {
+        const $ = getJQ();
+        if (!$ || getActiveTabState() !== TAB_VARIABLES) return;
+        const fullHtml = renderVariablesPanelHtml(state.varSnapshot, {
+            searchTerm: state.varSearchTerm,
+            numericOnly: state.varNumericOnly,
+        });
+        const $temp = $('<div>').html(fullHtml);
+        const $area = $('#acu-data-area');
+        $area.find('.acu-panel-content').html($temp.find('.acu-panel-content').html());
+        $area.find('.acu-title-sub').html($temp.find('.acu-title-sub').html());
+    }, 120);
+
+    const debouncedFavSearchUpdate = debounce(() => {
+        const $ = getJQ();
+        if (!$ || getActiveTabState() !== TAB_FAVORITES) return;
+        const fullHtml = renderFavoritesPanelHtml(state.regularTables, {
+            config: getConfig(),
+            activeTag: state.favActiveTag,
+            searchTerm: state.favSearchTerm,
+        });
+        const $temp = $('<div>').html(fullHtml);
+        const $area = $('#acu-data-area');
+        $area.find('.acu-panel-content').html($temp.find('.acu-panel-content').html());
+        $area.find('.acu-title-sub').html($temp.find('.acu-title-sub').html());
+        hydrateCustomIconsIn($area[0]);
+    }, 120);
+
     const openSettingsSafely = () => {
         try {
             showSettingsModal(state.allOrderedNames, {
@@ -873,22 +1042,58 @@ export function createVisualizerApp() {
                 },
                 onResetOrder: () => renderInterface(false),
                 onClearCache: () => {
+                    clearIconPresetCacheForTests();
+                    clearRegexPresetCacheForTests();
+                    clearFavoritesCacheForTests();
                     state.isCollapsed = false;
                     state.isEditingOrder = false;
                     state.isDashEditing = false;
                     state.dashActiveTabs = {};
                     state.dashSearchTerm = '';
                     state.searchTerm = '';
+                    state.changesSearchTerm = '';
+                    state.favActiveTag = '';
+                    state.favSearchTerm = '';
+                    state.varSearchTerm = '';
                     state.currentPage = 1;
                     state.isMultiSelectMode = false;
                     state.pendingDeletes.clear();
                     state.diffMap.clear();
+                    state.changesList = [];
                     applyConfigStyles(getConfig());
                     renderInterface(true);
+                    pushDebugLog('info', '已清空本地缓存并恢复默认配置');
+                },
+                onConfigRestored: () => {
+                    applyConfigStyles(getConfig());
+                    renderInterface(true);
+                    pushDebugLog('info', '已应用配置方案/备份恢复');
+                },
+                onApplyRegex: async () => {
+                    const api = getDB();
+                    if (!api) {
+                        showToast('error', '未检测到数据库 API');
+                        return { updated: 0, skippedLocked: 0, errors: 1 };
+                    }
+                    refreshDataState(true);
+                    const res = await runWithWriteGuard(() =>
+                        applyActiveRegexPresetToDatabase(api, state.tablesByName)
+                    );
+                    pushDebugLog('info', `手动执行表格正则完成：修改 ${res.updated} 处`, res.skippedLocked ? `跳过锁定 ${res.skippedLocked}` : '');
+                    if (res.updated > 0) {
+                        state.rawData = null;
+                        renderInterface(true);
+                        saveContextSnapshot(state.contextKey, state.rawData);
+                        state.diffMap.clear();
+                        state.changesList = [];
+                        renderInterface(false);
+                    }
+                    return res;
                 },
             });
         } catch (err) {
             console.error('[ACU-FE] 打开前端设置失败:', err);
+            pushDebugLog('error', '打开前端设置失败', err?.message || String(err));
             showToast('error', `打开前端设置失败: ${err?.message || '未知错误'}`);
         }
     };
@@ -1159,11 +1364,18 @@ export function createVisualizerApp() {
                 renderInterface(true);
                 saveContextSnapshot(state.contextKey, state.rawData);
                 state.diffMap.clear();
+                state.changesList = [];
+                renderInterface(false);
             } else {
                 state.rawData = null;
                 refreshDataState(true);
-                saveContextSnapshot(state.contextKey, state.rawData);
-                state.diffMap.clear();
+                if (getActiveTabState() === TAB_VARIABLES) {
+                    state.varSnapshot = readLiveVariablesSnapshot();
+                } else {
+                    saveContextSnapshot(state.contextKey, state.rawData);
+                    state.diffMap.clear();
+                    state.changesList = [];
+                }
                 renderInterface(false);
                 showToast('info', '数据已刷新');
             }
@@ -1200,9 +1412,152 @@ export function createVisualizerApp() {
         // 卡片多选与复选框
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-data-card`, function (e) {
             if (!state.isMultiSelectMode) return;
-            if ($(e.target).is('.acu-card-checkbox')) return;
+            if ($(e.target).closest('.acu-card-checkbox, .acu-bookmark-btn').length) return;
             const $cb = $(this).find('.acu-card-checkbox');
             $cb.prop('checked', !$cb.prop('checked')).trigger('change');
+        });
+
+        // 卡片右上角收藏星标切换
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-bookmark-btn`, function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const $btn = $(this);
+            const sheetKey = String($btn.attr('data-sheet-key') || '');
+            const tableName = String($btn.attr('data-tname') || '');
+            const rowId = String($btn.attr('data-rowid') || '');
+            const title = String($btn.attr('data-title') || '未命名');
+            if (!tableName || !rowId) return;
+            const res = toggleFavoriteRow({ sheetKey, tableName, rowId, title });
+            $btn.toggleClass('bookmarked', res.favorited)
+                .attr('title', res.favorited ? '取消收藏' : '加入收藏夹')
+                .find('i')
+                .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-star`);
+            showToast('info', res.favorited ? `已收藏「${title}」` : `已取消收藏「${title}」`);
+            if (getActiveTabState() === TAB_FAVORITES) {
+                renderActiveTablePanelOnly();
+            }
+        });
+
+        // 收藏夹 & 标签面板交互
+        $body.on(`click${EVENT_NS}`, `${rootSel} [data-fav-tag]`, function (e) {
+            e.stopPropagation();
+            state.favActiveTag = String($(this).attr('data-fav-tag') || '');
+            renderActiveTablePanelOnly();
+        });
+        $body.on(`input${EVENT_NS}`, `${rootSel} #acu-fav-search-input`, function () {
+            state.favSearchTerm = String($(this).val() || '');
+            debouncedFavSearchUpdate();
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-unstar-btn`, function (e) {
+            e.stopPropagation();
+            const tableName = String($(this).attr('data-tname') || '');
+            const rowId = String($(this).attr('data-rowid') || '');
+            if (!tableName || !rowId) return;
+            toggleFavoriteRow({ tableName, rowId });
+            showToast('info', '已取消收藏');
+            renderActiveTablePanelOnly();
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-tag-remove`, function (e) {
+            e.stopPropagation();
+            const favId = String($(this).attr('data-fav-id') || '');
+            const tag = String($(this).attr('data-tag') || '');
+            if (favId && tag) {
+                removeTagFromFavorite(favId, tag);
+                renderActiveTablePanelOnly();
+            }
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-add-tag-btn`, function (e) {
+            e.stopPropagation();
+            const favId = String($(this).attr('data-fav-id') || '');
+            if (!favId) return;
+            showTagInputModal({
+                title: '添加标签',
+                existingTags: getAllFavoriteTags(),
+                onSubmit: tag => {
+                    addTagToFavorite(favId, tag);
+                    showToast('success', `已添加标签「${tag}」`);
+                    renderActiveTablePanelOnly();
+                },
+            });
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-fav-new-tag`, function (e) {
+            e.stopPropagation();
+            showTagInputModal({
+                title: '新建标签',
+                placeholder: '输入新标签名...',
+                existingTags: [],
+                onSubmit: tag => {
+                    if (createGlobalFavoriteTag(tag)) {
+                        showToast('success', `已新建标签「${tag}」`);
+                        renderActiveTablePanelOnly();
+                    } else {
+                        showToast('info', '该标签已存在或名称无效');
+                    }
+                },
+            });
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} [data-del-global-tag]`, function (e) {
+            e.stopPropagation();
+            const tag = String($(this).attr('data-del-global-tag') || '');
+            if (!tag) return;
+            deleteGlobalFavoriteTag(tag);
+            state.favActiveTag = '';
+            showToast('info', `已删除标签「${tag}」`);
+            renderActiveTablePanelOnly();
+        });
+
+        // 更新审核面板交互
+        $body.on(`click${EVENT_NS}`, `${rootSel} [data-change-filter]`, function (e) {
+            e.stopPropagation();
+            state.changesFilter = String($(this).attr('data-change-filter') || 'all');
+            renderActiveTablePanelOnly();
+        });
+        $body.on(`input${EVENT_NS}`, `${rootSel} #acu-changes-search-input`, function () {
+            state.changesSearchTerm = String($(this).val() || '');
+            debouncedChangesSearchUpdate();
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-approve-all-changes`, function (e) {
+            e.stopPropagation();
+            saveContextSnapshot(state.contextKey, state.rawData);
+            state.diffMap.clear();
+            state.changesList = [];
+            showToast('success', '已确认全部变更');
+            pushDebugLog('info', '已在审核面板确认全部变更');
+            renderInterface(false);
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-revert-btn`, async function (e) {
+            e.stopPropagation();
+            const changeId = String($(this).attr('data-change-id') || '');
+            const target = state.changesList.find(c => c.id === changeId);
+            if (!target) return;
+            const api = getDB();
+            const res = await runWithWriteGuard(() => revertSingleChange(api, target, state.tablesByKey));
+            if (!res.ok) {
+                showToast('error', res.message || '还原失败');
+                pushDebugLog('error', `还原变更失败 (${target.tableName})`, res.message || '');
+                return;
+            }
+            showToast('success', `已还原「${target.tableName} · ${target.title}」`);
+            pushDebugLog('info', `已还原变更：${target.tableName} · ${target.title}`);
+            state.rawData = null;
+            renderInterface(true);
+        });
+
+        // 变量面板交互
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-var-numeric-only`, function (e) {
+            e.stopPropagation();
+            state.varNumericOnly = !state.varNumericOnly;
+            renderActiveTablePanelOnly();
+        });
+        $body.on(`input${EVENT_NS}`, `${rootSel} #acu-var-search-input`, function () {
+            state.varSearchTerm = String($(this).val() || '');
+            debouncedVarSearchUpdate();
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-var-refresh`, function (e) {
+            e.stopPropagation();
+            state.varSnapshot = readLiveVariablesSnapshot();
+            renderActiveTablePanelOnly();
+            showToast('info', '变量已刷新');
         });
         $body.on(`change${EVENT_NS}`, `${rootSel} .acu-card-checkbox`, function (e) {
             e.stopPropagation();
@@ -1252,6 +1607,7 @@ export function createVisualizerApp() {
                     onJumpTable: targetName => {
                         if (targetName && state.regularTables[targetName]) switchTab(targetName);
                     },
+                    onFavoriteChanged: () => renderActiveTablePanelOnly(),
                 });
             }
         });
@@ -1417,6 +1773,7 @@ export function createVisualizerApp() {
                     onJumpTable: targetName => {
                         if (targetName && state.regularTables[targetName]) switchTab(targetName);
                     },
+                    onFavoriteChanged: () => renderActiveTablePanelOnly(),
                 });
             }
         });
@@ -1503,6 +1860,24 @@ export function createVisualizerApp() {
         if (state.inFlightWrites > 0 || state.isEditingOrder) return;
         state.rawData = null;
         renderInterface(true);
+        pushDebugLog('info', `收到数据库更新通知（当前待审核 ${state.changesList.length} 处）`);
+        if (isRegexAutoApplyEnabled()) {
+            const api = getDB();
+            if (api && Object.keys(state.tablesByName).length > 0) {
+                runWithWriteGuard(() => applyActiveRegexPresetToDatabase(api, state.tablesByName))
+                    .then(res => {
+                        if (res && res.updated > 0 && !state.disposed) {
+                            pushDebugLog('info', `自动应用表格正则完成：修改 ${res.updated} 处`);
+                            state.rawData = null;
+                            renderInterface(true);
+                        }
+                    })
+                    .catch(err => {
+                        console.warn('[ACU-FE] 自动应用表格正则异常:', err);
+                        pushDebugLog('error', '自动应用表格正则异常', err?.message || String(err));
+                    });
+            }
+        }
     };
 
     const handleTableFillStartCallback = () => {
@@ -1530,6 +1905,9 @@ export function createVisualizerApp() {
         stopFillWatcher();
         debouncedSearchUpdate.cancel();
         debouncedDashSearchUpdate.cancel();
+        debouncedChangesSearchUpdate.cancel();
+        debouncedVarSearchUpdate.cancel();
+        debouncedFavSearchUpdate.cancel();
         onChatChildrenChanged.cancel();
         onViewportResize.cancel();
 
@@ -1608,6 +1986,7 @@ export function createVisualizerApp() {
                     api.registerTableFillStartCallback(handleTableFillStartCallback);
                 }
                 state.initialized = true;
+                pushDebugLog('info', '可视化前端已挂载并连接数据库 API');
             } else {
                 initPollTimer = setTimeout(waitForReady, 800);
             }

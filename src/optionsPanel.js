@@ -7,7 +7,12 @@ import { ROOT_CLASS } from './constants.js';
 import { findLastAiMessageBlock } from './dashboard.js';
 import { getJQ } from './host.js';
 import { getOptCollapsed, saveOptCollapsed } from './storage.js';
-import { escapeAttr, escapeHtml, normalizeCellValue } from './utils.js';
+import {
+    escapeAttr,
+    escapeHtmlWithLineBreaks,
+    normalizeCellValue,
+    normalizeDisplayNewlines,
+} from './utils.js';
 
 export function extractOptionEntries(table) {
     const entries = [];
@@ -49,7 +54,7 @@ export function computeOptionGridColumns(count) {
 
 export function buildOptionsHtml(items) {
     return items
-        .map((text, idx) => `<button class="acu-opt-btn" type="button" data-opt-idx="${idx}" data-opt-val="${escapeAttr(text)}">${escapeHtml(text)}</button>`)
+        .map((text, idx) => `<button class="acu-opt-btn" type="button" data-opt-idx="${idx}" data-opt-val="${escapeAttr(normalizeDisplayNewlines(text))}"><span class="acu-opt-btn-text">${escapeHtmlWithLineBreaks(text)}</span></button>`)
         .join('');
 }
 

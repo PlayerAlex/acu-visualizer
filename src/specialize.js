@@ -14,7 +14,15 @@ import {
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
 } from './diceCompat.js';
-import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
+import { isRowFavorited } from './favorites.js';
+import { renderCustomIconSlotHtml } from './iconPresets.js';
+import {
+    escapeAttr,
+    escapeHtml,
+    escapeHtmlWithLineBreaks,
+    getIconForTableName,
+    normalizeCellValue,
+} from './utils.js';
 
 const VALID_SPEC_IDS = new Set(SPECIALIZATION_DEFS.map(d => d.id));
 const SPEC_DEF_BY_ID = new Map(SPECIALIZATION_DEFS.map(d => [d.id, d]));
@@ -201,6 +209,20 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
     return rows.join('');
 }
 
+function renderBookmarkButton(table, row, titleText) {
+    const isFav = isRowFavorited(table.name, row.rowId);
+    return `
+        <button type="button" class="acu-bookmark-btn ${isFav ? 'bookmarked' : ''}"
+                data-sheet-key="${escapeAttr(table.key)}"
+                data-tname="${escapeAttr(table.name)}"
+                data-rowid="${escapeAttr(row.rowId)}"
+                data-title="${escapeAttr(titleText || '未命名')}"
+                title="${isFav ? '取消收藏' : '加入收藏夹'}">
+            <i class="fa-${isFav ? 'solid' : 'regular'} fa-star"></i>
+        </button>
+    `;
+}
+
 function renderMultiSelectBox(table, row, state) {
     if (!state.isMultiSelectMode) return '';
     const deleteKey = `${table.key}::${row.rowId}`;
@@ -279,7 +301,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 const hVal = normalizeCellValue(row.cells[headlineCol]).trim();
                 if (hVal && hVal !== 'auto_merged') {
                     const hlCls = isCellHighlighted(table, row, headlineCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    headlineHtml = `<div class="acu-cell acu-spec-tl-headline ${hlCls}" ${buildCellAttrs(table, row, headlineCol)}>${escapeHtml(hVal)}</div>`;
+                    headlineHtml = `<div class="acu-cell acu-spec-tl-headline ${hlCls}" ${buildCellAttrs(table, row, headlineCol)}>${escapeHtmlWithLineBreaks(hVal)}</div>`;
                 }
             }
 
@@ -310,7 +332,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 const qVal = normalizeCellValue(row.cells[quoteCol]).trim();
                 if (qVal && qVal !== 'auto_merged' && qVal !== '无' && qVal !== '暂无') {
                     const hlCls = isCellHighlighted(table, row, quoteCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${escapeHtml(qVal)}</span></div>`;
+                    quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${escapeHtmlWithLineBreaks(qVal)}</span></div>`;
                 }
             }
 
@@ -324,7 +346,10 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                                 ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
                                 ${metaPills.join('')}
                             </div>
-                            ${renderMultiSelectBox(table, row, state)}
+                            <div style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
+                                ${renderBookmarkButton(table, row, (headlineCol > 0 && normalizeCellValue(row.cells[headlineCol]).trim()) || normalizeCellValue(row.cells[visibleCols[0] || 1]).trim() || `#${realIndex + 1}`)}
+                                ${renderMultiSelectBox(table, row, state)}
+                            </div>
                         </div>
                         ${headlineHtml}
                         <div class="acu-spec-tl-body">${bodyHtml || '<div class="acu-empty-hint">暂无记录</div>'}</div>
@@ -382,9 +407,13 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 <div class="acu-data-card acu-spec-task-card ${isDone ? 'is-done' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                     ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                     <div class="acu-card-header acu-spec-task-header">
-                        <i class="fa-solid ${isDone ? 'fa-circle-check' : 'fa-circle-dot'} acu-spec-task-icon ${isDone ? 'is-done' : ''}"></i>
+                        ${renderCustomIconSlotHtml(table.name, rawTitle, {
+                            sizeClass: 'sm',
+                            fallbackHtml: `<i class="fa-solid ${isDone ? 'fa-circle-check' : 'fa-circle-dot'} acu-spec-task-icon ${isDone ? 'is-done' : ''}"></i>`,
+                        })}
                         <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, titleCol)} title="${escapeAttr(rawTitle)}">${escapeHtml(rawTitle)}</span>
                         ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
+                        ${renderBookmarkButton(table, row, rawTitle)}
                         ${renderMultiSelectBox(table, row, state)}
                     </div>
                     ${badges.length > 0 ? `<div class="acu-spec-subbar">${badges.join('')}</div>` : ''}
@@ -431,7 +460,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 const introVal = normalizeCellValue(row.cells[introCol]).trim();
                 if (introVal && introVal !== 'auto_merged' && introVal !== '暂无' && introVal !== '无') {
                     const hlCls = isCellHighlighted(table, row, introCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, introCol)}>${escapeHtml(introVal)}</div>`;
+                    introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, introCol)}>${escapeHtmlWithLineBreaks(introVal)}</div>`;
                 }
             }
 
@@ -441,9 +470,13 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 <div class="acu-data-card acu-spec-char-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                     ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                     <div class="acu-card-header acu-spec-char-header">
-                        <span class="acu-spec-avatar">${escapeHtml(avatarChar)}</span>
+                        ${renderCustomIconSlotHtml(table.name, rawName, {
+                            sizeClass: 'avatar',
+                            fallbackHtml: `<span class="acu-spec-avatar">${escapeHtml(avatarChar)}</span>`,
+                        })}
                         <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
                         ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
+                        ${renderBookmarkButton(table, row, rawName)}
                         ${renderMultiSelectBox(table, row, state)}
                     </div>
                     ${metaPills.length > 0 ? `<div class="acu-spec-subbar">${metaPills.join('')}</div>` : ''}
@@ -486,9 +519,13 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 <div class="acu-data-card acu-spec-catalog-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                     ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                     <div class="acu-card-header acu-spec-catalog-header">
-                        <span class="acu-spec-catalog-icon"><i class="fa-solid ${escapeAttr(iconClass)}"></i></span>
+                        ${renderCustomIconSlotHtml(table.name, rawName, {
+                            sizeClass: 'sm',
+                            fallbackHtml: `<span class="acu-spec-catalog-icon"><i class="fa-solid ${escapeAttr(iconClass)}"></i></span>`,
+                        })}
                         <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(rawName)}</span>
                         ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
+                        ${renderBookmarkButton(table, row, rawName)}
                         ${renderMultiSelectBox(table, row, state)}
                     </div>
                     ${badgePills.length > 0 ? `<div class="acu-spec-subbar">${badgePills.join('')}</div>` : ''}

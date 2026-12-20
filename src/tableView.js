@@ -14,6 +14,8 @@ import {
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
 } from './diceCompat.js';
+import { isRowFavorited } from './favorites.js';
+import { renderCustomIconSlotHtml } from './iconPresets.js';
 import { extractOptionEntries } from './optionsPanel.js';
 import {
     getSpecializationDef,
@@ -21,7 +23,14 @@ import {
     resolveTableSpecialization,
 } from './specialize.js';
 import { getReverseOrderTables, getTableStyles } from './storage.js';
-import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
+import {
+    escapeAttr,
+    escapeHtml,
+    escapeHtmlWithLineBreaks,
+    getIconForTableName,
+    normalizeCellValue,
+    normalizeDisplayNewlines,
+} from './utils.js';
 
 function buildPageRange(currentPage, totalPages) {
     if (totalPages <= 7) {
@@ -82,16 +91,17 @@ function renderOptionTablePanelHtml(table, state, config) {
         ? sliced.map((item, idx) => {
             const displayIndex = startIdx + idx + 1;
             const hlCls = item.isChanged ? 'acu-highlight-changed' : '';
+            const normalizedOptText = normalizeDisplayNewlines(item.text);
             return `
                 <button type="button" class="acu-opt-btn acu-option-table-row ${hlCls}"
-                        data-opt-val="${escapeAttr(item.text)}"
+                        data-opt-val="${escapeAttr(normalizedOptText)}"
                         data-key="${escapeAttr(table.key)}"
                         data-tname="${attrTableName}"
                         data-row="${item.dataRowIdx}"
                         data-col="${item.colIdx}"
                         title="${escapeAttr(item.header)}">
                     <span class="acu-option-table-index">#${displayIndex}</span>
-                    <span class="acu-option-table-text">${escapeHtml(item.text)}</span>
+                    <span class="acu-option-table-text">${escapeHtmlWithLineBreaks(item.text)}</span>
                 </button>
             `;
         }).join('')
@@ -356,6 +366,7 @@ export function renderTablePanelHtml(table, state, config) {
             const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
             const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
             const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
+            const isBookmarked = isRowFavorited(tableName, row.rowId);
             const selfContext = { tableName, dataRowIdx: realIndex };
 
             const bodyCols = table.visibleColIndices.filter(cIdx => {
@@ -379,7 +390,8 @@ export function renderTablePanelHtml(table, state, config) {
                     hideInvalid: true,
                 });
                 if (!rendered.shouldRender) continue;
-                const isFullWidth = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || trimmed.includes('\n');
+                const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
+                const isFullWidth = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || hasBreak;
                 preparedBodyCells.push({ cIdx, trimmed, rendered, isFullWidth });
             }
 
@@ -430,6 +442,7 @@ export function renderTablePanelHtml(table, state, config) {
                     ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                     <div class="acu-card-header">
                         ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
+                        ${renderCustomIconSlotHtml(tableName, rawTitle, { sizeClass: 'sm' })}
                         <span class="acu-cell acu-editable-title ${isRowNew ? 'acu-highlight-changed' : ''}"
                               data-key="${escapeAttr(table.key)}"
                               data-tname="${attrTableName}"
@@ -437,6 +450,14 @@ export function renderTablePanelHtml(table, state, config) {
                               data-rowid="${escapeAttr(row.rowId)}"
                               data-col="${titleColIndex}"
                               title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(displayTitle)}</span>
+                        <button type="button" class="acu-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}"
+                                data-sheet-key="${escapeAttr(table.key)}"
+                                data-tname="${attrTableName}"
+                                data-rowid="${escapeAttr(row.rowId)}"
+                                data-title="${escapeAttr(rawTitle)}"
+                                title="${isBookmarked ? '取消收藏' : '加入收藏夹'}">
+                            <i class="fa-${isBookmarked ? 'solid' : 'regular'} fa-star"></i>
+                        </button>
                         ${state.isMultiSelectMode ? `
                             <input type="checkbox" class="acu-card-checkbox"
                                    data-delete-key="${escapeAttr(deleteKey)}"

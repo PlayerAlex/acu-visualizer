@@ -11,7 +11,13 @@
  */
 
 import { getSillyTavernUserName } from './host.js';
-import { escapeAttr, escapeHtml, normalizeCellValue } from './utils.js';
+import {
+    escapeAttr,
+    escapeHtml,
+    escapeHtmlWithLineBreaks,
+    normalizeCellValue,
+    normalizeDisplayNewlines,
+} from './utils.js';
 
 const INVALID_VALUES = new Set([
     '-', '--', '—', 'null', 'none', '无', '空', 'n/a', 'undefined', '/', 'nil',
@@ -218,7 +224,7 @@ export function lookupCharacterRef(charRefIndex, name, selfContext = null) {
 
 export function getDiceBadgeStyle(text, numericBadgeEnabled = false) {
     const str = String(text ?? '').trim();
-    if (!str) return '';
+    if (!str || str.includes('\n')) return '';
     if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
         return numericBadgeEnabled ? 'acu-badge-green' : '';
     }
@@ -281,7 +287,7 @@ function isLinkedCharacterHeader(headerName) {
  * 支持「人名:关系; 人名:关系」「与人名:关系」「人名(关系);人名(关系)」（兼容分号与换行分隔）
  */
 export function parseRelationshipString(str) {
-    const rawStr = String(str ?? '').trim();
+    const rawStr = normalizeDisplayNewlines(str).trim();
     if (!rawStr) return [];
     const results = [];
     const parts = rawStr.split(/[;；\n]+/);
@@ -355,7 +361,7 @@ function formatAttributeNumericValue(rawVal) {
  * 严格整段校验，绝不误吞普通句子或时间字段
  */
 export function parseAttributeString(str) {
-    const rawStr = String(str ?? '').trim();
+    const rawStr = normalizeDisplayNewlines(str).trim();
     if (!rawStr) return [];
 
     if (rawStr.startsWith('{') && rawStr.endsWith('}')) {
@@ -448,12 +454,12 @@ export function renderDiceCellContent({
     const numericBadgeOn = isDiceNumericBadgeEnabled(config);
     const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
     const headerName = formatDisplayHeader(rawHeader, diceCompat);
-    const rawText = normalizeCellValue(cell).trim();
+    const rawText = normalizeDisplayNewlines(normalizeCellValue(cell)).trim();
 
     if (!diceCompat) {
         return {
             headerName: rawHeader,
-            contentHtml: escapeHtml(rawText || '—'),
+            contentHtml: escapeHtmlWithLineBreaks(rawText || '—'),
             hideLabel: false,
             shouldRender: true,
             isRichBlock: false,
@@ -473,7 +479,7 @@ export function renderDiceCellContent({
     const isIdentity = isIdentityHeader(rawHeader) || isIdentityHeader(headerName);
     if (isIdentity) {
         const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
-        const safe = escapeHtml(displayStr);
+        const safe = escapeHtmlWithLineBreaks(displayStr);
         return {
             headerName,
             contentHtml: badgeStyle ? `<span class="acu-badge ${badgeStyle}">${safe}</span>` : safe,
@@ -573,8 +579,8 @@ export function renderDiceCellContent({
         }
     }
 
-    // 4. 通用短标签分号拆分（骰子前端 shortTags：分号分隔且每项 ≤ 6 字）
-    if (/[;；]/.test(displayStr) && !displayStr.includes('http')) {
+    // 4. 通用短标签分号拆分（骰子前端 shortTags：分号分隔且每项 ≤ 6 字，不含换行）
+    if (/[;；]/.test(displayStr) && !displayStr.includes('http') && !displayStr.includes('\n')) {
         const parts = displayStr
             .split(/[;；]/)
             .map(s => s.trim())
@@ -596,7 +602,7 @@ export function renderDiceCellContent({
         if (parts.length > 0) {
             return {
                 headerName,
-                contentHtml: escapeHtml(parts.join('; ')),
+                contentHtml: escapeHtmlWithLineBreaks(parts.join('; ')),
                 hideLabel: false,
                 shouldRender: true,
                 isRichBlock: false,
@@ -627,7 +633,7 @@ export function renderDiceCellContent({
 
     // 6. 普通短文本 / 状态小徽章（纯数值默认按普通文本显示，开启「数值绿色徽章」后切为绿色徽章）
     const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
-    const safeText = escapeHtml(displayStr);
+    const safeText = escapeHtmlWithLineBreaks(displayStr);
     return {
         headerName,
         contentHtml: badgeStyle ? `<span class="acu-badge ${badgeStyle}">${safeText}</span>` : safeText,

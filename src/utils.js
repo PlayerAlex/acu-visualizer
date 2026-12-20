@@ -21,6 +21,28 @@ export function escapeAttr(value) {
     return escapeHtml(value).replace(/`/g, '&#96;');
 }
 
+/**
+ * 将数据库单元格中常见的换行表示统一规范为真实换行符（仅用于展示，绝不改写库内原文）：
+ * 支持真实 \r\n / \r / \n、字面转义 \\r\\n / \\n / \\r、HTML <br> / <br/> / <br /> 及 Unicode 行分隔符
+ */
+export function normalizeDisplayNewlines(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/\r\n?/g, '\n')
+        .replace(/\\{1,2}r\\{1,2}n|\\{1,2}n|\\{1,2}r/g, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/[\u2028\u2029]/g, '\n');
+}
+
+/**
+ * XSS 安全转义并将所有换行统一渲染为 <br>（不含残余 \n，避免在 pre-wrap 容器中双倍空行）
+ */
+export function escapeHtmlWithLineBreaks(value) {
+    const normalized = normalizeDisplayNewlines(value);
+    if (!normalized) return '';
+    return escapeHtml(normalized).replace(/\n/g, '<br>');
+}
+
 export function normalizeCellValue(cell) {
     if (cell === null || cell === undefined) return '';
     return String(cell);

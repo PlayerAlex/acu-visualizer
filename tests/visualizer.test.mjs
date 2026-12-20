@@ -17,10 +17,14 @@ import {
 import {
     escapeAttr,
     escapeHtml,
+    escapeHtmlWithLineBreaks,
     getIconForTableName,
     normalizeCellValue,
+    normalizeDisplayNewlines,
 } from '../src/utils.js';
 import {
+    STYLE_IDS,
+    applyDatabaseToastMute,
     buildCssVarsObject,
     buildDatabaseThemeCss,
     buildMainStylesText,
@@ -28,6 +32,64 @@ import {
     resolveEffectiveDbThemeId,
     syncDatabaseNoticeBubble,
 } from '../src/styles.js';
+import {
+    buildIconPackExportData,
+    clearIconPresetCacheForTests,
+    collectIconPresetCandidates,
+    deleteIconPreset,
+    getIconPresetEntry,
+    importIconPackData,
+    renderCustomIconSlotHtml,
+    saveUrlIconPreset,
+    validateLocalIconFile,
+} from '../src/iconPresets.js';
+import {
+    applyActiveRegexPresetToDatabase,
+    clearRegexPresetCacheForTests,
+    convertTavernRegexToRule,
+    createRegexPreset,
+    deleteRegexPreset,
+    getActiveRegexPreset,
+    getAllRegexPresets,
+    importTavernRegexPayload,
+    resetDefaultRegexPreset,
+} from '../src/tableRegex.js';
+import {
+    addTagToFavorite,
+    clearFavoritesCacheForTests,
+    createGlobalFavoriteTag,
+    deleteGlobalFavoriteTag,
+    getAllFavoriteTags,
+    getAllFavorites,
+    isRowFavorited,
+    removeTagFromFavorite,
+    renameGlobalFavoriteTag,
+    renderFavoritesPanelHtml,
+    toggleFavoriteRow,
+} from '../src/favorites.js';
+import {
+    collectDetailedChanges,
+    renderChangesPanelHtml,
+    revertSingleChange,
+} from '../src/changesPanel.js';
+import {
+    readLiveVariablesSnapshot,
+    renderVariablesPanelHtml,
+} from '../src/variablesPanel.js';
+import {
+    clearDebugLogs,
+    collectRuntimeDiagnostics,
+    getDebugLogs,
+    pushDebugLog,
+} from '../src/debugTools.js';
+import {
+    applyConfigProfile,
+    deleteConfigProfile,
+    exportFullConfigBackup,
+    getSavedConfigProfiles,
+    importFullConfigBackup,
+    saveCurrentAsProfile,
+} from '../src/configBackup.js';
 import {
     createDefaultSpecializationsClone,
     matchSpecializationByKeywords,
@@ -58,7 +120,10 @@ import {
     ROOT_CLASS,
     SCRIPT_VERSION,
     STORAGE_KEYS,
+    TAB_CHANGES,
     TAB_DASHBOARD,
+    TAB_FAVORITES,
+    TAB_VARIABLES,
     THEMES,
     THEME_VARS,
 } from '../src/constants.js';
@@ -989,6 +1054,7 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-info'), false, '单元格菜单应保持统一素雅配色，去除多色高亮');
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-warn'), false, '单元格菜单不应出现橙色锁定项');
     assert.ok(mainCss.includes('color: var(--acu-menu-text, var(--acu-text-main)) !important;'), '单元格菜单常规项颜色应带 !important 隔离外部污染');
+    assert.ok(mainCss.includes('@keyframes acuSubRowReveal') && mainCss.includes('.acu-setting-dependent-row .acu-setting-label::before'), '设置子条目应具有缩进左侧导引线与柔和显隐动效');
     assert.equal(mainCss.includes('@import url'), false);
 });
 
@@ -1101,6 +1167,13 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.ok(html.includes('id="cfg-actions-pos"') && html.includes('功能按钮位置'), '面板与交互应提供底部/顶部功能按钮位置切换');
         assert.ok(html.includes('id="cfg-collapse-style"') && html.includes('浮球'), '收起样式应支持长条/胶囊/浮球三种模式');
         assert.ok(html.includes('id="cfg-open-table-manager"') && html.includes('id="acu-table-manager-modal"'), '面板与交互应通过独立“表格管理 → 管理”按钮打开二级弹窗');
+        assert.ok(html.includes('id="cfg-open-icon-manager"') && html.includes('图标预设管理'), '外观样式应提供图标预设管理入口');
+        assert.ok(html.includes('id="cfg-open-regex-manager"') && html.includes('表格正则预设'), '数据与维护应提供表格正则预设管理入口');
+        assert.ok(html.includes('id="cfg-open-debug-console"') && html.includes('Debug控制台'), '数据与维护应提供 Debug控制台 入口');
+        assert.ok(html.includes('id="cfg-open-config-backup"') && html.includes('配置方案与备份'), '数据与维护应提供配置方案与备份入口');
+        assert.ok(html.includes('id="cfg-db-toast"') && html.includes('数据库弹窗'), '兼容选项应包含数据库弹窗启用/禁用开关');
+        assert.ok(html.indexOf('data-group="compat"') < html.indexOf('id="cfg-db-toast"'), '数据库弹窗开关应归入“兼容选项”分组内');
+        assert.ok(html.includes(`data-nav-key="${TAB_CHANGES}"`) && html.includes(`data-nav-key="${TAB_VARIABLES}"`) && html.includes(`data-nav-key="${TAB_FAVORITES}"`), '表格管理应统一纳管审核、变量、收藏夹系统面板');
         assert.ok(html.includes('id="cfg-open-specialize-manager"') && html.includes('id="acu-specialize-modal"'), '表格特化应独立为单独的二级管理弹窗');
         assert.ok(html.includes('id="acu-spec-rules-list"') && html.includes('id="acu-spec-overrides-list"'), '表格特化弹窗应包含内置关键词规则与按表指定特化');
         assert.ok(html.includes('id="cfg-open-nav-manager"') && html.includes('id="acu-nav-manager-modal"'), '面板与交互应通过独立“导航管理 → 管理”按钮打开二级弹窗');
@@ -1328,4 +1401,307 @@ test('端到端打包产物: IIFE 语法合法、可干净挂载、支持设置/
     assert.equal(registeredUpdateCbs.size, 0, '卸载后必须注销全部更新回调');
     assert.equal(registeredFillStartCbs.size, 0, '卸载后必须注销全部填表开始回调');
     assert.equal(createdStyles.size, 0, '卸载后必须清理全部注入样式');
+});
+
+test('换行渲染支持: 真实换行、字面 \\n / \\\\n / \\r\\n、<br> 均安全渲染为 <br> 且防 XSS', () => {
+    assert.equal(normalizeDisplayNewlines('第一行\\n第二行\\r\\n第三行'), '第一行\n第二行\n第三行');
+    assert.equal(normalizeDisplayNewlines('A\\\\nB<br>C<br/>D<BR />E\u2028F'), 'A\nB\nC\nD\nE\nF');
+
+    const safeBr = escapeHtmlWithLineBreaks('第1行\\n第2行<br><b>粗体</b><br onclick="alert(1)">');
+    assert.equal(safeBr, '第1行<br>第2行<br>&lt;b&gt;粗体&lt;/b&gt;&lt;br onclick=&quot;alert(1)&quot;&gt;', '应仅将合法换行符转为 <br>，绝不放行带属性标签或脚本');
+    assert.equal(safeBr.includes('\n'), false, '渲染后的 HTML 不含残余 \\n，避免 pre-wrap 下产生双倍空行');
+
+    // 兼容开启与关闭均正确换行，且多行短词不套胶囊徽章
+    const compatOn = renderDiceCellContent({
+        rawHeaderName: '日记正文',
+        cell: '清晨出门\\n午后下雨<br>夜晚归家',
+        config: { diceDisplayCompat: true },
+    });
+    assert.equal(compatOn.contentHtml, '清晨出门<br>午后下雨<br>夜晚归家');
+
+    const compatOff = renderDiceCellContent({
+        rawHeaderName: '日记正文',
+        cell: '行一\\n行二',
+        config: { diceDisplayCompat: false },
+    });
+    assert.equal(compatOff.contentHtml, '行一<br>行二');
+
+    assert.equal(getDiceBadgeStyle('早\n晚', false), '', '含换行的短文本不应强行塞入单行徽章');
+
+    // 多行字面 \n 人际关系与属性拆分
+    const rels = parseRelationshipString('周砚:挚友\\n何敏:同事<br>林川:同学');
+    assert.equal(rels.length, 3);
+    assert.equal(rels[2].name, '林川');
+    const attrs = parseAttributeString('力量:80\\n敏捷:70');
+    assert.deepEqual(attrs, [{ name: '力量', value: '80' }, { name: '敏捷', value: '70' }]);
+
+    // 选项按钮支持换行显示且用 span 包裹避免 flex 破坏 <br>
+    const optHtml = buildOptionsHtml(['选项甲\\n补充说明']);
+    assert.ok(optHtml.includes('<span class="acu-opt-btn-text">选项甲<br>补充说明</span>'));
+});
+
+test('图标预设管理: URL/本地校验、导入导出与卡片渲染槽位', async () => {
+    const map = new Map();
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: { head: null, body: {}, querySelector: () => null },
+        localStorage: {
+            getItem: k => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: k => map.delete(k),
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearIconPresetCacheForTests();
+
+    try {
+        assert.equal(saveUrlIconPreset('世界地图点', '白辞家', 'javascript:alert(1)').ok, false, '应拒绝非法协议 URL');
+        assert.equal(saveUrlIconPreset('世界地图点', '白辞家', 'https://example.com/a.svg').ok, false, '应拒绝 SVG URL');
+        assert.equal(saveUrlIconPreset('世界地图点', '白辞家', 'https://example.com/home.png').ok, true);
+        assert.equal(getIconPresetEntry('世界地图点', '白辞家')?.imageUrl, 'https://example.com/home.png');
+
+        assert.equal(validateLocalIconFile({ type: 'image/svg+xml', size: 100 }).ok, false, '应拒绝本地 SVG 文件');
+        assert.equal(validateLocalIconFile({ type: 'image/png', size: 1024 * 1024 + 1 }).ok, false, '应拒绝超过 1MB 的本地图标');
+        assert.equal(validateLocalIconFile({ type: 'image/png', size: 2048 }).ok, true);
+
+        const slotHtml = renderCustomIconSlotHtml('世界地图点', '白辞家', { sizeClass: 'sm' });
+        assert.ok(slotHtml.includes('acu-custom-icon-slot') && slotHtml.includes('https://example.com/home.png'));
+
+        const tables = {
+            '世界地图点': { key: 'sheet_map', name: '世界地图点', visibleColIndices: [1], rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '白辞家'] }] },
+        };
+        const cands = collectIconPresetCandidates(tables, ['世界地图点']);
+        assert.equal(cands.length, 1);
+        assert.equal(cands[0].name, '白辞家');
+
+        const exported = await buildIconPackExportData();
+        assert.equal(exported.entries.length, 1);
+        await deleteIconPreset('世界地图点', '白辞家');
+        assert.equal(getIconPresetEntry('世界地图点', '白辞家'), null);
+
+        const imported = await importIconPackData(exported);
+        assert.equal(imported.imported, 1);
+        assert.equal(getIconPresetEntry('世界地图点', '白辞家')?.imageUrl, 'https://example.com/home.png');
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearIconPresetCacheForTests();
+    }
+});
+
+test('表格正则预设: 默认 3 条规则、酒馆正则导入与严守表锁的增量应用', async () => {
+    const map = new Map();
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: { head: null, body: {}, querySelector: () => null },
+        localStorage: {
+            getItem: k => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: k => map.delete(k),
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearRegexPresetCacheForTests();
+
+    try {
+        const defPreset = getActiveRegexPreset();
+        assert.equal(defPreset.rules.length, 3, '默认正则预设应内置 3 条通用清理规则');
+
+        const created = createRegexPreset('自定义清理', defPreset.id);
+        assert.equal(created.ok, true);
+        assert.ok(created.preset.id);
+        assert.equal(getAllRegexPresets().length, 2);
+
+        const stConverted = convertTavernRegexToRule({
+            scriptName: '去掉多余空格',
+            findRegex: '/\\s{2,}/g',
+            replaceString: ' ',
+            disabled: false,
+        });
+        assert.equal(stConverted.pattern, '\\s{2,}');
+        assert.equal(stConverted.flags.global, true);
+        assert.equal(stConverted.flags.caseInsensitive, false);
+
+        const impRes = importTavernRegexPayload([{ scriptName: '测试酒馆正则', findRegex: '/（测试）/g', replaceString: '' }]);
+        assert.equal(impRes.imported, 1);
+
+        // 验证 lock-safe 增量更新：锁定单元格跳过，未锁定单元格走 updateCell，绝不调用 importTableAsJson
+        deleteRegexPreset(created.preset.id);
+        resetDefaultRegexPreset();
+        const raw = {
+            mate: { type: 'chatSheets', version: 2 },
+            sheet_memo: {
+                uid: 'sheet_memo',
+                name: '备忘录',
+                orderNo: 0,
+                content: [
+                    ['row_id', '事项', '说明'],
+                    ['1', '记录1', '她极其紧张地攥紧了衣角'],
+                    ['2', '记录2', '他彻底崩溃了'],
+                ],
+            },
+        };
+        const updateCalls = [];
+        const mockApi = {
+            exportTableAsJson: () => raw,
+            getTableLockState: () => ({ rows: [1], cols: [], cells: [] }),
+            updateCell: async opts => { updateCalls.push(opts); return true; },
+            importTableAsJson: async () => { throw new Error('正则应用绝不应调用 importTableAsJson'); },
+        };
+        const { tablesByName } = processJsonData(raw, mockApi);
+        const applyRes = await applyActiveRegexPresetToDatabase(mockApi, tablesByName);
+        assert.equal(applyRes.updated, 1, '仅未锁定的第 1 行应执行 updateCell');
+        assert.equal(applyRes.skippedLocked, 1, '已锁定的第 2 行应安全跳过');
+        assert.equal(updateCalls[0].value, '她紧张地攥紧了衣角');
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearRegexPresetCacheForTests();
+    }
+});
+
+test('收藏夹与标签 + 审核面板 + 变量面板 + Debug控制台 + 配置备份与数据库弹窗静音', async () => {
+    const map = new Map();
+    const styles = new Map();
+    const removedNodes = [];
+    const mockDoc = {
+        head: {
+            appendChild(el) { if (el.id) styles.set(el.id, el); return el; },
+        },
+        body: {},
+        createElement: tag => ({
+            tagName: tag.toUpperCase(),
+            id: '',
+            textContent: '',
+            remove() { if (this.id) styles.delete(this.id); },
+        }),
+        getElementById: id => styles.get(id) || null,
+        querySelector: () => null,
+        querySelectorAll: sel => (sel === '.acu-toast' ? [{ remove() { removedNodes.push('toast'); } }] : []),
+    };
+
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: mockDoc,
+        localStorage: {
+            getItem: k => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: k => map.delete(k),
+        },
+        Mvu: {
+            getMvuData: () => ({ stat_data: { $meta: { hidden: 1 }, 角色状态: { 体力: 85, 心情: '平静\\n微喜' } } }),
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+    clearFavoritesCacheForTests();
+    clearDebugLogs();
+
+    try {
+        // 1. 数据库弹窗静音
+        applyDatabaseToastMute({ dbToastEnabled: false });
+        assert.ok(styles.has(STYLE_IDS.DB_TOAST_MUTE), '禁用数据库弹窗应注入静音样式');
+        assert.equal(removedNodes.length, 1, '应清理当前已存在的数据库 toast');
+        applyDatabaseToastMute({ dbToastEnabled: true });
+        assert.equal(styles.has(STYLE_IDS.DB_TOAST_MUTE), false, '重新启用数据库弹窗后应移除静音样式');
+
+        // 2. 收藏夹与标签
+        const favToggle = toggleFavoriteRow({ sheetKey: 'sheet_a', tableName: '物品表', rowId: '1', title: '旧钥匙' });
+        assert.equal(favToggle.favorited, true);
+        assert.equal(isRowFavorited('物品表', '1'), true);
+        assert.equal(createGlobalFavoriteTag('主线线索'), true);
+        assert.equal(addTagToFavorite(favToggle.id, '主线线索'), true);
+        assert.equal(renameGlobalFavoriteTag('主线线索', '核心线索'), true);
+        assert.ok(getAllFavoriteTags().includes('核心线索'));
+
+        const favTables = {
+            '物品表': {
+                key: 'sheet_a',
+                name: '物品表',
+                headers: ['row_id', '物品名', '说明'],
+                visibleColIndices: [1, 2],
+                rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '旧钥匙', '生锈的铁钥匙\\n刻有数字7'] }],
+            },
+        };
+        const favHtml = renderFavoritesPanelHtml(favTables, { config: DEFAULT_CONFIG, activeTag: '核心线索' });
+        assert.ok(favHtml.includes('旧钥匙') && favHtml.includes('核心线索') && favHtml.includes('生锈的铁钥匙<br>刻有数字7'));
+        removeTagFromFavorite(favToggle.id, '核心线索');
+        deleteGlobalFavoriteTag('核心线索');
+        assert.equal(getAllFavorites().length, 1);
+
+        // 3. 变更审核与单项还原
+        const prevRaw = {
+            sheet_a: { name: '物品表', content: [['row_id', '物品名', '状态'], ['1', '旧钥匙', '背包中'], ['2', '火折子', '完好']] },
+        };
+        const currRaw = {
+            sheet_a: { name: '物品表', content: [['row_id', '物品名', '状态'], ['1', '旧钥匙', '已使用'], ['3', '地图', '新获得']] },
+        };
+        const changes = collectDetailedChanges(prevRaw, currRaw);
+        assert.equal(changes.length, 3, '应精确识别 1 修改 + 1 新增 + 1 删除');
+        const changesHtml = renderChangesPanelHtml(changes);
+        assert.ok(changesHtml.includes('背包中') && changesHtml.includes('已使用') && changesHtml.includes('火折子') && changesHtml.includes('地图'));
+
+        const modChange = changes.find(c => c.type === 'cell_modified');
+        const revertCalls = [];
+        const { tablesByKey } = processJsonData(currRaw);
+        const revRes = await revertSingleChange(
+            { updateCell: async opts => { revertCalls.push(opts); return true; } },
+            modChange,
+            tablesByKey
+        );
+        assert.equal(revRes.ok, true);
+        assert.equal(revertCalls[0].value, '背包中');
+
+        // 4. 变量面板（MVU 探测 + 仅数值筛选 + $meta 过滤 + 换行）
+        const varSnap = readLiveVariablesSnapshot();
+        assert.equal(varSnap.source, 'MVU');
+        const varHtmlAll = renderVariablesPanelHtml(varSnap, { numericOnly: false });
+        assert.ok(varHtmlAll.includes('角色状态') && varHtmlAll.includes('85') && varHtmlAll.includes('平静<br>微喜'));
+        assert.equal(varHtmlAll.includes('$meta'), false, '应过滤内部 $meta 键');
+        const varHtmlNum = renderVariablesPanelHtml(varSnap, { numericOnly: true });
+        assert.ok(varHtmlNum.includes('85'));
+        assert.equal(varHtmlNum.includes('微喜'), false, '仅数值模式应过滤纯文本变量');
+
+        // 5. Debug 控制台日志与诊断
+        pushDebugLog('info', '测试信息', 'detail');
+        pushDebugLog('error', '测试错误');
+        assert.equal(getDebugLogs().length, 2);
+        const diag = collectRuntimeDiagnostics(favTables);
+        assert.equal(diag.version, `V${SCRIPT_VERSION}`);
+        assert.equal(diag.tableCount, 1);
+
+        // 6. 配置方案与全量备份导入导出
+        map.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ theme: 'aurora' }));
+        const saveRes = saveCurrentAsProfile('夜航方案');
+        assert.equal(saveRes.ok, true);
+        assert.equal(getSavedConfigProfiles().length, 1);
+
+        const backup = exportFullConfigBackup();
+        backup.data.unknown_external_key = 'must_be_ignored';
+        map.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ theme: 'modern' }));
+        const restoreRes = importFullConfigBackup(backup);
+        assert.ok(restoreRes.restoredKeys >= 1);
+        assert.equal(restoreRes.ignoredKeys, 1, '导入备份时应忽略非本前端存储键');
+        assert.equal(JSON.parse(map.get(STORAGE_KEYS.UI_CONFIG)).theme, 'aurora');
+        assert.equal(map.has('unknown_external_key'), false);
+
+        const applyProfRes = applyConfigProfile(saveRes.profile.id);
+        assert.equal(applyProfRes.ok, true);
+        assert.equal(deleteConfigProfile(saveRes.profile.id), true);
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        clearFavoritesCacheForTests();
+        clearDebugLogs();
+    }
 });

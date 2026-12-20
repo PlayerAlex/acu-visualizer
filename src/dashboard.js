@@ -13,6 +13,7 @@ import {
     renderDiceCellContent,
 } from './diceCompat.js';
 import { getJQ } from './host.js';
+import { renderCustomIconSlotHtml } from './iconPresets.js';
 import { isTableOptionSpecialized } from './specialize.js';
 import { getDashConfig, getDashEmbCollapsed, saveDashEmbCollapsed } from './storage.js';
 import {
@@ -232,13 +233,17 @@ function renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm) {
         }
         const changed = isRowHighlighted(table, row, diffMap, config);
         const tooltip = subVal ? `${displayVal} · ${subVal}` : displayVal;
+        const customIconHtml = renderCustomIconSlotHtml(table.name, val, {
+            sizeClass: 'xs',
+            fallbackHtml: showIcon ? `<i class="fa-solid ${escapeAttr(iconClass)}"></i>` : '',
+        });
         itemsHtml.push(`
             <div class="acu-dash-capsule-item acu-dash-clickable acu-dash-preview-trigger ${changed ? 'acu-dash-item-changed' : ''}"
                  data-tname="${escapeAttr(table.name)}"
                  data-row="${row.dataRowIdx}"
                  data-col="${targetColIdx}"
                  title="${escapeAttr(tooltip)}">
-                ${showIcon ? `<i class="fa-solid ${escapeAttr(iconClass)}"></i>` : ''}
+                ${customIconHtml}
                 <span>${escapeHtml(displayVal)}</span>
             </div>
         `);
