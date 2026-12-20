@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.82 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.83 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.82';
+    const SCRIPT_VERSION = '14.83';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -8391,7 +8391,7 @@
                 top: auto !important;
                 left: 0 !important;
                 right: 0 !important;
-                max-height: min(82vh, calc(100dvh - 118px));
+                max-height: min(76vh, calc(100dvh - 170px));
                 height: auto;
                 background: var(--acu-bg-panel) !important;
                 border: 1px solid var(--acu-border) !important;
@@ -8757,6 +8757,12 @@
                 opacity: 0.65;
             }
 
+            ${R} .acu-spec-subbar,
+            ${R} .acu-spec-char-intro,
+            ${R} .acu-spec-progress-group {
+                flex: 0 0 auto !important;
+                flex-shrink: 0 !important;
+            }
             /* 空状态（骰子前端 .acu-empty-state） */
             .acu-wrapper${R} .acu-empty-state {
                 min-height: 140px;
@@ -8788,7 +8794,7 @@
                 border: 1px solid var(--acu-border) !important;
                 border-radius: 8px !important;
                 height: auto;
-                max-height: min(68vh, calc(100dvh - 190px));
+                max-height: min(62vh, calc(100dvh - 255px));
                 overflow: hidden;
                 display: flex !important;
                 flex-direction: column !important;
@@ -8888,7 +8894,7 @@
             /* 卡片内容区：List（单列）与 Grid（双列） */
             .acu-wrapper${R} .acu-card-body,
             .acu-preview-overlay${R} .acu-card-body {
-                padding: 6px 12px !important;
+                padding: 6px 12px 10px !important;
                 display: flex !important;
                 flex-direction: column !important;
                 gap: 0 !important;
@@ -8897,6 +8903,26 @@
                 min-height: 0 !important;
                 overflow-y: auto;
                 overscroll-behavior-y: contain;
+                scrollbar-width: thin !important;
+                scrollbar-color: var(--acu-scrollbar-thumb) transparent !important;
+            }
+            .acu-wrapper${R} .acu-card-body::-webkit-scrollbar,
+            .acu-preview-overlay${R} .acu-card-body::-webkit-scrollbar {
+                display: block !important;
+                width: 4px !important;
+            }
+            .acu-wrapper${R} .acu-card-body::-webkit-scrollbar-thumb,
+            .acu-preview-overlay${R} .acu-card-body::-webkit-scrollbar-thumb {
+                background: color-mix(in srgb, var(--acu-scrollbar-thumb) 75%, transparent) !important;
+                border-radius: 2px !important;
+            }
+            .acu-wrapper${R} .acu-card-body > *,
+            .acu-preview-overlay${R} .acu-card-body > * {
+                flex-shrink: 0 !important;
+            }
+            .acu-wrapper${R} .acu-card-body.view-list,
+            .acu-preview-overlay${R} .acu-card-body.view-list {
+                display: block !important;
             }
             .acu-wrapper${R} .acu-layout-vertical .acu-card-body {
                 overflow-y: visible !important;
@@ -8904,6 +8930,8 @@
             .acu-wrapper${R} .acu-card-body.view-list .acu-card-row,
             .acu-preview-overlay${R} .acu-card-body.view-list .acu-card-row {
                 display: block !important;
+                flex: 0 0 auto !important;
+                flex-shrink: 0 !important;
                 padding: 7px 2px !important;
                 border-bottom: 1px solid var(--acu-border) !important;
                 cursor: pointer;
@@ -8945,6 +8973,7 @@
             .acu-preview-overlay${R} .acu-card-body.view-grid {
                 display: grid !important;
                 grid-template-columns: 1fr 1fr !important;
+                align-content: start !important;
                 gap: 8px !important;
                 padding: 10px !important;
             }
@@ -20491,7 +20520,7 @@
                 .toggleClass('acu-manual-mode', Boolean(customH))
                 .css({
                     height: customH ? `${customH}px` : 'auto',
-                    maxHeight: customH ? 'min(86vh, calc(100dvh - 108px))' : 'min(82vh, calc(100dvh - 118px))',
+                    maxHeight: customH ? 'min(86vh, calc(100dvh - 108px))' : 'min(76vh, calc(100dvh - 170px))',
                 })
                 .addClass('visible');
             syncPanelDirection();

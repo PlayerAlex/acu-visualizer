@@ -787,7 +787,7 @@ export function createVisualizerApp() {
             .toggleClass('acu-manual-mode', Boolean(customH))
             .css({
                 height: customH ? `${customH}px` : 'auto',
-                maxHeight: customH ? 'min(86vh, calc(100dvh - 108px))' : 'min(82vh, calc(100dvh - 118px))',
+                maxHeight: customH ? 'min(86vh, calc(100dvh - 108px))' : 'min(76vh, calc(100dvh - 170px))',
             })
             .addClass('visible');
         syncPanelDirection();

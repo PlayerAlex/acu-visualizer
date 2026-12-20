@@ -2078,6 +2078,7 @@ test('V14.81 新增能力: 选项面板位置、仪表盘删除槽位/清空/拖
         const mainCss = buildMainStylesText();
         assert.ok(mainCss.includes('overflow-x: auto !important;') && mainCss.includes('.acu-desktop-only-section'), '窄屏设置顶栏应保留单行横滑样式，且在手机端自动隐藏仅电脑端设置组');
         assert.ok(mainCss.includes('display: contents !important;') && mainCss.includes('.acu-spec-arrange-grid'), '手机端应确保面板标题完整可见且特化网格单列防溢出');
+        assert.ok(mainCss.includes('flex-shrink: 0 !important;') && mainCss.includes('.acu-card-body.view-list'), '卡片内每一行必须禁止 flex-shrink 压缩，防止行内文字被纵向裁切');
         assert.ok(mainCss.includes('display: block !important;\n            height: 8px !important;'), '横向布局默认应显示可拖动的 8px 细横滚动条');
         assert.ok(mainCss.includes('@media (min-width: 769px)') && mainCss.includes('acu-hide-horizontal-scrollbar'), '兼容骰子前端导航应仅在电脑端 (>=769px) 生效，并支持隐藏横向滚动条');
         const desktopOnlyIdx = mainCss.indexOf('@media (min-width: 769px)');
