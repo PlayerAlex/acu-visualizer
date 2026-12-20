@@ -509,13 +509,13 @@ export function buildMainStylesText() {
         }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-actions-area {
             display: flex !important;
-            flex: 0 0 auto !important;
-            width: auto !important;
-            margin-left: auto !important;
+            flex: 0 0 100% !important;
+            width: 100% !important;
+            margin-left: 0 !important;
             margin-top: 0 !important;
             margin-bottom: 0 !important;
-            padding: 0 !important;
-            gap: 4px !important;
+            padding: 2px 0 0 0 !important;
+            gap: 5px !important;
             justify-content: flex-end !important;
             align-items: center !important;
             background: transparent !important;
@@ -529,8 +529,8 @@ export function buildMainStylesText() {
             height: 32px !important;
             padding: 0 !important;
             background: transparent !important;
-            border-color: transparent !important;
-            border-radius: 6px !important;
+            border: 1px solid var(--acu-border) !important;
+            border-radius: 7px !important;
             color: var(--acu-text-sub) !important;
             font-size: 14px !important;
             box-shadow: none !important;
@@ -538,7 +538,7 @@ export function buildMainStylesText() {
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn:hover {
             background: var(--acu-btn-hover) !important;
             color: var(--acu-text-main) !important;
-            border-color: transparent !important;
+            border-color: var(--acu-accent) !important;
             transform: translateY(-1px);
             box-shadow: none !important;
         }
@@ -568,8 +568,9 @@ export function buildMainStylesText() {
             max-width: 100%;
         }
         .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed) .acu-nav-actions-area {
-            grid-column: span 2 / -1 !important;
+            grid-column: 1 / -1 !important;
             justify-self: end !important;
+            width: auto !important;
             margin-left: 0 !important;
         }
 

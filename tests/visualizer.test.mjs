@@ -704,6 +704,7 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.equal(mainCss.includes('.acu-nav-dash-btn i'), false, '仪表盘导航按钮图标应与其他表格按钮保持完全一致的美化样式');
     assert.ok(mainCss.includes('.acu-nav-container.acu-actions-bottom-right:not(.collapsed)'), '应包含骰子前端式导航布局样式');
     assert.ok(mainCss.includes('flex-wrap: wrap !important') && mainCss.includes('width: fit-content !important'), '兼容骰子前端导航默认应采用骰子前端原版紧凑流式换行与 fit-content 按钮宽度');
+    assert.ok(mainCss.includes('flex: 0 0 100% !important') && mainCss.includes('justify-content: flex-end !important'), '操作按钮区应独立换行并靠右下角对齐');
     assert.ok(mainCss.includes('.acu-nav-container.acu-actions-bottom-right.acu-nav-aligned:not(.collapsed)'), '兼容骰子前端导航应支持切换等宽网格对齐变体');
     assert.ok(mainCss.includes('.acu-relation-container') && mainCss.includes('.acu-char-ref-link') && mainCss.includes('.acu-multi-attr-container'), '应包含骰子前端显示兼容样式');
     assert.equal(DEFAULT_CONFIG.actionsBottomRight, false, '兼容骰子前端导航默认关闭，开启后生效');
