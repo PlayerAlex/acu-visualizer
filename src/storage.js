@@ -315,6 +315,31 @@ export function setDbBubbleSynced(synced) {
  */
 const MAX_PERSISTED_SNAPSHOT_BYTES = 1800000;
 
+function countLocalSnapshotRows(raw) {
+    if (!raw || typeof raw !== 'object') return 0;
+    let total = 0;
+    for (const k of Object.keys(raw)) {
+        if (!k.startsWith('sheet_')) continue;
+        const content = raw[k]?.content;
+        if (Array.isArray(content) && content.length > 1) {
+            total += content.length - 1;
+        }
+    }
+    return total;
+}
+
+function getContextKeyAliases(contextKey) {
+    const key = String(contextKey || '');
+    if (!key || key === 'default') return [key];
+    const aliases = [key];
+    if (key.startsWith('st::')) {
+        aliases.push(`${key.slice(4)}::`);
+    } else if (key.endsWith('::')) {
+        aliases.push(`st::${key.slice(0, -2)}`);
+    }
+    return aliases;
+}
+
 function readPersistedSnapshotMap() {
     try {
         const raw = kvGetItem(STORAGE_KEYS.REVIEW_SNAPSHOT);
@@ -352,21 +377,40 @@ function persistSnapshotEntry(contextKey, clonedData) {
 
 export function loadContextSnapshot(contextKey) {
     if (!contextKey) return null;
-    if (snapshotByContext.has(contextKey)) {
-        return snapshotByContext.get(contextKey) || null;
+    const aliases = getContextKeyAliases(contextKey);
+    for (const k of aliases) {
+        if (snapshotByContext.has(k)) {
+            const memHit = snapshotByContext.get(k);
+            if (memHit && countLocalSnapshotRows(memHit) > 0) return memHit;
+            snapshotByContext.delete(k);
+        }
     }
     const persisted = readPersistedSnapshotMap();
-    const hit = persisted && persisted[contextKey];
-    if (hit && typeof hit === 'object') {
-        snapshotByContext.set(contextKey, hit);
-        return hit;
+    for (const k of aliases) {
+        const hit = persisted && persisted[k];
+        if (hit && typeof hit === 'object') {
+            if (countLocalSnapshotRows(hit) > 0) {
+                snapshotByContext.set(contextKey, hit);
+                return hit;
+            }
+            // 自愈清理旧版启动竞态落盘的 0 行空模板基线，防止刷新浏览器后整库误报全亮
+            try {
+                delete persisted[k];
+                kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(persisted));
+            } catch {
+                // ignore
+            }
+        }
     }
     return null;
 }
 
 export function saveContextSnapshot(contextKey, rawTableData) {
     if (!contextKey || !rawTableData) return;
+    // 绝不把 0 行空模板（数据库尚未完成首屏水合时的空结构）落盘为审核基线
+    if (countLocalSnapshotRows(rawTableData) <= 0) return;
     const cloned = deepClone(rawTableData);
+    cloned._acuSnapVer = 2;
     if (snapshotByContext.has(contextKey)) {
         snapshotByContext.delete(contextKey);
     }

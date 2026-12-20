@@ -35,7 +35,9 @@ import {
 } from './dashboard.js';
 import {
     computeDiffMap,
+    countSnapshotDataRows,
     crudService,
+    isLikelyPoisonedBaseline,
     isRowDeleteBlockedByLock,
     processJsonData,
     readHistoricalTableSnapshot,
@@ -94,7 +96,9 @@ import {
 } from './variablesPanel.js';
 import {
     getSillyTavernSettingsHandle,
+    getSyncedNamespaceSignature,
     invalidateAllCaches,
+    registerKeyWriteListener,
     syncLegacyLocalStorageToServer,
 } from './kvStore.js';
 import {
@@ -168,6 +172,8 @@ export function createVisualizerApp() {
         isCollapsed: getUiCollapsed(),
         floatingOverlayActive: false,
         isEditingOrder: false,
+        isResizingPanel: false,
+        pendingRenderAfterResize: false,
         isDashEditing: false,
         dashActiveTabs: {},
         dashSearchTerm: '',
@@ -205,6 +211,9 @@ export function createVisualizerApp() {
     let boundApi = null;
     let eventsBound = false;
     let suppressFloatingExpandClick = false;
+    let suppressOutsideClickUntil = 0;
+    let lastSyncedNamespaceSig = '';
+    let unbindKeyWriteSigListener = null;
     let resizeBoundWin = null;
     let resizeBoundViewport = null;
     let boundStEvents = null;
@@ -334,7 +343,7 @@ export function createVisualizerApp() {
         if (!force && state.fillCycleActive) return false;
         const api = getDB();
         const preSnapshot = readTableDataSnapshot(api);
-        if (!preSnapshot || !Object.keys(preSnapshot).some(k => k.startsWith('sheet_'))) return false;
+        if (!preSnapshot || countSnapshotDataRows(preSnapshot) <= 0) return false;
         saveContextSnapshot(state.contextKey, preSnapshot);
         pushDebugLog('info', `已记录审核基线快照 (${reason})`);
         return true;
@@ -377,6 +386,7 @@ export function createVisualizerApp() {
     const maybeRecoverBaselineFromHistory = (api, fallbackRaw) => {
         const ctxKey = state.contextKey;
         if (!ctxKey) return false;
+        if (countSnapshotDataRows(fallbackRaw) <= 0) return false;
         if (historyRecoveryPending.has(ctxKey)) return true;
         if (historyRecoveryAttempted.has(ctxKey)) return false;
         if (!api || typeof api.exportTableSnapshotsAtMessages !== 'function') return false;
@@ -389,11 +399,15 @@ export function createVisualizerApp() {
             .then(histSnap => {
                 if (state.disposed || state.contextKey !== ctxKey) return;
                 if (loadContextSnapshot(ctxKey)) return;
-                if (histSnap && Object.keys(histSnap).some(k => k.startsWith('sheet_'))) {
+                const liveRaw = countSnapshotDataRows(state.rawData) > 0 ? state.rawData : fallbackRaw;
+                const histValid = histSnap
+                    && countSnapshotDataRows(histSnap) > 0
+                    && !isLikelyPoisonedBaseline(histSnap, liveRaw, { checkAllSnapshots: true });
+                if (histValid) {
                     saveContextSnapshot(ctxKey, histSnap);
                     const nextDiffSig = `${state.dataRevision}::${getSnapshotRevision()}::${ctxKey}`;
-                    state.diffMap = computeDiffMap(histSnap, state.rawData);
-                    state.changesList = collectDetailedChanges(histSnap, state.rawData);
+                    state.diffMap = computeDiffMap(histSnap, liveRaw);
+                    state.changesList = collectDetailedChanges(histSnap, liveRaw);
                     state.diffSignature = nextDiffSig;
                     updateChangesNavBadge();
                     if (state.changesList.length > 0) {
@@ -402,13 +416,15 @@ export function createVisualizerApp() {
                             renderActiveTablePanelOnly();
                         }
                     }
-                } else if (fallbackRaw && Object.keys(fallbackRaw).some(k => k.startsWith('sheet_'))) {
-                    saveContextSnapshot(ctxKey, fallbackRaw);
+                } else if (liveRaw && countSnapshotDataRows(liveRaw) > 0) {
+                    // 历史层快照为空模板或跨度过大（整库误判新增）时，直接以当前已加载数据落盘为干净基线，避免刷新页面全表高亮
+                    saveContextSnapshot(ctxKey, liveRaw);
                 }
             })
             .catch(() => {
-                if (!state.disposed && state.contextKey === ctxKey && !loadContextSnapshot(ctxKey) && fallbackRaw) {
-                    saveContextSnapshot(ctxKey, fallbackRaw);
+                const liveRaw = countSnapshotDataRows(state.rawData) > 0 ? state.rawData : fallbackRaw;
+                if (!state.disposed && state.contextKey === ctxKey && !loadContextSnapshot(ctxKey) && countSnapshotDataRows(liveRaw) > 0) {
+                    saveContextSnapshot(ctxKey, liveRaw);
                 }
             })
             .finally(() => {
@@ -434,7 +450,14 @@ export function createVisualizerApp() {
             state.dataRevision++;
         }
 
-        if (state.rawData && !loadContextSnapshot(state.contextKey) && Object.keys(state.rawData).some(k => k.startsWith('sheet_'))) {
+        const currRowCount = countSnapshotDataRows(state.rawData);
+        let existingBaseline = loadContextSnapshot(state.contextKey);
+        if (currRowCount > 0 && existingBaseline && !state.fillCycleActive && isLikelyPoisonedBaseline(existingBaseline, state.rawData)) {
+            // 自愈旧版失真基线（如刷新首帧误存的空模板），立即重置为当前真实数据避免全表误高亮
+            saveContextSnapshot(state.contextKey, state.rawData);
+            existingBaseline = loadContextSnapshot(state.contextKey);
+        }
+        if (currRowCount > 0 && !existingBaseline) {
             const recovering = maybeRecoverBaselineFromHistory(api, state.rawData);
             if (!recovering) {
                 saveContextSnapshot(state.contextKey, state.rawData);
@@ -606,7 +629,7 @@ export function createVisualizerApp() {
     };
 
     const onViewportResize = rafThrottle(() => {
-        if (state.disposed) return;
+        if (state.disposed || state.isResizingPanel) return;
         syncViewportWrapperBounds();
         syncViewportOptionsBounds();
         syncPanelDirection();
@@ -682,6 +705,7 @@ export function createVisualizerApp() {
     };
 
     const syncPanelDirection = () => {
+        if (state.isResizingPanel) return;
         const $ = getJQ();
         if (!$) return;
         const $area = $('#acu-data-area');
@@ -717,6 +741,10 @@ export function createVisualizerApp() {
     };
 
     const renderActiveTablePanelOnly = () => {
+        if (state.isResizingPanel) {
+            state.pendingRenderAfterResize = true;
+            return;
+        }
         const $ = getJQ();
         if (!$) return;
         const activeTab = getActiveTabState();
@@ -761,6 +789,10 @@ export function createVisualizerApp() {
 
     const renderInterface = (forceRefresh = false) => {
         if (state.disposed) return;
+        if (state.isResizingPanel) {
+            state.pendingRenderAfterResize = true;
+            return;
+        }
         const $ = getJQ();
         if (!$) return;
 
@@ -1467,7 +1499,8 @@ export function createVisualizerApp() {
 
         // 点击面板外部自动收起悬浮数据窗
         $(doc).on(`click${EVENT_NS}`, e => {
-            if (state.isEditingOrder) return;
+            if (state.isEditingOrder || state.isResizingPanel) return;
+            if (Date.now() < suppressOutsideClickUntil) return;
             if (!$('#acu-data-area').hasClass('visible')) return;
             const $target = $(e.target);
             if ($target.closest(`.${ROOT_CLASS}, .acu-menu-backdrop`).length) return;
@@ -2232,13 +2265,16 @@ export function createVisualizerApp() {
 
             const $panel = $('#acu-data-area');
             const panelEl = $panel[0];
+            const offsetH = panelEl && typeof panelEl.offsetHeight === 'number' && panelEl.offsetHeight > 0
+                ? Math.round(panelEl.offsetHeight)
+                : 0;
             const rectH = panelEl && typeof panelEl.getBoundingClientRect === 'function'
                 ? Math.round(panelEl.getBoundingClientRect().height)
                 : 0;
             const reqH = parseInt($panel.attr('data-acu-requested-height'), 10);
-            const startHeight = rectH > 0
-                ? rectH
-                : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360));
+            const startHeight = offsetH > 0
+                ? offsetH
+                : (rectH > 0 ? rectH : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360)));
             const startY = pe.clientY;
             const isOpenDown = $panel.hasClass('acu-open-down');
             // 立即按当前滚动位置刷新真实可用上限，彻底消除页面滚动后遗留的旧 max-height 隐形卡墙
@@ -2251,6 +2287,19 @@ export function createVisualizerApp() {
             }
 
             const win = getHostWindow();
+            state.isResizingPanel = true;
+            state.pendingRenderAfterResize = false;
+            const docRootStyle = doc && doc.documentElement && doc.documentElement.style ? doc.documentElement.style : null;
+            const docBodyStyle = doc && doc.body && doc.body.style ? doc.body.style : null;
+            const prevOverscrollY = docRootStyle ? docRootStyle.overscrollBehaviorY : '';
+            const prevBodyUserSelect = docBodyStyle ? docBodyStyle.userSelect : '';
+            const prevBodyCursor = docBodyStyle ? docBodyStyle.cursor : '';
+            if (docRootStyle) docRootStyle.overscrollBehaviorY = 'none';
+            if (docBodyStyle) {
+                docBodyStyle.userSelect = 'none';
+                docBodyStyle.cursor = 'ns-resize';
+            }
+
             let currentH = startHeight;
             let pendingH = null;
             let moved = false;
@@ -2320,16 +2369,24 @@ export function createVisualizerApp() {
             const onEnd = upEv => {
                 if (ended) return;
                 const ue = upEv && (upEv.originalEvent || upEv);
-                if (typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
+                if (upEv && upEv.type !== 'blur' && typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
                 ended = true;
 
                 if (useNativeDocEvents) {
-                    doc.removeEventListener('pointermove', onMove);
-                    doc.removeEventListener('touchmove', onTouchMoveGuard);
-                    doc.removeEventListener('pointerup', onEnd);
-                    doc.removeEventListener('pointercancel', onEnd);
+                    doc.removeEventListener('pointermove', onMove, true);
+                    doc.removeEventListener('touchmove', onTouchMoveGuard, true);
+                    doc.removeEventListener('pointerup', onEnd, true);
+                    doc.removeEventListener('pointercancel', onEnd, true);
                 } else {
                     $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                }
+                if (win && typeof win.removeEventListener === 'function') {
+                    win.removeEventListener('blur', onEnd);
+                }
+                if (docRootStyle) docRootStyle.overscrollBehaviorY = prevOverscrollY;
+                if (docBodyStyle) {
+                    docBodyStyle.userSelect = prevBodyUserSelect;
+                    docBodyStyle.cursor = prevBodyCursor;
                 }
                 if (dragRaf && win && typeof win.cancelAnimationFrame === 'function') {
                     win.cancelAnimationFrame(dragRaf);
@@ -2348,6 +2405,7 @@ export function createVisualizerApp() {
 
                 if (moved) {
                     lastHeightControlTapTs = 0;
+                    suppressOutsideClickUntil = Date.now() + 260;
                     const committedH = Math.round(currentH || startHeight);
                     $panel.attr('data-acu-requested-height', String(committedH));
                     if (tName) {
@@ -2355,7 +2413,7 @@ export function createVisualizerApp() {
                         heights[tName] = committedH;
                         saveTableHeights(heights);
                     }
-                } else if (!upEv || upEv.type !== 'pointercancel') {
+                } else if (!upEv || (upEv.type !== 'pointercancel' && upEv.type !== 'blur')) {
                     // 触屏双点 ↕ 图标快速重置高度（移动端浏览器在 touch-action:none 下不派发 dblclick）
                     const now = Date.now();
                     if (lastHeightControlTapTs > 0 && (now - lastHeightControlTapTs) <= 340) {
@@ -2365,17 +2423,26 @@ export function createVisualizerApp() {
                         lastHeightControlTapTs = now;
                     }
                 }
+
+                state.isResizingPanel = false;
+                if (state.pendingRenderAfterResize && !state.disposed) {
+                    state.pendingRenderAfterResize = false;
+                    renderInterface(false);
+                }
             };
 
             if (useNativeDocEvents) {
-                doc.addEventListener('pointermove', onMove, { passive: false });
-                doc.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
-                doc.addEventListener('pointerup', onEnd, { passive: true });
-                doc.addEventListener('pointercancel', onEnd, { passive: true });
+                doc.addEventListener('pointermove', onMove, { capture: true, passive: false });
+                doc.addEventListener('touchmove', onTouchMoveGuard, { capture: true, passive: false });
+                doc.addEventListener('pointerup', onEnd, { capture: true, passive: true });
+                doc.addEventListener('pointercancel', onEnd, { capture: true, passive: true });
             } else {
                 $(doc)
                     .on(`pointermove${dragNs}`, onMove)
                     .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+            }
+            if (win && typeof win.addEventListener === 'function') {
+                win.addEventListener('blur', onEnd);
             }
         });
 
@@ -2827,6 +2894,10 @@ export function createVisualizerApp() {
             }
             boundStEvents = null;
         }
+        if (unbindKeyWriteSigListener) {
+            unbindKeyWriteSigListener();
+            unbindKeyWriteSigListener = null;
+        }
         if (boundChatEvents && boundChatEvents.eventSource && typeof boundChatEvents.eventSource.removeListener === 'function') {
             try {
                 for (const { eventName, handler } of boundChatEvents.bindings) {
@@ -2884,6 +2955,11 @@ export function createVisualizerApp() {
         }
 
         syncLegacyLocalStorageToServer();
+        lastSyncedNamespaceSig = getSyncedNamespaceSignature();
+        if (unbindKeyWriteSigListener) unbindKeyWriteSigListener();
+        unbindKeyWriteSigListener = registerKeyWriteListener(() => {
+            lastSyncedNamespaceSig = getSyncedNamespaceSignature();
+        });
         installMainStyles();
         applyConfigStyles(getConfig());
         startHeadStyleObserver();
@@ -2896,12 +2972,22 @@ export function createVisualizerApp() {
             if (targetEvents.length > 0) {
                 const onStSettingsSynced = () => {
                     if (state.disposed) return;
+                    const nextSig = getSyncedNamespaceSignature();
+                    // 严格比对本插件命名空间指纹：过滤本机保存回声与酒馆无关设置变更，绝不在拖拽中途误触发整页重建弹回
+                    if (nextSig === lastSyncedNamespaceSig) return;
+                    lastSyncedNamespaceSig = nextSig;
                     invalidateAllCaches({ keepSnapshots: true });
                     syncLegacyLocalStorageToServer();
                     const syncedCfg = getConfig();
                     applyConfigStyles(syncedCfg);
                     injectDatabaseStyles(syncedCfg);
-                    if (state.initialized) renderInterface(false);
+                    if (state.initialized) {
+                        if (state.isResizingPanel) {
+                            state.pendingRenderAfterResize = true;
+                        } else {
+                            renderInterface(false);
+                        }
+                    }
                 };
                 try {
                     for (const evName of targetEvents) {

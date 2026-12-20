@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.88 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.89 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.88';
+    const SCRIPT_VERSION = '14.89';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -1453,14 +1453,18 @@
                 const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
                 if (!chat || chat.length < 2) continue;
                 const lastIndex = chat.length - 1;
-                // 优先定位最新一条 AI 回复之前的一层；若末尾不是 AI 回复则取前一层
+                // 定位最新一条 AI 回复，并回溯到上一条 AI 回复（跳过纯用户消息层，避免取到未建表/空模板快照）
                 let targetAiIdx = lastIndex;
-                while (targetAiIdx > 0 && chat[targetAiIdx]?.is_user) {
+                while (targetAiIdx >= 0 && chat[targetAiIdx]?.is_user) {
                     targetAiIdx--;
                 }
-                const prevIndex = targetAiIdx > 0 ? targetAiIdx - 1 : lastIndex - 1;
-                if (prevIndex >= 0) {
-                    return { totalMessages: chat.length, lastIndex, prevIndex };
+                if (targetAiIdx <= 0) continue;
+                let prevAiIdx = targetAiIdx - 1;
+                while (prevAiIdx >= 0 && chat[prevAiIdx]?.is_user) {
+                    prevAiIdx--;
+                }
+                if (prevAiIdx >= 0) {
+                    return { totalMessages: chat.length, lastIndex, prevIndex: prevAiIdx };
                 }
             } catch {
                 // ignore
@@ -1681,7 +1685,6 @@
         STORAGE_KEYS.UI_CONFIG,
         STORAGE_KEYS.TABLE_ORDER,
         STORAGE_KEYS.ACTION_ORDER,
-        STORAGE_KEYS.TABLE_HEIGHTS,
         STORAGE_KEYS.REVERSE_TABLES,
         STORAGE_KEYS.HIDDEN_TABLES,
         STORAGE_KEYS.TABLE_STYLES,
@@ -1825,6 +1828,21 @@
         return isServerSettingsAvailable()
             ? '酒馆服务端设置 (跨端同步)'
             : '浏览器本地缓存 (localStorage)';
+    }
+
+    /**
+     * 读取当前酒馆服务端本插件命名空间的快照指纹，用于过滤本机自回声及无关酒馆 SETTINGS_UPDATED 事件
+     */
+    function getSyncedNamespaceSignature() {
+        const handle = getSillyTavernSettingsHandle();
+        if (!handle) return '';
+        const ns = handle.extensionSettings[EXTENSION_SETTINGS_NAMESPACE];
+        if (!ns || typeof ns !== 'object') return '';
+        try {
+            return JSON.stringify(ns);
+        } catch {
+            return '';
+        }
     }
 
     function triggerServerSave(handle, forceFlush = false) {
@@ -2126,7 +2144,7 @@
         batchDirtyHandle = null;
     }
 
-    Object.assign(exports, { EXTENSION_SETTINGS_NAMESPACE, SYNCED_STORAGE_KEY_SET, registerCacheInvalidator, registerKeyWriteListener, invalidateAllCaches, runKvBatch, getSillyTavernSettingsHandle, isServerSettingsAvailable, getStorageModeLabel, syncLegacyLocalStorageToServer, kvGetItem, kvSetItem, kvRemoveItem, getStorageTelemetry, kvClearAllFrontendKeys, resetKvStoreForTests });
+    Object.assign(exports, { EXTENSION_SETTINGS_NAMESPACE, SYNCED_STORAGE_KEY_SET, registerCacheInvalidator, registerKeyWriteListener, invalidateAllCaches, runKvBatch, getSillyTavernSettingsHandle, isServerSettingsAvailable, getStorageModeLabel, getSyncedNamespaceSignature, syncLegacyLocalStorageToServer, kvGetItem, kvSetItem, kvRemoveItem, getStorageTelemetry, kvClearAllFrontendKeys, resetKvStoreForTests });
   },
   './customThemes.js': function (exports, __require) {
     /**
@@ -3305,6 +3323,31 @@
      */
     const MAX_PERSISTED_SNAPSHOT_BYTES = 1800000;
 
+    function countLocalSnapshotRows(raw) {
+        if (!raw || typeof raw !== 'object') return 0;
+        let total = 0;
+        for (const k of Object.keys(raw)) {
+            if (!k.startsWith('sheet_')) continue;
+            const content = raw[k]?.content;
+            if (Array.isArray(content) && content.length > 1) {
+                total += content.length - 1;
+            }
+        }
+        return total;
+    }
+
+    function getContextKeyAliases(contextKey) {
+        const key = String(contextKey || '');
+        if (!key || key === 'default') return [key];
+        const aliases = [key];
+        if (key.startsWith('st::')) {
+            aliases.push(`${key.slice(4)}::`);
+        } else if (key.endsWith('::')) {
+            aliases.push(`st::${key.slice(0, -2)}`);
+        }
+        return aliases;
+    }
+
     function readPersistedSnapshotMap() {
         try {
             const raw = kvGetItem(STORAGE_KEYS.REVIEW_SNAPSHOT);
@@ -3342,21 +3385,40 @@
 
     function loadContextSnapshot(contextKey) {
         if (!contextKey) return null;
-        if (snapshotByContext.has(contextKey)) {
-            return snapshotByContext.get(contextKey) || null;
+        const aliases = getContextKeyAliases(contextKey);
+        for (const k of aliases) {
+            if (snapshotByContext.has(k)) {
+                const memHit = snapshotByContext.get(k);
+                if (memHit && countLocalSnapshotRows(memHit) > 0) return memHit;
+                snapshotByContext.delete(k);
+            }
         }
         const persisted = readPersistedSnapshotMap();
-        const hit = persisted && persisted[contextKey];
-        if (hit && typeof hit === 'object') {
-            snapshotByContext.set(contextKey, hit);
-            return hit;
+        for (const k of aliases) {
+            const hit = persisted && persisted[k];
+            if (hit && typeof hit === 'object') {
+                if (countLocalSnapshotRows(hit) > 0) {
+                    snapshotByContext.set(contextKey, hit);
+                    return hit;
+                }
+                // 自愈清理旧版启动竞态落盘的 0 行空模板基线，防止刷新浏览器后整库误报全亮
+                try {
+                    delete persisted[k];
+                    kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(persisted));
+                } catch {
+                    // ignore
+                }
+            }
         }
         return null;
     }
 
     function saveContextSnapshot(contextKey, rawTableData) {
         if (!contextKey || !rawTableData) return;
+        // 绝不把 0 行空模板（数据库尚未完成首屏水合时的空结构）落盘为审核基线
+        if (countLocalSnapshotRows(rawTableData) <= 0) return;
         const cloned = deepClone(rawTableData);
+        cloned._acuSnapVer = 2;
         if (snapshotByContext.has(contextKey)) {
             snapshotByContext.delete(contextKey);
         }
@@ -3719,6 +3781,55 @@
     }
 
     /**
+     * 统计快照中所有 sheet_* 表的有效数据行数（不含表头），用于杜绝把首屏未加载完的 0 行空模板误存为审核基线
+     */
+    function countSnapshotDataRows(raw) {
+        if (!raw || typeof raw !== 'object') return 0;
+        let total = 0;
+        for (const k of Object.keys(raw)) {
+            if (!k.startsWith('sheet_')) continue;
+            const content = raw[k]?.content;
+            if (Array.isArray(content) && content.length > 1) {
+                total += content.length - 1;
+            }
+        }
+        return total;
+    }
+
+    /**
+     * 检测基线快照是否属于失真/污染快照（如 0 行空模板，或刷新/跨层回溯导致的整库 ≥85% 行被误判为全新新增）
+     */
+    function isLikelyPoisonedBaseline(prevRaw, currentRaw, { checkAllSnapshots = false } = {}) {
+        if (!currentRaw || typeof currentRaw !== 'object') return false;
+        const currRows = countSnapshotDataRows(currentRaw);
+        if (currRows <= 0) return false;
+        if (!prevRaw || typeof prevRaw !== 'object') return false;
+
+        const prevRows = countSnapshotDataRows(prevRaw);
+        if (prevRows === 0) return true;
+
+        // 已经过 V14.89+ 校验落盘的基线除非显式检查（例如历史回溯结果），否则完全信任真实变更
+        if (!checkAllSnapshots && Number(prevRaw._acuSnapVer) >= 2) {
+            return false;
+        }
+
+        let nonEmptySheets = 0;
+        for (const k of Object.keys(currentRaw)) {
+            if (!k.startsWith('sheet_')) continue;
+            const content = currentRaw[k]?.content;
+            if (Array.isArray(content) && content.length > 1) nonEmptySheets++;
+        }
+        if (currRows < 5 || nonEmptySheets < 2) return false;
+
+        const diff = computeDiffMap(prevRaw, currentRaw);
+        let addedRows = 0;
+        for (const entry of diff) {
+            if (entry.includes('::row::')) addedRows++;
+        }
+        return (addedRows / currRows) >= 0.85;
+    }
+
+    /**
      * 基于稳定 row_id（而非易漂移的数组下标）计算前后两次快照的差异集合
      */
     function computeDiffMap(prevRaw, currentRaw) {
@@ -4008,7 +4119,7 @@
         },
     };
 
-    Object.assign(exports, { crudService, readTableDataSnapshot, readHistoricalTableSnapshot, computeHiddenColIndices, readSheetLockState, isRowLocked, isColLocked, isCellLocked, isRowDeleteBlockedByLock, processJsonData, computeDiffMap });
+    Object.assign(exports, { crudService, readTableDataSnapshot, readHistoricalTableSnapshot, computeHiddenColIndices, readSheetLockState, isRowLocked, isColLocked, isCellLocked, isRowDeleteBlockedByLock, processJsonData, countSnapshotDataRows, isLikelyPoisonedBaseline, computeDiffMap });
   },
   './diceCompat.js': function (exports, __require) {
     /**
@@ -21062,7 +21173,7 @@
     const { DEFAULT_ACTION_ORDER, EVENT_NS, INSTANCE_KEY, ROOT_CLASS, TAB_CHANGES, TAB_DASHBOARD, TAB_FAVORITES, TAB_VARIABLES, } = __require('./constants.js');
     const { applyAcceptedChangesToSnapshot, collectDetailedChanges, renderChangesPanelHtml, revertChangeBatch, showChangeCompareEditModal, } = __require('./changesPanel.js');
     const { clearAllDashboardSlots, deleteDashboardSlot, mountEmbeddedDashboard, renderDashboardHtml, setDashboardColumnMode, swapDashboardSlots, toggleEmbeddedDashboardCollapse, } = __require('./dashboard.js');
-    const { computeDiffMap, crudService, isRowDeleteBlockedByLock, processJsonData, readHistoricalTableSnapshot, readTableDataSnapshot, } = __require('./data.js');
+    const { computeDiffMap, countSnapshotDataRows, crudService, isLikelyPoisonedBaseline, isRowDeleteBlockedByLock, processJsonData, readHistoricalTableSnapshot, readTableDataSnapshot, } = __require('./data.js');
     const { pushDebugLog } = __require('./debugTools.js');
     const { isDiceCharPreviewEnabled } = __require('./diceCompat.js');
     const { addTagToFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, toggleBookmarkRow, toggleFavoriteRow, } = __require('./favorites.js');
@@ -21072,7 +21183,7 @@
     const { showAddRowModal, showCardEditModal, showCellContextMenu, showDashSlotModal, showQuickViewModal, showSettingsModal, showTagInputModal, } = __require('./modals.js');
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, syncViewportOptionsBounds, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
     const { readLiveVariablesSnapshot, renderVariablesPanelHtml, } = __require('./variablesPanel.js');
-    const { getSillyTavernSettingsHandle, invalidateAllCaches, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
+    const { getSillyTavernSettingsHandle, getSyncedNamespaceSignature, invalidateAllCaches, registerKeyWriteListener, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
     const { getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSnapshotRevision, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveConfig, saveContextSnapshot, saveDashConfig, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
     const { STYLE_IDS, applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, injectDatabaseStyles, installMainStyles, syncDatabaseNoticeBubble, uninstallAllStyles, } = __require('./styles.js');
     const { resolveSpecializedOptionTables } = __require('./specialize.js');
@@ -21106,6 +21217,8 @@
             isCollapsed: getUiCollapsed(),
             floatingOverlayActive: false,
             isEditingOrder: false,
+            isResizingPanel: false,
+            pendingRenderAfterResize: false,
             isDashEditing: false,
             dashActiveTabs: {},
             dashSearchTerm: '',
@@ -21143,6 +21256,9 @@
         let boundApi = null;
         let eventsBound = false;
         let suppressFloatingExpandClick = false;
+        let suppressOutsideClickUntil = 0;
+        let lastSyncedNamespaceSig = '';
+        let unbindKeyWriteSigListener = null;
         let resizeBoundWin = null;
         let resizeBoundViewport = null;
         let boundStEvents = null;
@@ -21272,7 +21388,7 @@
             if (!force && state.fillCycleActive) return false;
             const api = getDB();
             const preSnapshot = readTableDataSnapshot(api);
-            if (!preSnapshot || !Object.keys(preSnapshot).some(k => k.startsWith('sheet_'))) return false;
+            if (!preSnapshot || countSnapshotDataRows(preSnapshot) <= 0) return false;
             saveContextSnapshot(state.contextKey, preSnapshot);
             pushDebugLog('info', `已记录审核基线快照 (${reason})`);
             return true;
@@ -21315,6 +21431,7 @@
         const maybeRecoverBaselineFromHistory = (api, fallbackRaw) => {
             const ctxKey = state.contextKey;
             if (!ctxKey) return false;
+            if (countSnapshotDataRows(fallbackRaw) <= 0) return false;
             if (historyRecoveryPending.has(ctxKey)) return true;
             if (historyRecoveryAttempted.has(ctxKey)) return false;
             if (!api || typeof api.exportTableSnapshotsAtMessages !== 'function') return false;
@@ -21327,11 +21444,15 @@
                 .then(histSnap => {
                     if (state.disposed || state.contextKey !== ctxKey) return;
                     if (loadContextSnapshot(ctxKey)) return;
-                    if (histSnap && Object.keys(histSnap).some(k => k.startsWith('sheet_'))) {
+                    const liveRaw = countSnapshotDataRows(state.rawData) > 0 ? state.rawData : fallbackRaw;
+                    const histValid = histSnap
+                        && countSnapshotDataRows(histSnap) > 0
+                        && !isLikelyPoisonedBaseline(histSnap, liveRaw, { checkAllSnapshots: true });
+                    if (histValid) {
                         saveContextSnapshot(ctxKey, histSnap);
                         const nextDiffSig = `${state.dataRevision}::${getSnapshotRevision()}::${ctxKey}`;
-                        state.diffMap = computeDiffMap(histSnap, state.rawData);
-                        state.changesList = collectDetailedChanges(histSnap, state.rawData);
+                        state.diffMap = computeDiffMap(histSnap, liveRaw);
+                        state.changesList = collectDetailedChanges(histSnap, liveRaw);
                         state.diffSignature = nextDiffSig;
                         updateChangesNavBadge();
                         if (state.changesList.length > 0) {
@@ -21340,13 +21461,15 @@
                                 renderActiveTablePanelOnly();
                             }
                         }
-                    } else if (fallbackRaw && Object.keys(fallbackRaw).some(k => k.startsWith('sheet_'))) {
-                        saveContextSnapshot(ctxKey, fallbackRaw);
+                    } else if (liveRaw && countSnapshotDataRows(liveRaw) > 0) {
+                        // 历史层快照为空模板或跨度过大（整库误判新增）时，直接以当前已加载数据落盘为干净基线，避免刷新页面全表高亮
+                        saveContextSnapshot(ctxKey, liveRaw);
                     }
                 })
                 .catch(() => {
-                    if (!state.disposed && state.contextKey === ctxKey && !loadContextSnapshot(ctxKey) && fallbackRaw) {
-                        saveContextSnapshot(ctxKey, fallbackRaw);
+                    const liveRaw = countSnapshotDataRows(state.rawData) > 0 ? state.rawData : fallbackRaw;
+                    if (!state.disposed && state.contextKey === ctxKey && !loadContextSnapshot(ctxKey) && countSnapshotDataRows(liveRaw) > 0) {
+                        saveContextSnapshot(ctxKey, liveRaw);
                     }
                 })
                 .finally(() => {
@@ -21372,7 +21495,14 @@
                 state.dataRevision++;
             }
 
-            if (state.rawData && !loadContextSnapshot(state.contextKey) && Object.keys(state.rawData).some(k => k.startsWith('sheet_'))) {
+            const currRowCount = countSnapshotDataRows(state.rawData);
+            let existingBaseline = loadContextSnapshot(state.contextKey);
+            if (currRowCount > 0 && existingBaseline && !state.fillCycleActive && isLikelyPoisonedBaseline(existingBaseline, state.rawData)) {
+                // 自愈旧版失真基线（如刷新首帧误存的空模板），立即重置为当前真实数据避免全表误高亮
+                saveContextSnapshot(state.contextKey, state.rawData);
+                existingBaseline = loadContextSnapshot(state.contextKey);
+            }
+            if (currRowCount > 0 && !existingBaseline) {
                 const recovering = maybeRecoverBaselineFromHistory(api, state.rawData);
                 if (!recovering) {
                     saveContextSnapshot(state.contextKey, state.rawData);
@@ -21544,7 +21674,7 @@
         };
 
         const onViewportResize = rafThrottle(() => {
-            if (state.disposed) return;
+            if (state.disposed || state.isResizingPanel) return;
             syncViewportWrapperBounds();
             syncViewportOptionsBounds();
             syncPanelDirection();
@@ -21620,6 +21750,7 @@
         };
 
         const syncPanelDirection = () => {
+            if (state.isResizingPanel) return;
             const $ = getJQ();
             if (!$) return;
             const $area = $('#acu-data-area');
@@ -21655,6 +21786,10 @@
         };
 
         const renderActiveTablePanelOnly = () => {
+            if (state.isResizingPanel) {
+                state.pendingRenderAfterResize = true;
+                return;
+            }
             const $ = getJQ();
             if (!$) return;
             const activeTab = getActiveTabState();
@@ -21699,6 +21834,10 @@
 
         const renderInterface = (forceRefresh = false) => {
             if (state.disposed) return;
+            if (state.isResizingPanel) {
+                state.pendingRenderAfterResize = true;
+                return;
+            }
             const $ = getJQ();
             if (!$) return;
 
@@ -22405,7 +22544,8 @@
 
             // 点击面板外部自动收起悬浮数据窗
             $(doc).on(`click${EVENT_NS}`, e => {
-                if (state.isEditingOrder) return;
+                if (state.isEditingOrder || state.isResizingPanel) return;
+                if (Date.now() < suppressOutsideClickUntil) return;
                 if (!$('#acu-data-area').hasClass('visible')) return;
                 const $target = $(e.target);
                 if ($target.closest(`.${ROOT_CLASS}, .acu-menu-backdrop`).length) return;
@@ -23170,13 +23310,16 @@
 
                 const $panel = $('#acu-data-area');
                 const panelEl = $panel[0];
+                const offsetH = panelEl && typeof panelEl.offsetHeight === 'number' && panelEl.offsetHeight > 0
+                    ? Math.round(panelEl.offsetHeight)
+                    : 0;
                 const rectH = panelEl && typeof panelEl.getBoundingClientRect === 'function'
                     ? Math.round(panelEl.getBoundingClientRect().height)
                     : 0;
                 const reqH = parseInt($panel.attr('data-acu-requested-height'), 10);
-                const startHeight = rectH > 0
-                    ? rectH
-                    : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360));
+                const startHeight = offsetH > 0
+                    ? offsetH
+                    : (rectH > 0 ? rectH : (Number.isFinite(reqH) && reqH > 0 ? reqH : Math.round($panel.outerHeight() || $panel.height() || 360)));
                 const startY = pe.clientY;
                 const isOpenDown = $panel.hasClass('acu-open-down');
                 // 立即按当前滚动位置刷新真实可用上限，彻底消除页面滚动后遗留的旧 max-height 隐形卡墙
@@ -23189,6 +23332,19 @@
                 }
 
                 const win = getHostWindow();
+                state.isResizingPanel = true;
+                state.pendingRenderAfterResize = false;
+                const docRootStyle = doc && doc.documentElement && doc.documentElement.style ? doc.documentElement.style : null;
+                const docBodyStyle = doc && doc.body && doc.body.style ? doc.body.style : null;
+                const prevOverscrollY = docRootStyle ? docRootStyle.overscrollBehaviorY : '';
+                const prevBodyUserSelect = docBodyStyle ? docBodyStyle.userSelect : '';
+                const prevBodyCursor = docBodyStyle ? docBodyStyle.cursor : '';
+                if (docRootStyle) docRootStyle.overscrollBehaviorY = 'none';
+                if (docBodyStyle) {
+                    docBodyStyle.userSelect = 'none';
+                    docBodyStyle.cursor = 'ns-resize';
+                }
+
                 let currentH = startHeight;
                 let pendingH = null;
                 let moved = false;
@@ -23258,16 +23414,24 @@
                 const onEnd = upEv => {
                     if (ended) return;
                     const ue = upEv && (upEv.originalEvent || upEv);
-                    if (typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
+                    if (upEv && upEv.type !== 'blur' && typeof pointerId === 'number' && ue && typeof ue.pointerId === 'number' && ue.pointerId !== pointerId) return;
                     ended = true;
 
                     if (useNativeDocEvents) {
-                        doc.removeEventListener('pointermove', onMove);
-                        doc.removeEventListener('touchmove', onTouchMoveGuard);
-                        doc.removeEventListener('pointerup', onEnd);
-                        doc.removeEventListener('pointercancel', onEnd);
+                        doc.removeEventListener('pointermove', onMove, true);
+                        doc.removeEventListener('touchmove', onTouchMoveGuard, true);
+                        doc.removeEventListener('pointerup', onEnd, true);
+                        doc.removeEventListener('pointercancel', onEnd, true);
                     } else {
                         $(doc).off(`pointermove${dragNs} pointerup${dragNs} pointercancel${dragNs}`);
+                    }
+                    if (win && typeof win.removeEventListener === 'function') {
+                        win.removeEventListener('blur', onEnd);
+                    }
+                    if (docRootStyle) docRootStyle.overscrollBehaviorY = prevOverscrollY;
+                    if (docBodyStyle) {
+                        docBodyStyle.userSelect = prevBodyUserSelect;
+                        docBodyStyle.cursor = prevBodyCursor;
                     }
                     if (dragRaf && win && typeof win.cancelAnimationFrame === 'function') {
                         win.cancelAnimationFrame(dragRaf);
@@ -23286,6 +23450,7 @@
 
                     if (moved) {
                         lastHeightControlTapTs = 0;
+                        suppressOutsideClickUntil = Date.now() + 260;
                         const committedH = Math.round(currentH || startHeight);
                         $panel.attr('data-acu-requested-height', String(committedH));
                         if (tName) {
@@ -23293,7 +23458,7 @@
                             heights[tName] = committedH;
                             saveTableHeights(heights);
                         }
-                    } else if (!upEv || upEv.type !== 'pointercancel') {
+                    } else if (!upEv || (upEv.type !== 'pointercancel' && upEv.type !== 'blur')) {
                         // 触屏双点 ↕ 图标快速重置高度（移动端浏览器在 touch-action:none 下不派发 dblclick）
                         const now = Date.now();
                         if (lastHeightControlTapTs > 0 && (now - lastHeightControlTapTs) <= 340) {
@@ -23303,17 +23468,26 @@
                             lastHeightControlTapTs = now;
                         }
                     }
+
+                    state.isResizingPanel = false;
+                    if (state.pendingRenderAfterResize && !state.disposed) {
+                        state.pendingRenderAfterResize = false;
+                        renderInterface(false);
+                    }
                 };
 
                 if (useNativeDocEvents) {
-                    doc.addEventListener('pointermove', onMove, { passive: false });
-                    doc.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
-                    doc.addEventListener('pointerup', onEnd, { passive: true });
-                    doc.addEventListener('pointercancel', onEnd, { passive: true });
+                    doc.addEventListener('pointermove', onMove, { capture: true, passive: false });
+                    doc.addEventListener('touchmove', onTouchMoveGuard, { capture: true, passive: false });
+                    doc.addEventListener('pointerup', onEnd, { capture: true, passive: true });
+                    doc.addEventListener('pointercancel', onEnd, { capture: true, passive: true });
                 } else {
                     $(doc)
                         .on(`pointermove${dragNs}`, onMove)
                         .on(`pointerup${dragNs} pointercancel${dragNs}`, onEnd);
+                }
+                if (win && typeof win.addEventListener === 'function') {
+                    win.addEventListener('blur', onEnd);
                 }
             });
 
@@ -23765,6 +23939,10 @@
                 }
                 boundStEvents = null;
             }
+            if (unbindKeyWriteSigListener) {
+                unbindKeyWriteSigListener();
+                unbindKeyWriteSigListener = null;
+            }
             if (boundChatEvents && boundChatEvents.eventSource && typeof boundChatEvents.eventSource.removeListener === 'function') {
                 try {
                     for (const { eventName, handler } of boundChatEvents.bindings) {
@@ -23822,6 +24000,11 @@
             }
 
             syncLegacyLocalStorageToServer();
+            lastSyncedNamespaceSig = getSyncedNamespaceSignature();
+            if (unbindKeyWriteSigListener) unbindKeyWriteSigListener();
+            unbindKeyWriteSigListener = registerKeyWriteListener(() => {
+                lastSyncedNamespaceSig = getSyncedNamespaceSignature();
+            });
             installMainStyles();
             applyConfigStyles(getConfig());
             startHeadStyleObserver();
@@ -23834,12 +24017,22 @@
                 if (targetEvents.length > 0) {
                     const onStSettingsSynced = () => {
                         if (state.disposed) return;
+                        const nextSig = getSyncedNamespaceSignature();
+                        // 严格比对本插件命名空间指纹：过滤本机保存回声与酒馆无关设置变更，绝不在拖拽中途误触发整页重建弹回
+                        if (nextSig === lastSyncedNamespaceSig) return;
+                        lastSyncedNamespaceSig = nextSig;
                         invalidateAllCaches({ keepSnapshots: true });
                         syncLegacyLocalStorageToServer();
                         const syncedCfg = getConfig();
                         applyConfigStyles(syncedCfg);
                         injectDatabaseStyles(syncedCfg);
-                        if (state.initialized) renderInterface(false);
+                        if (state.initialized) {
+                            if (state.isResizingPanel) {
+                                state.pendingRenderAfterResize = true;
+                            } else {
+                                renderInterface(false);
+                            }
+                        }
                     };
                     try {
                         for (const evName of targetEvents) {

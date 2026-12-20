@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import {
     computeDiffMap,
     computeHiddenColIndices,
+    countSnapshotDataRows,
     crudService,
     isCellLocked,
+    isLikelyPoisonedBaseline,
     isRowDeleteBlockedByLock,
     isRowLocked,
     processJsonData,
@@ -43,6 +45,7 @@ import {
     SYNCED_STORAGE_KEY_SET,
     getStorageModeLabel,
     getStorageTelemetry,
+    getSyncedNamespaceSignature,
     invalidateAllCaches,
     isServerSettingsAvailable,
     kvGetItem,
@@ -175,6 +178,7 @@ import {
 } from '../src/storage.js';
 import {
     getHistoryContextKey,
+    getLatestHistoryFloorForBaseline,
     inspectDatabaseCapabilities,
     resetHostCacheForTests,
     resolveHost,
@@ -3144,6 +3148,286 @@ test('V14.87~V14.88 移动端骰子前端1:1参数对齐、零掉帧高度拖拽
         assert.ok(closeBtnHandler);
         closeBtnHandler.fn({ stopPropagation() {} });
         assert.equal(panelVisible, false, '点击关闭后应移除 visible 触发丝滑退场动画');
+
+        app.dispose();
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        invalidateAllCaches({ keepSnapshots: false });
+        resetKvStoreForTests();
+    }
+});
+
+test('V14.89 根治PC/移动端拖拽回弹（拦截SETTINGS_UPDATED自回声+拖拽渲染锁+设备本地高度）与刷新页面全表误高亮自愈', async () => {
+    // 1. TABLE_HEIGHTS 必须按设备本地存储（不进入跨端同步集合，拖动高度绝不触发酒馆 saveSettingsDebounced 回声）
+    assert.equal(SYNCED_STORAGE_KEY_SET.has(STORAGE_KEYS.TABLE_HEIGHTS), false, '面板高度与屏幕尺寸强相关，不应写入服务端跨端同步集合');
+
+    // 2. countSnapshotDataRows 与 isLikelyPoisonedBaseline 准确识别 0 行空模板与整库失真基线，绝不误杀正常小范围更新
+    const emptyTemplate = {
+        sheet_a: { uid: 'sheet_a', name: '主角信息表', orderNo: 0, content: [['row_id', '姓名']] },
+        sheet_b: { uid: 'sheet_b', name: '物品表', orderNo: 1, content: [['row_id', '物品']] },
+    };
+    const realData = {
+        sheet_a: {
+            uid: 'sheet_a',
+            name: '主角信息表',
+            orderNo: 0,
+            content: [['row_id', '姓名'], ['1', '白辞'], ['2', '希雅'], ['3', '晓兰']],
+        },
+        sheet_b: {
+            uid: 'sheet_b',
+            name: '物品表',
+            orderNo: 1,
+            content: [['row_id', '物品'], ['1', '怀表'], ['2', '手电筒'], ['3', '日记本']],
+        },
+    };
+    const validPrevV2 = {
+        _acuSnapVer: 2,
+        sheet_a: {
+            uid: 'sheet_a',
+            name: '主角信息表',
+            orderNo: 0,
+            content: [['row_id', '姓名'], ['1', '白辞'], ['2', '希雅']],
+        },
+        sheet_b: {
+            uid: 'sheet_b',
+            name: '物品表',
+            orderNo: 1,
+            content: [['row_id', '物品'], ['1', '怀表'], ['2', '手电筒'], ['3', '日记本']],
+        },
+    };
+    assert.equal(countSnapshotDataRows(emptyTemplate), 0);
+    assert.equal(countSnapshotDataRows(realData), 6);
+    assert.equal(isLikelyPoisonedBaseline(emptyTemplate, realData), true, '0 行空模板必须被识别为失真基线');
+    assert.equal(isLikelyPoisonedBaseline(validPrevV2, realData), false, '带 _acuSnapVer=2 的正常基线绝不应被误判为污染');
+
+    // 3. 运行时全链路验证：
+    //    (a) 刷新页面若 localStorage 残留旧版失真基线或首帧先读到 0 行空模板，数据加载后必须 0 处误高亮；
+    //    (b) getLatestHistoryFloorForBaseline 跳过用户消息层，精准指向前一条 AI 回复；
+    //    (c) PC/移动端向下拖拽 ↕ 期间，即便触发 SETTINGS_UPDATED / renderInterface 也绝不重建 DOM 弹回顶上，松手后平稳落位。
+    const prevWin = globalThis.window;
+    const lsStore = new Map();
+    const delegatedHandlers = [];
+    const nativeDocListeners = new Map();
+    const stListeners = new Map();
+    let wrapperHtmlCalls = 0;
+    let panelHeightCss = '520px';
+    let panelVisible = true;
+    let serverSaveCount = 0;
+
+    // 预先写入一个 V14.86~V14.88 遗留的 0 行空模板脏基线到 localStorage
+    lsStore.set(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify({
+        'chat_refresh::1::::': emptyTemplate,
+    }));
+
+    const extSettings = {};
+    const mockPanelDom = {
+        offsetHeight: 520,
+        style: {
+            setProperty() {},
+            removeProperty() {},
+            get height() { return panelHeightCss; },
+            set height(v) {
+                panelHeightCss = String(v);
+                const parsed = parseInt(v, 10);
+                if (Number.isFinite(parsed)) mockPanelDom.offsetHeight = parsed;
+            },
+        },
+        getBoundingClientRect: () => ({ height: mockPanelDom.offsetHeight, top: 60, bottom: 580, left: 0, right: 1024, width: 1024 }),
+    };
+
+    const makeJqObj = (sel, meta = {}) => {
+        const obj = {
+            length: meta.length ?? 1,
+            0: meta.el || (sel === '#acu-data-area' ? mockPanelDom : { style: { setProperty() {}, removeProperty() {} }, getBoundingClientRect: () => ({ top: 620, bottom: 720, left: 0, right: 1024, width: 1024, height: 100 }) }),
+            on(ev, a, b) {
+                if (typeof a === 'string' && typeof b === 'function') {
+                    delegatedHandlers.push({ target: sel, ev, sel: a, fn: b });
+                }
+                return obj;
+            },
+            off() { return obj; },
+            addClass(cls) {
+                if (sel === '#acu-data-area' && cls.includes('visible')) panelVisible = true;
+                return obj;
+            },
+            removeClass(cls) {
+                if (sel === '#acu-data-area' && cls.includes('visible')) panelVisible = false;
+                return obj;
+            },
+            toggleClass() { return obj; },
+            hasClass(cls) {
+                if (sel === '#acu-data-area' && cls === 'visible') return panelVisible;
+                return false;
+            },
+            attr(k, v) {
+                if (meta.attrs && v === undefined) return meta.attrs[k];
+                return v === undefined ? '' : obj;
+            },
+            removeAttr() { return obj; },
+            css(k, v) {
+                if (sel === '#acu-data-area' && k === 'height' && v !== undefined) mockPanelDom.style.height = v;
+                return obj;
+            },
+            html(val) {
+                if (val !== undefined && typeof sel === 'string' && sel.includes('.acu-wrapper')) {
+                    wrapperHtmlCalls++;
+                }
+                return obj;
+            },
+            find(childSel) {
+                if (childSel === '.acu-height-drag-handle') {
+                    return makeJqObj(childSel, { attrs: { 'data-table': '主角信息表' } });
+                }
+                return makeJqObj(childSel);
+            },
+            filter() { return obj; },
+            each() { return obj; },
+            not() { return makeJqObj('', { length: 0 }); },
+            last() { return obj; },
+            text() { return obj; },
+            closest() { return makeJqObj('', { length: 0 }); },
+            parent() { return makeJqObj('', { length: 0 }); },
+            append() { return obj; },
+            remove() { return obj; },
+            outerHeight() { return mockPanelDom.offsetHeight; },
+            height() { return mockPanelDom.offsetHeight; },
+            scrollTop() { return 0; },
+        };
+        return obj;
+    };
+
+    let currentExportPayload = emptyTemplate; // 模拟浏览器刷新首帧 80ms 时数据库尚未加载出真实行数据
+    const mockDoc = {
+        head: { appendChild() {} },
+        body: { appendChild() {}, style: { userSelect: '', cursor: '' } },
+        documentElement: { clientWidth: 1024, clientHeight: 800, style: { overscrollBehaviorY: '' } },
+        getElementById: () => null,
+        querySelector: () => null,
+        createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+        addEventListener(type, fn, opts) { nativeDocListeners.set(type, { fn, opts }); },
+        removeEventListener(type, fn) {
+            const cur = nativeDocListeners.get(type);
+            if (cur && cur.fn === fn) nativeDocListeners.delete(type);
+        },
+    };
+    const mockJQ = sel => {
+        if (sel && typeof sel === 'object' && sel.__isControl) {
+            return makeJqObj('.acu-height-control', { el: sel, attrs: { 'data-table': '主角信息表' } });
+        }
+        return makeJqObj(sel);
+    };
+    const mockWin = {
+        innerWidth: 1024,
+        innerHeight: 800,
+        document: mockDoc,
+        jQuery: mockJQ,
+        $: mockJQ,
+        toastr: { info() {}, success() {}, warning() {}, error() {} },
+        localStorage: {
+            getItem: k => (lsStore.has(k) ? lsStore.get(k) : null),
+            setItem: (k, v) => lsStore.set(k, String(v)),
+            removeItem: k => lsStore.delete(k),
+        },
+        SillyTavern: {
+            getContext: () => ({
+                chatId: 'chat_refresh',
+                characterId: '1',
+                groupId: '',
+                chat: [
+                    { is_user: false, mes: 'AI #0' },
+                    { is_user: true, mes: 'User #1' },
+                    { is_user: false, mes: 'AI #2' },
+                    { is_user: true, mes: 'User #3' },
+                    { is_user: false, mes: 'AI #4' },
+                ],
+                extensionSettings: extSettings,
+                saveSettingsDebounced: () => { serverSaveCount++; },
+                eventSource: {
+                    on(ev, fn) { stListeners.set(ev, fn); },
+                    removeListener(ev) { stListeners.delete(ev); },
+                },
+                eventTypes: { APP_READY: 'app_ready', SETTINGS_UPDATED: 'settings_updated' },
+            }),
+        },
+        AutoCardUpdaterAPI: {
+            exportTableAsJson: () => JSON.parse(JSON.stringify(currentExportPayload)),
+            getTableHistoryContext: () => ({ chatId: 'chat_refresh', characterId: '1', groupId: '', isolationKey: '' }),
+            // 模拟历史接口返回空模板（验证防误报回退保护）
+            exportTableSnapshotsAtMessages: async indices => ({ [indices[0]]: emptyTemplate }),
+            registerTableUpdateCallback: () => {},
+            unregisterTableUpdateCallback: () => {},
+            registerTableFillStartCallback: () => {},
+            unregisterTableFillStartCallback: () => {},
+        },
+        addEventListener() {},
+        removeEventListener() {},
+    };
+    mockWin.parent = mockWin;
+    mockWin.top = mockWin;
+
+    try {
+        globalThis.window = mockWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+
+        // 验证跳过用户消息 #3，定位到上一条 AI 消息 #2
+        const floor = getLatestHistoryFloorForBaseline();
+        assert.equal(floor?.prevIndex, 2, '回溯基线楼层应跳过纯用户消息层，精准定位到上一条 AI 回复');
+
+        // 模拟刷新浏览器启动：首帧 0 行空模板 → 不应写入脏基线；随后数据库水合出 realData → 历史为空模板则自动回退到干净基线，0 处误高亮！
+        const app = createVisualizerApp();
+        app.mount();
+        assert.equal(loadContextSnapshot('chat_refresh::1::::'), null, '首帧 0 行空模板绝不应落盘为审核基线，且旧脏基线应自动清除');
+
+        currentExportPayload = realData;
+        app.renderInterface(true);
+        await new Promise(r => setTimeout(r, 30));
+        assert.equal(app.state.changesList.length, 0, '刷新页面加载完成后，不应把全部表格误高亮为更新');
+        assert.equal(app.state.diffMap.size, 0, '刷新页面加载完成后 diffMap 应为 0');
+
+        // 验证 SETTINGS_UPDATED 无关/自回声事件绝不触发多余整页重绘
+        const rendersBeforeSettingsEcho = wrapperHtmlCalls;
+        const onSettings = stListeners.get('settings_updated');
+        assert.ok(onSettings);
+        onSettings();
+        assert.equal(wrapperHtmlCalls, rendersBeforeSettingsEcho, '本插件命名空间未变化时，SETTINGS_UPDATED 不应触发整页重绘');
+        assert.equal(typeof getSyncedNamespaceSignature(), 'string');
+
+        // 验证 PC 鼠标向下拖拽 ↕：拖拽期间即使外部强制触发 renderInterface / SETTINGS_UPDATED 也绝不中途弹回顶上
+        const heightDown = delegatedHandlers.find(h => h.ev.startsWith('pointerdown') && h.sel.includes('.acu-height-control'));
+        assert.ok(heightDown);
+        const controlDom = { __isControl: true, setPointerCapture() {}, releasePointerCapture() {} };
+        mockPanelDom.offsetHeight = 520;
+        panelHeightCss = '520px';
+
+        heightDown.fn.call(controlDom, {
+            preventDefault() {},
+            stopPropagation() {},
+            originalEvent: { pointerType: 'mouse', pointerId: 1, button: 0, clientY: 100 },
+        });
+        assert.equal(app.state.isResizingPanel, true);
+        assert.equal(nativeDocListeners.get('pointermove')?.opts?.capture, true, '应在 capture 捕获阶段追踪 pointermove 防止宿主拦截');
+        assert.equal(mockDoc.body.style.cursor, 'ns-resize');
+
+        // 向下拖动 180px：高度从 520px 降至 340px
+        nativeDocListeners.get('pointermove').fn({ preventDefault() {}, pointerId: 1, clientY: 280 });
+        assert.equal(panelHeightCss, '340px');
+
+        // 拖拽中途遭遇外部 renderInterface 调用：必须被 isResizingPanel 渲染锁推迟，绝不破坏当前拖拽 DOM 或弹回 520px！
+        const rendersDuringDrag = wrapperHtmlCalls;
+        app.renderInterface(false);
+        assert.equal(wrapperHtmlCalls, rendersDuringDrag, '拖拽过程中 renderInterface 必须推迟，绝不可中途重建 DOM 弹回顶上');
+        assert.equal(panelHeightCss, '340px');
+
+        // 松手落位：保存高度到本机 localStorage（0 次服务端保存）、释放锁、恢复光标并安全冲刷推迟的渲染
+        const savesBeforeRelease = serverSaveCount;
+        nativeDocListeners.get('pointerup').fn({ type: 'pointerup', pointerId: 1, clientY: 280 });
+        assert.equal(app.state.isResizingPanel, false);
+        assert.equal(mockDoc.body.style.cursor, '');
+        assert.equal(getTableHeights()['主角信息表'], 340);
+        assert.equal(serverSaveCount, savesBeforeRelease, '保存设备本地高度绝不应触发服务端 saveSettingsDebounced 回声');
+        assert.equal(wrapperHtmlCalls, rendersDuringDrag + 1, '松手保存完新高度后应安全冲刷拖拽期间推迟的渲染');
 
         app.dispose();
     } finally {

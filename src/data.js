@@ -317,6 +317,55 @@ export function processJsonData(rawJson, api = null) {
 }
 
 /**
+ * 统计快照中所有 sheet_* 表的有效数据行数（不含表头），用于杜绝把首屏未加载完的 0 行空模板误存为审核基线
+ */
+export function countSnapshotDataRows(raw) {
+    if (!raw || typeof raw !== 'object') return 0;
+    let total = 0;
+    for (const k of Object.keys(raw)) {
+        if (!k.startsWith('sheet_')) continue;
+        const content = raw[k]?.content;
+        if (Array.isArray(content) && content.length > 1) {
+            total += content.length - 1;
+        }
+    }
+    return total;
+}
+
+/**
+ * 检测基线快照是否属于失真/污染快照（如 0 行空模板，或刷新/跨层回溯导致的整库 ≥85% 行被误判为全新新增）
+ */
+export function isLikelyPoisonedBaseline(prevRaw, currentRaw, { checkAllSnapshots = false } = {}) {
+    if (!currentRaw || typeof currentRaw !== 'object') return false;
+    const currRows = countSnapshotDataRows(currentRaw);
+    if (currRows <= 0) return false;
+    if (!prevRaw || typeof prevRaw !== 'object') return false;
+
+    const prevRows = countSnapshotDataRows(prevRaw);
+    if (prevRows === 0) return true;
+
+    // 已经过 V14.89+ 校验落盘的基线除非显式检查（例如历史回溯结果），否则完全信任真实变更
+    if (!checkAllSnapshots && Number(prevRaw._acuSnapVer) >= 2) {
+        return false;
+    }
+
+    let nonEmptySheets = 0;
+    for (const k of Object.keys(currentRaw)) {
+        if (!k.startsWith('sheet_')) continue;
+        const content = currentRaw[k]?.content;
+        if (Array.isArray(content) && content.length > 1) nonEmptySheets++;
+    }
+    if (currRows < 5 || nonEmptySheets < 2) return false;
+
+    const diff = computeDiffMap(prevRaw, currentRaw);
+    let addedRows = 0;
+    for (const entry of diff) {
+        if (entry.includes('::row::')) addedRows++;
+    }
+    return (addedRows / currRows) >= 0.85;
+}
+
+/**
  * 基于稳定 row_id（而非易漂移的数组下标）计算前后两次快照的差异集合
  */
 export function computeDiffMap(prevRaw, currentRaw) {

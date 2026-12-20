@@ -217,14 +217,18 @@ export function getLatestHistoryFloorForBaseline() {
             const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
             if (!chat || chat.length < 2) continue;
             const lastIndex = chat.length - 1;
-            // 优先定位最新一条 AI 回复之前的一层；若末尾不是 AI 回复则取前一层
+            // 定位最新一条 AI 回复，并回溯到上一条 AI 回复（跳过纯用户消息层，避免取到未建表/空模板快照）
             let targetAiIdx = lastIndex;
-            while (targetAiIdx > 0 && chat[targetAiIdx]?.is_user) {
+            while (targetAiIdx >= 0 && chat[targetAiIdx]?.is_user) {
                 targetAiIdx--;
             }
-            const prevIndex = targetAiIdx > 0 ? targetAiIdx - 1 : lastIndex - 1;
-            if (prevIndex >= 0) {
-                return { totalMessages: chat.length, lastIndex, prevIndex };
+            if (targetAiIdx <= 0) continue;
+            let prevAiIdx = targetAiIdx - 1;
+            while (prevAiIdx >= 0 && chat[prevAiIdx]?.is_user) {
+                prevAiIdx--;
+            }
+            if (prevAiIdx >= 0) {
+                return { totalMessages: chat.length, lastIndex, prevIndex: prevAiIdx };
             }
         } catch {
             // ignore

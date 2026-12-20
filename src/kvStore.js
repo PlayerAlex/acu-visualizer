@@ -17,7 +17,6 @@ export const SYNCED_STORAGE_KEY_SET = new Set([
     STORAGE_KEYS.UI_CONFIG,
     STORAGE_KEYS.TABLE_ORDER,
     STORAGE_KEYS.ACTION_ORDER,
-    STORAGE_KEYS.TABLE_HEIGHTS,
     STORAGE_KEYS.REVERSE_TABLES,
     STORAGE_KEYS.HIDDEN_TABLES,
     STORAGE_KEYS.TABLE_STYLES,
@@ -161,6 +160,21 @@ export function getStorageModeLabel() {
     return isServerSettingsAvailable()
         ? '酒馆服务端设置 (跨端同步)'
         : '浏览器本地缓存 (localStorage)';
+}
+
+/**
+ * 读取当前酒馆服务端本插件命名空间的快照指纹，用于过滤本机自回声及无关酒馆 SETTINGS_UPDATED 事件
+ */
+export function getSyncedNamespaceSignature() {
+    const handle = getSillyTavernSettingsHandle();
+    if (!handle) return '';
+    const ns = handle.extensionSettings[EXTENSION_SETTINGS_NAMESPACE];
+    if (!ns || typeof ns !== 'object') return '';
+    try {
+        return JSON.stringify(ns);
+    } catch {
+        return '';
+    }
 }
 
 function triggerServerSave(handle, forceFlush = false) {
