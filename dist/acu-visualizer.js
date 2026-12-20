@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.34 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.40 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.34';
+    const SCRIPT_VERSION = '14.40';
     const CONFIG_VERSION = 5;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -63,7 +63,9 @@
         clickOptionToAutoSend: false,
         collapseStyle: 'bar',
         collapsePosition: 'center',
+        floatingCollapsePosition: null,
         frontendPosition: 'bottom',
+        actionsPosition: 'bottom',
         dashboardPosition: 'panel',
         actionsBottomRight: false,
         diceNavAligned: false,
@@ -1596,7 +1598,31 @@
         }
     }
 
-    Object.assign(exports, { clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsExpandedGroups, saveSettingsExpandedGroups, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, loadContextSnapshot, saveContextSnapshot });
+    /**
+     * 清空本可视化前端的全部本地缓存（仅清理 STORAGE_KEYS 及内存快照，绝不触碰酒馆或数据库数据）
+     */
+    function clearLocalFrontendCache() {
+        const store = getStorageBackend();
+        const keys = Object.values(STORAGE_KEYS);
+        let removedKeys = 0;
+        if (store) {
+            for (const key of keys) {
+                try {
+                    if (store.getItem(key) !== null) {
+                        store.removeItem(key);
+                        removedKeys++;
+                    }
+                } catch {
+                    // ignore
+                }
+            }
+        }
+        memCache.clear();
+        snapshotByContext.clear();
+        return { removedKeys };
+    }
+
+    Object.assign(exports, { clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsExpandedGroups, saveSettingsExpandedGroups, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, loadContextSnapshot, saveContextSnapshot, clearLocalFrontendCache });
   },
   './data.js': function (exports, __require) {
     /**
@@ -2991,6 +3017,20 @@
                 flex-direction: column !important;
                 contain: layout;
             }
+            .acu-wrapper${R}.acu-mode-viewport {
+                position: fixed !important;
+                margin: 0 !important;
+                z-index: 1000 !important;
+                contain: none;
+            }
+            .acu-wrapper${R}.acu-floating-collapsed {
+                position: fixed !important;
+                width: 48px !important;
+                height: 48px !important;
+                margin: 0 !important;
+                z-index: 31020 !important;
+                contain: none;
+            }
 
             /* ========== 导航栏与按钮网格（强隔离 SillyTavern 全局 button 样式） ========== */
             .acu-wrapper${R} .acu-nav-container {
@@ -3216,6 +3256,25 @@
                 margin-left: 0 !important;
             }
 
+            /* 功能按钮置于顶部（.acu-pos-top） */
+            .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-order-controls {
+                order: -10 !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-nav-actions-area {
+                order: -2 !important;
+                padding-top: 0 !important;
+                padding-bottom: 2px !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-nav-separator {
+                order: -1 !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-nav-tabs-area {
+                order: 0 !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-pos-top:not(.collapsed) .acu-nav-actions-area {
+                padding: 0 0 2px 0 !important;
+            }
+
             /* 收起态 */
             .acu-wrapper${R} .acu-nav-container.collapsed > *:not(.acu-collapsed-text) {
                 display: none !important;
@@ -3259,6 +3318,31 @@
             }
             .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-pill:hover .acu-collapsed-text {
                 color: var(--acu-accent);
+            }
+            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating {
+                width: 48px !important;
+                height: 48px !important;
+                padding: 0 !important;
+                border-radius: 50% !important;
+                box-shadow: 0 4px 16px var(--acu-shadow) !important;
+                cursor: grab !important;
+                touch-action: none;
+                user-select: none;
+            }
+            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text {
+                font-size: 16px;
+                color: var(--acu-text-main);
+            }
+            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text span {
+                display: none !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating:hover {
+                border-color: var(--acu-accent) !important;
+                transform: translateY(-1px) scale(1.03);
+            }
+            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating.acu-floating-dragging {
+                cursor: grabbing !important;
+                transform: scale(0.96);
             }
 
             /* 排序模式 */
@@ -5142,6 +5226,109 @@
                 border-color: var(--acu-accent) !important;
             }
 
+            /* 骰子风格紧凑管理按钮与二级管理弹窗 */
+            .acu-edit-overlay${R} button.acu-setting-action-btn {
+                width: auto !important;
+                min-width: 78px !important;
+                height: 30px !important;
+                margin: 0 !important;
+                padding: 0 12px !important;
+                border: 1px solid var(--acu-border) !important;
+                border-radius: 7px !important;
+                background: var(--acu-btn-bg) !important;
+                color: var(--acu-text-main) !important;
+                font-size: 12px !important;
+                font-weight: 600 !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                gap: 6px !important;
+                cursor: pointer !important;
+                box-shadow: none !important;
+                flex-shrink: 0 !important;
+                transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard), color var(--acu-motion-fast) var(--acu-ease-standard) !important;
+            }
+            .acu-edit-overlay${R} button.acu-setting-action-btn:hover {
+                background: var(--acu-btn-hover) !important;
+                border-color: var(--acu-accent) !important;
+            }
+            .acu-edit-overlay${R} .acu-setting-label i {
+                margin-right: 5px;
+                opacity: 0.85;
+                font-size: 12px;
+            }
+            .acu-edit-overlay${R} .acu-settings-manager-overlay {
+                position: fixed !important;
+                inset: 0 !important;
+                z-index: 31030 !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                padding: 16px !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-manager-overlay[hidden] {
+                display: none !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-manager-backdrop {
+                position: absolute !important;
+                inset: 0 !important;
+                background: rgba(0, 0, 0, 0.56) !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-manager-dialog {
+                position: relative !important;
+                z-index: 1 !important;
+                width: min(92vw, 390px) !important;
+                max-height: min(82vh, calc(100dvh - 40px)) !important;
+                background: var(--acu-dialog-bg, var(--acu-bg-panel)) !important;
+                color: var(--acu-text-main) !important;
+                border: 1px solid var(--acu-border) !important;
+                border-radius: 12px !important;
+                box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55) !important;
+                display: flex !important;
+                flex-direction: column !important;
+                overflow: hidden !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-manager-body {
+                flex: 1 1 auto !important;
+                overflow-y: auto !important;
+                padding: 12px 14px !important;
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 8px !important;
+                text-align: left !important;
+            }
+            .acu-edit-overlay${R} .acu-manager-list-tall {
+                max-height: min(52vh, 380px) !important;
+            }
+            .acu-edit-overlay${R} .acu-confirm-warning-box {
+                display: flex !important;
+                align-items: flex-start !important;
+                gap: 10px !important;
+                padding: 10px 12px !important;
+                border-radius: 8px !important;
+                background: var(--acu-error-bg, rgba(255, 107, 107, 0.14)) !important;
+                border: 1px solid color-mix(in srgb, var(--acu-error-text, #ff6b6b) 45%, var(--acu-border)) !important;
+                color: var(--acu-text-main) !important;
+                font-size: 12.5px !important;
+                line-height: 1.55 !important;
+                text-align: left !important;
+            }
+            .acu-edit-overlay${R} .acu-confirm-warning-box i {
+                color: var(--acu-error-text, #ff6b6b) !important;
+                font-size: 15px !important;
+                margin-top: 2px;
+                flex-shrink: 0;
+            }
+            .acu-edit-overlay${R} button.acu-dialog-btn.acu-btn-danger {
+                background: var(--acu-error-text, #e74c3c) !important;
+                color: #ffffff !important;
+                border-color: var(--acu-error-text, #e74c3c) !important;
+                font-weight: 600 !important;
+            }
+            .acu-edit-overlay${R} button.acu-dialog-btn.acu-btn-danger:hover {
+                filter: brightness(1.08);
+            }
+
             /* 单元格/整行/新增编辑表单 */
             .acu-edit-overlay${R} .acu-edit-body {
                 flex: 1 1 auto;
@@ -6417,7 +6604,7 @@
     const { crudService, isCellLocked, isRowDeleteBlockedByLock, isRowLocked, } = __require('./data.js');
     const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { getDB, getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
-    const { getActiveTabState, getConfig, getDashConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSettingsExpandedGroups, getTableStyles, saveActionOrder, saveConfig, saveDashConfig, saveHiddenTables, saveReverseOrderTables, saveSettingsExpandedGroups, saveTableOrder, saveTableStyles, } = __require('./storage.js');
+    const { clearLocalFrontendCache, getActiveTabState, getConfig, getDashConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSettingsExpandedGroups, getTableStyles, saveActionOrder, saveConfig, saveDashConfig, saveHiddenTables, saveReverseOrderTables, saveSettingsExpandedGroups, saveTableOrder, saveTableStyles, } = __require('./storage.js');
     const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
     const { autoMatchOptionTable, clamp, escapeAttr, escapeHtml, getIconForTableName, getOptionTableBinding, normalizeCellValue, } = __require('./utils.js');
 
@@ -7151,7 +7338,7 @@
         });
     }
 
-    function showSettingsModal(allTableNames, { tablesByName = null, onRender, onEnterSort, onResetOrder } = {}) {
+    function showSettingsModal(allTableNames, { tablesByName = null, onRender, onEnterSort, onResetOrder, onClearCache } = {}) {
         const $ = getJQ();
         if (!$) return;
         $('.acu-edit-overlay').remove();
@@ -7433,28 +7620,37 @@
                             <div class="acu-settings-group-title">
                                 <span class="acu-settings-group-title-main">
                                     <i class="fa-solid ${chevronOf('position')} acu-group-chevron"></i>
-                                    <i class="fa-solid fa-sliders"></i>
+                                    <i class="fa-solid fa-arrows-up-down-left-right"></i>
                                     <span>面板与交互</span>
                                 </span>
                             </div>
                             <div class="acu-settings-group-body">
                                 <div class="acu-setting-row">
-                                    <div class="acu-setting-info"><span class="acu-setting-label">导航挂载位置</span></div>
-                                    ${renderSegmented('cfg-frontend-pos', '导航挂载位置', [
-                                        { value: 'bottom', label: '聊天底部' },
-                                        { value: 'message', label: '最新消息' },
-                                    ], config.frontendPosition === 'message' ? 'message' : 'bottom')}
+                                    <div class="acu-setting-info"><span class="acu-setting-label">导航盘位置</span></div>
+                                    ${renderSegmented('cfg-frontend-pos', '导航盘位置', [
+                                        { value: 'bottom', label: '悬浮底部' },
+                                        { value: 'message', label: '跟随消息' },
+                                        { value: 'viewport', label: '固定底部' },
+                                    ], config.frontendPosition === 'message' ? 'message' : (config.frontendPosition === 'viewport' ? 'viewport' : 'bottom'))}
+                                </div>
+                                <div class="acu-setting-row">
+                                    <div class="acu-setting-info"><span class="acu-setting-label">功能按钮位置</span></div>
+                                    ${renderSegmented('cfg-actions-pos', '功能按钮位置', [
+                                        { value: 'bottom', label: '底部' },
+                                        { value: 'top', label: '顶部' },
+                                    ], config.actionsPosition === 'top' ? 'top' : 'bottom')}
                                 </div>
                                 <div class="acu-setting-row">
                                     <div class="acu-setting-info"><span class="acu-setting-label">收起样式</span></div>
                                     ${renderSegmented('cfg-collapse-style', '收起样式', [
                                         { value: 'bar', label: '长条' },
                                         { value: 'pill', label: '胶囊' },
-                                    ], config.collapseStyle === 'pill' ? 'pill' : 'bar')}
+                                        { value: 'floating', label: '浮球' },
+                                    ], config.collapseStyle === 'pill' ? 'pill' : (config.collapseStyle === 'floating' ? 'floating' : 'bar'))}
                                 </div>
                                 <div class="acu-setting-row acu-setting-dependent-row" id="row-collapse-pos" ${config.collapseStyle === 'pill' ? '' : 'hidden'}>
-                                    <div class="acu-setting-info"><span class="acu-setting-label">胶囊位置</span></div>
-                                    ${renderSegmented('cfg-collapse-pos', '胶囊位置', [
+                                    <div class="acu-setting-info"><span class="acu-setting-label">收起位置</span></div>
+                                    ${renderSegmented('cfg-collapse-pos', '收起位置', [
                                         { value: 'left', label: '靠左' },
                                         { value: 'center', label: '居中' },
                                         { value: 'right', label: '靠右' },
@@ -7462,69 +7658,33 @@
                                 </div>
                                 <div class="acu-setting-row">
                                     <div class="acu-setting-info">
-                                        <span class="acu-setting-label">独立选项面板</span>
+                                        <span class="acu-setting-label">选项面板</span>
                                     </div>
-                                    ${renderSegmented('cfg-show-option', '独立选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                                    ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
                                 </div>
                                 <div class="acu-setting-row acu-setting-dependent-row" id="row-auto-send" ${config.showOptionPanel ? '' : 'hidden'}>
                                     <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
                                     ${renderSegmented('cfg-auto-send', '点击选项后', [
-                                        { value: 'input', label: '填入输入框' },
                                         { value: 'send', label: '直接发送' },
+                                        { value: 'input', label: '填入输入框' },
                                     ], config.clickOptionToAutoSend ? 'send' : 'input')}
                                 </div>
-                            </div>
-                        </div>
-
-                        <!-- 4. 表格管理 -->
-                        <div class="acu-settings-group ${isExpanded('tables') ? '' : 'collapsed'}" data-group="tables">
-                            <div class="acu-settings-group-title">
-                                <span class="acu-settings-group-title-main">
-                                    <i class="fa-solid ${chevronOf('tables')} acu-group-chevron"></i>
-                                    <i class="fa-solid fa-table"></i>
-                                    <span>表格管理 (${safeTableNames.length + 1})</span>
-                                </span>
-                            </div>
-                            <div class="acu-settings-group-body">
                                 <div class="acu-setting-row">
-                                    <div class="acu-setting-info">
-                                        <span class="acu-setting-label">选项表特化</span>
-                                    </div>
-                                    <select id="cfg-option-table" class="acu-setting-select">
-                                        ${buildOptionTableSelectHtml()}
-                                    </select>
+                                    <div class="acu-setting-info"><span class="acu-setting-label">表格管理</span></div>
+                                    <button type="button" id="cfg-open-table-manager" class="acu-setting-action-btn">
+                                        <i class="fa-solid fa-cog"></i> 管理
+                                    </button>
                                 </div>
-                                <div class="acu-table-manager-list" id="acu-table-manager-list">
-                                    ${buildTableManagerHtml()}
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 5. 导航管理 -->
-                        <div class="acu-settings-group ${isExpanded('navigation') ? '' : 'collapsed'}" data-group="navigation">
-                            <div class="acu-settings-group-title">
-                                <span class="acu-settings-group-title-main">
-                                    <i class="fa-solid ${chevronOf('navigation')} acu-group-chevron"></i>
-                                    <i class="fa-solid fa-compass"></i>
-                                    <span>导航管理</span>
-                                </span>
-                            </div>
-                            <div class="acu-settings-group-body">
-                                <div class="acu-settings-subhead acu-settings-subhead-first">
-                                    <i class="fa-solid fa-grip-horizontal"></i>
-                                    <span>操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
-                                </div>
-                                <div class="acu-table-manager-list" id="acu-action-manager-list">
-                                    ${buildActionManagerHtml()}
-                                </div>
-                                <div class="acu-settings-actions-row">
-                                    <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
-                                    <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
+                                <div class="acu-setting-row">
+                                    <div class="acu-setting-info"><span class="acu-setting-label">导航管理</span></div>
+                                    <button type="button" id="cfg-open-nav-manager" class="acu-setting-action-btn">
+                                        <i class="fa-solid fa-cog"></i> 管理
+                                    </button>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- 6. 兼容选项 -->
+                        <!-- 4. 兼容选项 -->
                         <div class="acu-settings-group ${isExpanded('compat') ? '' : 'collapsed'}" data-group="compat">
                             <div class="acu-settings-group-title">
                                 <span class="acu-settings-group-title-main">
@@ -7554,6 +7714,105 @@
                                     ], config.diceNavAligned ? 'aligned' : 'compact')}
                                 </div>
                             </div>
+                        </div>
+
+                        <!-- 5. 数据与维护 -->
+                        <div class="acu-settings-group ${isExpanded('maintenance') ? '' : 'collapsed'}" data-group="maintenance">
+                            <div class="acu-settings-group-title">
+                                <span class="acu-settings-group-title-main">
+                                    <i class="fa-solid ${chevronOf('maintenance')} acu-group-chevron"></i>
+                                    <i class="fa-solid fa-screwdriver-wrench"></i>
+                                    <span>数据与维护</span>
+                                </span>
+                            </div>
+                            <div class="acu-settings-group-body">
+                                <div class="acu-setting-row">
+                                    <div class="acu-setting-info">
+                                        <span class="acu-setting-label"><i class="fa-solid fa-trash-can"></i> 清空本地缓存</span>
+                                    </div>
+                                    <button type="button" id="cfg-clear-local-cache" class="acu-setting-action-btn">
+                                        <i class="fa-solid fa-eraser"></i> 清空
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 二级弹窗：表格管理 -->
+                <div class="acu-settings-manager-overlay" id="acu-table-manager-modal" role="dialog" aria-modal="true" hidden>
+                    <div class="acu-settings-manager-backdrop" data-manager-close="true"></div>
+                    <div class="acu-settings-manager-dialog ${themeCls}">
+                        <div class="acu-settings-header">
+                            <div class="acu-settings-title">
+                                <span class="acu-settings-title-icon"><i class="fa-solid fa-table"></i></span>
+                                <span>表格管理 (${safeTableNames.length + 1})</span>
+                            </div>
+                            <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+                        <div class="acu-settings-manager-body">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">选项表特化</span>
+                                </div>
+                                <select id="cfg-option-table" class="acu-setting-select">
+                                    ${buildOptionTableSelectHtml()}
+                                </select>
+                            </div>
+                            <div class="acu-table-manager-list acu-manager-list-tall" id="acu-table-manager-list">
+                                ${buildTableManagerHtml()}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 二级弹窗：导航管理 -->
+                <div class="acu-settings-manager-overlay" id="acu-nav-manager-modal" role="dialog" aria-modal="true" hidden>
+                    <div class="acu-settings-manager-backdrop" data-manager-close="true"></div>
+                    <div class="acu-settings-manager-dialog ${themeCls}">
+                        <div class="acu-settings-header">
+                            <div class="acu-settings-title">
+                                <span class="acu-settings-title-icon"><i class="fa-solid fa-compass"></i></span>
+                                <span>导航管理</span>
+                            </div>
+                            <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+                        <div class="acu-settings-manager-body">
+                            <div class="acu-settings-subhead acu-settings-subhead-first">
+                                <i class="fa-solid fa-grip-horizontal"></i>
+                                <span>操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
+                            </div>
+                            <div class="acu-table-manager-list acu-manager-list-tall" id="acu-action-manager-list">
+                                ${buildActionManagerHtml()}
+                            </div>
+                            <div class="acu-settings-actions-row">
+                                <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
+                                <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 二级弹窗：清空本地缓存确认 -->
+                <div class="acu-settings-manager-overlay" id="acu-clear-cache-modal" role="dialog" aria-modal="true" hidden>
+                    <div class="acu-settings-manager-backdrop" data-manager-close="true"></div>
+                    <div class="acu-settings-manager-dialog acu-confirm-manager-dialog ${themeCls}">
+                        <div class="acu-settings-header">
+                            <div class="acu-settings-title">
+                                <span class="acu-settings-title-icon"><i class="fa-solid fa-trash-can"></i></span>
+                                <span>清空本地缓存</span>
+                            </div>
+                            <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+                        <div class="acu-settings-manager-body">
+                            <div class="acu-confirm-warning-box">
+                                <i class="fa-solid fa-triangle-exclamation"></i>
+                                <div>将清空本可视化前端的全部本地配置、排序、隐藏表、仪表盘卡槽与视图缓存并恢复默认设置（不会影响酒馆聊天或数据库内容）。</div>
+                            </div>
+                        </div>
+                        <div class="acu-dialog-btns">
+                            <button type="button" class="acu-dialog-btn" data-manager-close="true"><i class="fa-solid fa-times"></i> 取消</button>
+                            <button type="button" class="acu-dialog-btn acu-btn-danger" id="btn-confirm-clear-cache"><i class="fa-solid fa-eraser"></i> 确认清空</button>
                         </div>
                     </div>
                 </div>
@@ -7609,7 +7868,7 @@
             const newTheme = String($(this).val() || 'dark');
             const allThemes = THEMES.map(t => `acu-theme-${t.id}`).join(' ');
             $dialog.removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
-            $dialog.find('.acu-edit-dialog').removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
+            $dialog.find('.acu-edit-dialog, .acu-settings-manager-dialog').removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
             updateCfg({ theme: newTheme });
         });
         $dialog.find('#cfg-db-theme').on('change', function () {
@@ -7672,6 +7931,7 @@
 
         // 面板与交互控件
         bindSegmented('cfg-frontend-pos', val => updateCfg({ frontendPosition: val }, true));
+        bindSegmented('cfg-actions-pos', val => updateCfg({ actionsPosition: val }, true));
         bindSegmented('cfg-collapse-style', val => {
             $dialog.find('#row-collapse-pos').prop('hidden', val !== 'pill');
             updateCfg({ collapseStyle: val }, true);
@@ -7683,6 +7943,29 @@
             updateCfg({ showOptionPanel: enabled }, true);
         });
         bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
+
+        // 二级管理弹窗开关控制
+        const openSubModal = id => {
+            $dialog.find('.acu-settings-manager-overlay').prop('hidden', true);
+            if (id === 'acu-table-manager-modal') refreshTableManagerList();
+            if (id === 'acu-nav-manager-modal') refreshActionManagerList();
+            $dialog.find(`#${id}`).prop('hidden', false);
+        };
+        const closeSubModals = () => {
+            const $open = $dialog.find('.acu-settings-manager-overlay').filter((_, el) => !el.hidden);
+            if ($open.length) {
+                $open.prop('hidden', true);
+                return true;
+            }
+            return false;
+        };
+        $dialog.find('#cfg-open-table-manager').on('click', () => openSubModal('acu-table-manager-modal'));
+        $dialog.find('#cfg-open-nav-manager').on('click', () => openSubModal('acu-nav-manager-modal'));
+        $dialog.find('#cfg-clear-local-cache').on('click', () => openSubModal('acu-clear-cache-modal'));
+        $dialog.on('click', '[data-manager-close="true"]', e => {
+            e.stopPropagation();
+            closeSubModals();
+        });
 
         // 表格管理（仪表盘与全部数据表：选项表特化、显隐、正/倒序、单列/双列及上下排序）
         $dialog.find('#cfg-option-table').on('change', function () {
@@ -7782,8 +8065,18 @@
             $dialog.remove();
             if (onRender) onRender(false);
         };
-        unbindEsc = bindEscToClose(close);
+        unbindEsc = bindEscToClose(() => {
+            if (!closeSubModals()) close();
+        });
 
+        $dialog.find('#btn-confirm-clear-cache').on('click', () => {
+            const { removedKeys } = clearLocalFrontendCache();
+            unbindEsc();
+            $dialog.remove();
+            showToast('success', `本地缓存已清空（已清理 ${removedKeys} 项配置缓存）`);
+            if (onClearCache) onClearCache();
+            else if (onRender) onRender(true);
+        });
         $dialog.find('#btn-enter-sort').on('click', () => {
             unbindEsc();
             $dialog.remove();
@@ -7822,7 +8115,7 @@
     const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
     const { showAddRowModal, showCardEditModal, showCellContextMenu, showDashSlotModal, showQuickViewModal, showSettingsModal, } = __require('./modals.js');
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
-    const { getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveContextSnapshot, saveDashConfig, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
+    const { getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveConfig, saveContextSnapshot, saveDashConfig, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
     const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, installMainStyles, uninstallAllStyles, } = __require('./styles.js');
     const { renderTablePanelHtml } = __require('./tableView.js');
     const { debounce, escapeAttr, escapeHtml, getIconForTableName, rafThrottle, resolveOptionTables, } = __require('./utils.js');
@@ -7866,6 +8159,8 @@
         let fillWatchTicks = 0;
         let boundApi = null;
         let eventsBound = false;
+        let suppressFloatingExpandClick = false;
+        let resizeBoundWin = null;
 
         const getOrderedNavKeys = (regularNames, regularMap, config) => {
             const showDashInNav = Boolean(config.showDashboard && config.dashboardPosition === 'panel');
@@ -7998,8 +8293,88 @@
             state.diffMap = computeDiffMap(loadContextSnapshot(state.contextKey), state.rawData);
         };
 
+        const isFloatingCollapseActive = config =>
+            Boolean(state.isCollapsed && config.collapseStyle === 'floating');
+
+        const clampFloatingPos = pos => {
+            const hostWin = getHostWindow();
+            const doc = getHostDocument();
+            const vw = (hostWin && hostWin.innerWidth) || (doc && doc.documentElement && doc.documentElement.clientWidth) || 1024;
+            const vh = (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 768;
+            const size = 48;
+            const margin = 8;
+            const defLeft = Math.max(margin, vw - size - 18);
+            const defTop = Math.max(margin, vh - size - 96);
+            const rawLeft = pos && Number.isFinite(Number(pos.left)) ? Number(pos.left) : defLeft;
+            const rawTop = pos && Number.isFinite(Number(pos.top)) ? Number(pos.top) : defTop;
+            return {
+                left: Math.round(Math.min(Math.max(margin, rawLeft), Math.max(margin, vw - size - margin))),
+                top: Math.round(Math.min(Math.max(margin, rawTop), Math.max(margin, vh - size - margin))),
+            };
+        };
+
+        const syncViewportWrapperBounds = () => {
+            const $ = getJQ();
+            const hostWin = getHostWindow();
+            const doc = getHostDocument();
+            if (!$ || !doc) return;
+            const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+            if (!$wrapper.length) return;
+            const el = $wrapper[0];
+            if (!el || !el.style) return;
+
+            const config = getConfig();
+            if (isFloatingCollapseActive(config)) {
+                const pos = clampFloatingPos(config.floatingCollapsePosition);
+                el.style.setProperty('left', `${pos.left}px`, 'important');
+                el.style.setProperty('top', `${pos.top}px`, 'important');
+                el.style.removeProperty('bottom');
+                el.style.removeProperty('width');
+                return;
+            }
+
+            el.style.removeProperty('left');
+            el.style.removeProperty('top');
+            el.style.removeProperty('bottom');
+            el.style.removeProperty('width');
+
+            if (config.frontendPosition !== 'viewport') return;
+
+            const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
+            const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
+            const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
+            let left = 0;
+            let width = vw;
+            if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+                const r = anchorEl.getBoundingClientRect();
+                if (r.width > 120) {
+                    left = Math.max(0, Math.round(r.left));
+                    width = Math.max(260, Math.min(vw - left, Math.round(r.width)));
+                }
+            }
+            let bottomOffset = 10;
+            const sendForm = doc.querySelector('#send_form');
+            if (sendForm && typeof sendForm.getBoundingClientRect === 'function') {
+                const sr = sendForm.getBoundingClientRect();
+                if (sr.height > 10 && sr.top > vh * 0.45 && sr.top < vh) {
+                    bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(vh - sr.top + 8)));
+                }
+            }
+            el.style.setProperty('left', `${left}px`, 'important');
+            el.style.setProperty('width', `${width}px`, 'important');
+            el.style.setProperty('bottom', `${bottomOffset}px`, 'important');
+        };
+
+        const onViewportResize = rafThrottle(() => {
+            if (state.disposed) return;
+            syncViewportWrapperBounds();
+        });
+
         const getAnchorContainer = config => {
             const $ = getJQ();
+            if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+                return $('body');
+            }
             const $chat = $('#chat');
             if (config.frontendPosition === 'message') {
                 const $lastMes = $chat.find('.mes').last();
@@ -8017,6 +8392,10 @@
             const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
             if (!$wrapper.length) return;
             const config = getConfig();
+            if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+                syncViewportWrapperBounds();
+                return;
+            }
             const $anchor = getAnchorContainer(config);
             if (!$anchor.length) return;
 
@@ -8150,12 +8529,21 @@
 
                 const collapseStyle = config.collapseStyle || 'bar';
                 const collapsePos = config.collapsePosition || 'center';
+                const isFloatingCollapsed = isFloatingCollapseActive(config);
+                const isViewportMode = !isFloatingCollapsed && config.frontendPosition === 'viewport';
+                const posModeCls = isFloatingCollapsed
+                    ? 'acu-floating-collapsed'
+                    : (isViewportMode ? 'acu-mode-viewport' : '');
+                const actionsPosCls = config.actionsPosition === 'top' ? 'acu-pos-top' : '';
+                const collapsedTextHtml = collapseStyle === 'floating'
+                    ? '<div class="acu-collapsed-text" title="点击展开数据面板，拖动可移动位置"><i class="fa-solid fa-table"></i><span>展开数据面板</span></div>'
+                    : '<div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i><span>展开数据面板</span></div>';
 
                 const wrapperInnerHtml = `
                     <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
                         ${panelHtml}
                     </div>
-                    <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} ${config.actionsBottomRight && config.diceNavAligned ? 'acu-nav-aligned' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
+                    <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${actionsPosCls} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} ${config.actionsBottomRight && config.diceNavAligned ? 'acu-nav-aligned' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
                         ${orderControlsHtml}
                         <div class="acu-nav-tabs-area">
                             ${navTabBtns}
@@ -8164,7 +8552,7 @@
                         <div class="acu-nav-actions-area">
                             ${getActionButtonsHtml()}
                         </div>
-                        <div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i> 展开数据面板</div>
+                        ${collapsedTextHtml}
                     </div>
                 `;
 
@@ -8172,19 +8560,21 @@
                 $('.acu-wrapper').not(`.${ROOT_CLASS}`).remove();
 
                 let $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+                const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls}`.trim();
                 if ($wrapper.length) {
                     $wrapper
-                        .attr('class', `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass}`)
+                        .attr('class', wrapperClassStr)
                         .attr('style', cssVarsInline)
                         .html(wrapperInnerHtml);
                 } else {
-                    $wrapper = $(`<div class="acu-wrapper ${ROOT_CLASS} ${escapeAttr(themeClass)} ${layoutClass}" style="${escapeAttr(cssVarsInline)}">${wrapperInnerHtml}</div>`);
+                    $wrapper = $(`<div class="${escapeAttr(wrapperClassStr)}" style="${escapeAttr(cssVarsInline)}">${wrapperInnerHtml}</div>`);
                 }
 
                 const $anchor = getAnchorContainer(config);
                 if ($wrapper.parent()[0] !== $anchor[0]) {
                     $anchor.append($wrapper);
                 }
+                syncViewportWrapperBounds();
 
                 if (showDash && config.dashboardPosition === 'embedded') {
                     const dashContent = renderDashboardHtml(state.regularTables, {
@@ -8508,6 +8898,20 @@
                         renderInterface(false);
                     },
                     onResetOrder: () => renderInterface(false),
+                    onClearCache: () => {
+                        state.isCollapsed = false;
+                        state.isEditingOrder = false;
+                        state.isDashEditing = false;
+                        state.dashActiveTabs = {};
+                        state.dashSearchTerm = '';
+                        state.searchTerm = '';
+                        state.currentPage = 1;
+                        state.isMultiSelectMode = false;
+                        state.pendingDeletes.clear();
+                        state.diffMap.clear();
+                        applyConfigStyles(getConfig());
+                        renderInterface(true);
+                    },
                 });
             } catch (err) {
                 console.error('[ACU-FE] 打开前端设置失败:', err);
@@ -8549,13 +8953,67 @@
                 else switchTab(tableName);
             });
 
+            // 浮球收起态拖拽定位
+            $body.on(`pointerdown${EVENT_NS}`, `${rootSel}.acu-floating-collapsed .acu-nav-container.collapsed.acu-collapse-floating`, function (e) {
+                const pe = e.originalEvent || e;
+                if (!pe || typeof pe.clientX !== 'number' || typeof pe.clientY !== 'number') return;
+                if (pe.pointerType === 'mouse' && pe.button !== 0) return;
+
+                const navEl = this;
+                const $wrap = $(navEl).closest(rootSel);
+                const wrapEl = $wrap[0];
+                if (!wrapEl) return;
+
+                const startRect = typeof wrapEl.getBoundingClientRect === 'function'
+                    ? wrapEl.getBoundingClientRect()
+                    : { left: 0, top: 0 };
+                const startPos = clampFloatingPos({ left: startRect.left, top: startRect.top });
+                const startX = pe.clientX;
+                const startY = pe.clientY;
+                let latestPos = startPos;
+                let dragged = false;
+
+                e.preventDefault();
+                e.stopPropagation();
+                $(navEl).addClass('acu-floating-dragging');
+
+                const onMove = moveEv => {
+                    const m = moveEv.originalEvent || moveEv;
+                    const dx = m.clientX - startX;
+                    const dy = m.clientY - startY;
+                    if (!dragged && Math.hypot(dx, dy) >= 6) dragged = true;
+                    latestPos = clampFloatingPos({ left: startPos.left + dx, top: startPos.top + dy });
+                    wrapEl.style.setProperty('left', `${latestPos.left}px`, 'important');
+                    wrapEl.style.setProperty('top', `${latestPos.top}px`, 'important');
+                };
+                const onUp = () => {
+                    $(doc).off(`pointermove${EVENT_NS}_float pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`);
+                    $(navEl).removeClass('acu-floating-dragging');
+                    if (dragged) {
+                        suppressFloatingExpandClick = true;
+                        setTimeout(() => { suppressFloatingExpandClick = false; }, 240);
+                        saveConfig({ floatingCollapsePosition: latestPos });
+                    }
+                };
+                $(doc)
+                    .on(`pointermove${EVENT_NS}_float`, onMove)
+                    .on(`pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`, onUp);
+            });
+
             // 收起态点击展开
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-nav-container.collapsed`, function (e) {
                 e.stopPropagation();
+                if (suppressFloatingExpandClick) return;
                 state.isCollapsed = false;
                 saveUiCollapsed(false);
                 renderInterface(false);
             });
+
+            const hostWin = getHostWindow();
+            if (hostWin && typeof hostWin.addEventListener === 'function') {
+                resizeBoundWin = hostWin;
+                hostWin.addEventListener('resize', onViewportResize);
+            }
 
             // 底部动作按钮（全链路 try/catch 防静默失败）
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-btn`, async function (e) {
@@ -9097,6 +9555,12 @@
             debouncedSearchUpdate.cancel();
             debouncedDashSearchUpdate.cancel();
             onChatChildrenChanged.cancel();
+            onViewportResize.cancel();
+
+            if (resizeBoundWin && typeof resizeBoundWin.removeEventListener === 'function') {
+                resizeBoundWin.removeEventListener('resize', onViewportResize);
+                resizeBoundWin = null;
+            }
 
             if (chatObserver) {
                 chatObserver.disconnect();

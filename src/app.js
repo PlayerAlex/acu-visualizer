@@ -67,6 +67,7 @@ import {
     loadContextSnapshot,
     saveActionOrder,
     saveActiveTabState,
+    saveConfig,
     saveContextSnapshot,
     saveDashConfig,
     saveReverseOrderTables,
@@ -131,6 +132,8 @@ export function createVisualizerApp() {
     let fillWatchTicks = 0;
     let boundApi = null;
     let eventsBound = false;
+    let suppressFloatingExpandClick = false;
+    let resizeBoundWin = null;
 
     const getOrderedNavKeys = (regularNames, regularMap, config) => {
         const showDashInNav = Boolean(config.showDashboard && config.dashboardPosition === 'panel');
@@ -263,8 +266,88 @@ export function createVisualizerApp() {
         state.diffMap = computeDiffMap(loadContextSnapshot(state.contextKey), state.rawData);
     };
 
+    const isFloatingCollapseActive = config =>
+        Boolean(state.isCollapsed && config.collapseStyle === 'floating');
+
+    const clampFloatingPos = pos => {
+        const hostWin = getHostWindow();
+        const doc = getHostDocument();
+        const vw = (hostWin && hostWin.innerWidth) || (doc && doc.documentElement && doc.documentElement.clientWidth) || 1024;
+        const vh = (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 768;
+        const size = 48;
+        const margin = 8;
+        const defLeft = Math.max(margin, vw - size - 18);
+        const defTop = Math.max(margin, vh - size - 96);
+        const rawLeft = pos && Number.isFinite(Number(pos.left)) ? Number(pos.left) : defLeft;
+        const rawTop = pos && Number.isFinite(Number(pos.top)) ? Number(pos.top) : defTop;
+        return {
+            left: Math.round(Math.min(Math.max(margin, rawLeft), Math.max(margin, vw - size - margin))),
+            top: Math.round(Math.min(Math.max(margin, rawTop), Math.max(margin, vh - size - margin))),
+        };
+    };
+
+    const syncViewportWrapperBounds = () => {
+        const $ = getJQ();
+        const hostWin = getHostWindow();
+        const doc = getHostDocument();
+        if (!$ || !doc) return;
+        const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+        if (!$wrapper.length) return;
+        const el = $wrapper[0];
+        if (!el || !el.style) return;
+
+        const config = getConfig();
+        if (isFloatingCollapseActive(config)) {
+            const pos = clampFloatingPos(config.floatingCollapsePosition);
+            el.style.setProperty('left', `${pos.left}px`, 'important');
+            el.style.setProperty('top', `${pos.top}px`, 'important');
+            el.style.removeProperty('bottom');
+            el.style.removeProperty('width');
+            return;
+        }
+
+        el.style.removeProperty('left');
+        el.style.removeProperty('top');
+        el.style.removeProperty('bottom');
+        el.style.removeProperty('width');
+
+        if (config.frontendPosition !== 'viewport') return;
+
+        const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
+        const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
+        const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
+        let left = 0;
+        let width = vw;
+        if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+            const r = anchorEl.getBoundingClientRect();
+            if (r.width > 120) {
+                left = Math.max(0, Math.round(r.left));
+                width = Math.max(260, Math.min(vw - left, Math.round(r.width)));
+            }
+        }
+        let bottomOffset = 10;
+        const sendForm = doc.querySelector('#send_form');
+        if (sendForm && typeof sendForm.getBoundingClientRect === 'function') {
+            const sr = sendForm.getBoundingClientRect();
+            if (sr.height > 10 && sr.top > vh * 0.45 && sr.top < vh) {
+                bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(vh - sr.top + 8)));
+            }
+        }
+        el.style.setProperty('left', `${left}px`, 'important');
+        el.style.setProperty('width', `${width}px`, 'important');
+        el.style.setProperty('bottom', `${bottomOffset}px`, 'important');
+    };
+
+    const onViewportResize = rafThrottle(() => {
+        if (state.disposed) return;
+        syncViewportWrapperBounds();
+    });
+
     const getAnchorContainer = config => {
         const $ = getJQ();
+        if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+            return $('body');
+        }
         const $chat = $('#chat');
         if (config.frontendPosition === 'message') {
             const $lastMes = $chat.find('.mes').last();
@@ -282,6 +365,10 @@ export function createVisualizerApp() {
         const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
         if (!$wrapper.length) return;
         const config = getConfig();
+        if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+            syncViewportWrapperBounds();
+            return;
+        }
         const $anchor = getAnchorContainer(config);
         if (!$anchor.length) return;
 
@@ -415,12 +502,21 @@ export function createVisualizerApp() {
 
             const collapseStyle = config.collapseStyle || 'bar';
             const collapsePos = config.collapsePosition || 'center';
+            const isFloatingCollapsed = isFloatingCollapseActive(config);
+            const isViewportMode = !isFloatingCollapsed && config.frontendPosition === 'viewport';
+            const posModeCls = isFloatingCollapsed
+                ? 'acu-floating-collapsed'
+                : (isViewportMode ? 'acu-mode-viewport' : '');
+            const actionsPosCls = config.actionsPosition === 'top' ? 'acu-pos-top' : '';
+            const collapsedTextHtml = collapseStyle === 'floating'
+                ? '<div class="acu-collapsed-text" title="点击展开数据面板，拖动可移动位置"><i class="fa-solid fa-table"></i><span>展开数据面板</span></div>'
+                : '<div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i><span>展开数据面板</span></div>';
 
             const wrapperInnerHtml = `
                 <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
                     ${panelHtml}
                 </div>
-                <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} ${config.actionsBottomRight && config.diceNavAligned ? 'acu-nav-aligned' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
+                <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${actionsPosCls} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} ${config.actionsBottomRight && config.diceNavAligned ? 'acu-nav-aligned' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
                     ${orderControlsHtml}
                     <div class="acu-nav-tabs-area">
                         ${navTabBtns}
@@ -429,7 +525,7 @@ export function createVisualizerApp() {
                     <div class="acu-nav-actions-area">
                         ${getActionButtonsHtml()}
                     </div>
-                    <div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i> 展开数据面板</div>
+                    ${collapsedTextHtml}
                 </div>
             `;
 
@@ -437,19 +533,21 @@ export function createVisualizerApp() {
             $('.acu-wrapper').not(`.${ROOT_CLASS}`).remove();
 
             let $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+            const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls}`.trim();
             if ($wrapper.length) {
                 $wrapper
-                    .attr('class', `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass}`)
+                    .attr('class', wrapperClassStr)
                     .attr('style', cssVarsInline)
                     .html(wrapperInnerHtml);
             } else {
-                $wrapper = $(`<div class="acu-wrapper ${ROOT_CLASS} ${escapeAttr(themeClass)} ${layoutClass}" style="${escapeAttr(cssVarsInline)}">${wrapperInnerHtml}</div>`);
+                $wrapper = $(`<div class="${escapeAttr(wrapperClassStr)}" style="${escapeAttr(cssVarsInline)}">${wrapperInnerHtml}</div>`);
             }
 
             const $anchor = getAnchorContainer(config);
             if ($wrapper.parent()[0] !== $anchor[0]) {
                 $anchor.append($wrapper);
             }
+            syncViewportWrapperBounds();
 
             if (showDash && config.dashboardPosition === 'embedded') {
                 const dashContent = renderDashboardHtml(state.regularTables, {
@@ -773,6 +871,20 @@ export function createVisualizerApp() {
                     renderInterface(false);
                 },
                 onResetOrder: () => renderInterface(false),
+                onClearCache: () => {
+                    state.isCollapsed = false;
+                    state.isEditingOrder = false;
+                    state.isDashEditing = false;
+                    state.dashActiveTabs = {};
+                    state.dashSearchTerm = '';
+                    state.searchTerm = '';
+                    state.currentPage = 1;
+                    state.isMultiSelectMode = false;
+                    state.pendingDeletes.clear();
+                    state.diffMap.clear();
+                    applyConfigStyles(getConfig());
+                    renderInterface(true);
+                },
             });
         } catch (err) {
             console.error('[ACU-FE] 打开前端设置失败:', err);
@@ -814,13 +926,67 @@ export function createVisualizerApp() {
             else switchTab(tableName);
         });
 
+        // 浮球收起态拖拽定位
+        $body.on(`pointerdown${EVENT_NS}`, `${rootSel}.acu-floating-collapsed .acu-nav-container.collapsed.acu-collapse-floating`, function (e) {
+            const pe = e.originalEvent || e;
+            if (!pe || typeof pe.clientX !== 'number' || typeof pe.clientY !== 'number') return;
+            if (pe.pointerType === 'mouse' && pe.button !== 0) return;
+
+            const navEl = this;
+            const $wrap = $(navEl).closest(rootSel);
+            const wrapEl = $wrap[0];
+            if (!wrapEl) return;
+
+            const startRect = typeof wrapEl.getBoundingClientRect === 'function'
+                ? wrapEl.getBoundingClientRect()
+                : { left: 0, top: 0 };
+            const startPos = clampFloatingPos({ left: startRect.left, top: startRect.top });
+            const startX = pe.clientX;
+            const startY = pe.clientY;
+            let latestPos = startPos;
+            let dragged = false;
+
+            e.preventDefault();
+            e.stopPropagation();
+            $(navEl).addClass('acu-floating-dragging');
+
+            const onMove = moveEv => {
+                const m = moveEv.originalEvent || moveEv;
+                const dx = m.clientX - startX;
+                const dy = m.clientY - startY;
+                if (!dragged && Math.hypot(dx, dy) >= 6) dragged = true;
+                latestPos = clampFloatingPos({ left: startPos.left + dx, top: startPos.top + dy });
+                wrapEl.style.setProperty('left', `${latestPos.left}px`, 'important');
+                wrapEl.style.setProperty('top', `${latestPos.top}px`, 'important');
+            };
+            const onUp = () => {
+                $(doc).off(`pointermove${EVENT_NS}_float pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`);
+                $(navEl).removeClass('acu-floating-dragging');
+                if (dragged) {
+                    suppressFloatingExpandClick = true;
+                    setTimeout(() => { suppressFloatingExpandClick = false; }, 240);
+                    saveConfig({ floatingCollapsePosition: latestPos });
+                }
+            };
+            $(doc)
+                .on(`pointermove${EVENT_NS}_float`, onMove)
+                .on(`pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`, onUp);
+        });
+
         // 收起态点击展开
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-nav-container.collapsed`, function (e) {
             e.stopPropagation();
+            if (suppressFloatingExpandClick) return;
             state.isCollapsed = false;
             saveUiCollapsed(false);
             renderInterface(false);
         });
+
+        const hostWin = getHostWindow();
+        if (hostWin && typeof hostWin.addEventListener === 'function') {
+            resizeBoundWin = hostWin;
+            hostWin.addEventListener('resize', onViewportResize);
+        }
 
         // 底部动作按钮（全链路 try/catch 防静默失败）
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-btn`, async function (e) {
@@ -1362,6 +1528,12 @@ export function createVisualizerApp() {
         debouncedSearchUpdate.cancel();
         debouncedDashSearchUpdate.cancel();
         onChatChildrenChanged.cancel();
+        onViewportResize.cancel();
+
+        if (resizeBoundWin && typeof resizeBoundWin.removeEventListener === 'function') {
+            resizeBoundWin.removeEventListener('resize', onViewportResize);
+            resizeBoundWin = null;
+        }
 
         if (chatObserver) {
             chatObserver.disconnect();

@@ -349,6 +349,20 @@ export function buildMainStylesText() {
             flex-direction: column !important;
             contain: layout;
         }
+        .acu-wrapper${R}.acu-mode-viewport {
+            position: fixed !important;
+            margin: 0 !important;
+            z-index: 1000 !important;
+            contain: none;
+        }
+        .acu-wrapper${R}.acu-floating-collapsed {
+            position: fixed !important;
+            width: 48px !important;
+            height: 48px !important;
+            margin: 0 !important;
+            z-index: 31020 !important;
+            contain: none;
+        }
 
         /* ========== 导航栏与按钮网格（强隔离 SillyTavern 全局 button 样式） ========== */
         .acu-wrapper${R} .acu-nav-container {
@@ -574,6 +588,25 @@ export function buildMainStylesText() {
             margin-left: 0 !important;
         }
 
+        /* 功能按钮置于顶部（.acu-pos-top） */
+        .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-order-controls {
+            order: -10 !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-nav-actions-area {
+            order: -2 !important;
+            padding-top: 0 !important;
+            padding-bottom: 2px !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-nav-separator {
+            order: -1 !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-pos-top:not(.collapsed) .acu-nav-tabs-area {
+            order: 0 !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right.acu-pos-top:not(.collapsed) .acu-nav-actions-area {
+            padding: 0 0 2px 0 !important;
+        }
+
         /* 收起态 */
         .acu-wrapper${R} .acu-nav-container.collapsed > *:not(.acu-collapsed-text) {
             display: none !important;
@@ -617,6 +650,31 @@ export function buildMainStylesText() {
         }
         .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-pill:hover .acu-collapsed-text {
             color: var(--acu-accent);
+        }
+        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating {
+            width: 48px !important;
+            height: 48px !important;
+            padding: 0 !important;
+            border-radius: 50% !important;
+            box-shadow: 0 4px 16px var(--acu-shadow) !important;
+            cursor: grab !important;
+            touch-action: none;
+            user-select: none;
+        }
+        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text {
+            font-size: 16px;
+            color: var(--acu-text-main);
+        }
+        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text span {
+            display: none !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating:hover {
+            border-color: var(--acu-accent) !important;
+            transform: translateY(-1px) scale(1.03);
+        }
+        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating.acu-floating-dragging {
+            cursor: grabbing !important;
+            transform: scale(0.96);
         }
 
         /* 排序模式 */
@@ -2498,6 +2556,109 @@ export function buildMainStylesText() {
         .acu-edit-overlay${R} button.acu-btn-block:hover {
             background: var(--acu-btn-hover) !important;
             border-color: var(--acu-accent) !important;
+        }
+
+        /* 骰子风格紧凑管理按钮与二级管理弹窗 */
+        .acu-edit-overlay${R} button.acu-setting-action-btn {
+            width: auto !important;
+            min-width: 78px !important;
+            height: 30px !important;
+            margin: 0 !important;
+            padding: 0 12px !important;
+            border: 1px solid var(--acu-border) !important;
+            border-radius: 7px !important;
+            background: var(--acu-btn-bg) !important;
+            color: var(--acu-text-main) !important;
+            font-size: 12px !important;
+            font-weight: 600 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 6px !important;
+            cursor: pointer !important;
+            box-shadow: none !important;
+            flex-shrink: 0 !important;
+            transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard), color var(--acu-motion-fast) var(--acu-ease-standard) !important;
+        }
+        .acu-edit-overlay${R} button.acu-setting-action-btn:hover {
+            background: var(--acu-btn-hover) !important;
+            border-color: var(--acu-accent) !important;
+        }
+        .acu-edit-overlay${R} .acu-setting-label i {
+            margin-right: 5px;
+            opacity: 0.85;
+            font-size: 12px;
+        }
+        .acu-edit-overlay${R} .acu-settings-manager-overlay {
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: 31030 !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 16px !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-manager-overlay[hidden] {
+            display: none !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-manager-backdrop {
+            position: absolute !important;
+            inset: 0 !important;
+            background: rgba(0, 0, 0, 0.56) !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-manager-dialog {
+            position: relative !important;
+            z-index: 1 !important;
+            width: min(92vw, 390px) !important;
+            max-height: min(82vh, calc(100dvh - 40px)) !important;
+            background: var(--acu-dialog-bg, var(--acu-bg-panel)) !important;
+            color: var(--acu-text-main) !important;
+            border: 1px solid var(--acu-border) !important;
+            border-radius: 12px !important;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55) !important;
+            display: flex !important;
+            flex-direction: column !important;
+            overflow: hidden !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-manager-body {
+            flex: 1 1 auto !important;
+            overflow-y: auto !important;
+            padding: 12px 14px !important;
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 8px !important;
+            text-align: left !important;
+        }
+        .acu-edit-overlay${R} .acu-manager-list-tall {
+            max-height: min(52vh, 380px) !important;
+        }
+        .acu-edit-overlay${R} .acu-confirm-warning-box {
+            display: flex !important;
+            align-items: flex-start !important;
+            gap: 10px !important;
+            padding: 10px 12px !important;
+            border-radius: 8px !important;
+            background: var(--acu-error-bg, rgba(255, 107, 107, 0.14)) !important;
+            border: 1px solid color-mix(in srgb, var(--acu-error-text, #ff6b6b) 45%, var(--acu-border)) !important;
+            color: var(--acu-text-main) !important;
+            font-size: 12.5px !important;
+            line-height: 1.55 !important;
+            text-align: left !important;
+        }
+        .acu-edit-overlay${R} .acu-confirm-warning-box i {
+            color: var(--acu-error-text, #ff6b6b) !important;
+            font-size: 15px !important;
+            margin-top: 2px;
+            flex-shrink: 0;
+        }
+        .acu-edit-overlay${R} button.acu-dialog-btn.acu-btn-danger {
+            background: var(--acu-error-text, #e74c3c) !important;
+            color: #ffffff !important;
+            border-color: var(--acu-error-text, #e74c3c) !important;
+            font-weight: 600 !important;
+        }
+        .acu-edit-overlay${R} button.acu-dialog-btn.acu-btn-danger:hover {
+            filter: brightness(1.08);
         }
 
         /* 单元格/整行/新增编辑表单 */

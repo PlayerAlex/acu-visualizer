@@ -265,3 +265,27 @@ export function saveContextSnapshot(contextKey, rawTableData) {
         snapshotByContext.delete(oldestKey);
     }
 }
+
+/**
+ * 清空本可视化前端的全部本地缓存（仅清理 STORAGE_KEYS 及内存快照，绝不触碰酒馆或数据库数据）
+ */
+export function clearLocalFrontendCache() {
+    const store = getStorageBackend();
+    const keys = Object.values(STORAGE_KEYS);
+    let removedKeys = 0;
+    if (store) {
+        for (const key of keys) {
+            try {
+                if (store.getItem(key) !== null) {
+                    store.removeItem(key);
+                    removedKeys++;
+                }
+            } catch {
+                // ignore
+            }
+        }
+    }
+    memCache.clear();
+    snapshotByContext.clear();
+    return { removedKeys };
+}

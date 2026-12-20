@@ -35,6 +35,7 @@ import {
 } from './diceCompat.js';
 import { getDB, getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
 import {
+    clearLocalFrontendCache,
     getActiveTabState,
     getConfig,
     getDashConfig,
@@ -794,7 +795,7 @@ export function showDashSlotModal(slotId, tablesByName, orderedNames, { onSaved 
     });
 }
 
-export function showSettingsModal(allTableNames, { tablesByName = null, onRender, onEnterSort, onResetOrder } = {}) {
+export function showSettingsModal(allTableNames, { tablesByName = null, onRender, onEnterSort, onResetOrder, onClearCache } = {}) {
     const $ = getJQ();
     if (!$) return;
     $('.acu-edit-overlay').remove();
@@ -1076,28 +1077,37 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                         <div class="acu-settings-group-title">
                             <span class="acu-settings-group-title-main">
                                 <i class="fa-solid ${chevronOf('position')} acu-group-chevron"></i>
-                                <i class="fa-solid fa-sliders"></i>
+                                <i class="fa-solid fa-arrows-up-down-left-right"></i>
                                 <span>面板与交互</span>
                             </span>
                         </div>
                         <div class="acu-settings-group-body">
                             <div class="acu-setting-row">
-                                <div class="acu-setting-info"><span class="acu-setting-label">导航挂载位置</span></div>
-                                ${renderSegmented('cfg-frontend-pos', '导航挂载位置', [
-                                    { value: 'bottom', label: '聊天底部' },
-                                    { value: 'message', label: '最新消息' },
-                                ], config.frontendPosition === 'message' ? 'message' : 'bottom')}
+                                <div class="acu-setting-info"><span class="acu-setting-label">导航盘位置</span></div>
+                                ${renderSegmented('cfg-frontend-pos', '导航盘位置', [
+                                    { value: 'bottom', label: '悬浮底部' },
+                                    { value: 'message', label: '跟随消息' },
+                                    { value: 'viewport', label: '固定底部' },
+                                ], config.frontendPosition === 'message' ? 'message' : (config.frontendPosition === 'viewport' ? 'viewport' : 'bottom'))}
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">功能按钮位置</span></div>
+                                ${renderSegmented('cfg-actions-pos', '功能按钮位置', [
+                                    { value: 'bottom', label: '底部' },
+                                    { value: 'top', label: '顶部' },
+                                ], config.actionsPosition === 'top' ? 'top' : 'bottom')}
                             </div>
                             <div class="acu-setting-row">
                                 <div class="acu-setting-info"><span class="acu-setting-label">收起样式</span></div>
                                 ${renderSegmented('cfg-collapse-style', '收起样式', [
                                     { value: 'bar', label: '长条' },
                                     { value: 'pill', label: '胶囊' },
-                                ], config.collapseStyle === 'pill' ? 'pill' : 'bar')}
+                                    { value: 'floating', label: '浮球' },
+                                ], config.collapseStyle === 'pill' ? 'pill' : (config.collapseStyle === 'floating' ? 'floating' : 'bar'))}
                             </div>
                             <div class="acu-setting-row acu-setting-dependent-row" id="row-collapse-pos" ${config.collapseStyle === 'pill' ? '' : 'hidden'}>
-                                <div class="acu-setting-info"><span class="acu-setting-label">胶囊位置</span></div>
-                                ${renderSegmented('cfg-collapse-pos', '胶囊位置', [
+                                <div class="acu-setting-info"><span class="acu-setting-label">收起位置</span></div>
+                                ${renderSegmented('cfg-collapse-pos', '收起位置', [
                                     { value: 'left', label: '靠左' },
                                     { value: 'center', label: '居中' },
                                     { value: 'right', label: '靠右' },
@@ -1105,69 +1115,33 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             </div>
                             <div class="acu-setting-row">
                                 <div class="acu-setting-info">
-                                    <span class="acu-setting-label">独立选项面板</span>
+                                    <span class="acu-setting-label">选项面板</span>
                                 </div>
-                                ${renderSegmented('cfg-show-option', '独立选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                                ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
                             </div>
                             <div class="acu-setting-row acu-setting-dependent-row" id="row-auto-send" ${config.showOptionPanel ? '' : 'hidden'}>
                                 <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
                                 ${renderSegmented('cfg-auto-send', '点击选项后', [
-                                    { value: 'input', label: '填入输入框' },
                                     { value: 'send', label: '直接发送' },
+                                    { value: 'input', label: '填入输入框' },
                                 ], config.clickOptionToAutoSend ? 'send' : 'input')}
                             </div>
-                        </div>
-                    </div>
-
-                    <!-- 4. 表格管理 -->
-                    <div class="acu-settings-group ${isExpanded('tables') ? '' : 'collapsed'}" data-group="tables">
-                        <div class="acu-settings-group-title">
-                            <span class="acu-settings-group-title-main">
-                                <i class="fa-solid ${chevronOf('tables')} acu-group-chevron"></i>
-                                <i class="fa-solid fa-table"></i>
-                                <span>表格管理 (${safeTableNames.length + 1})</span>
-                            </span>
-                        </div>
-                        <div class="acu-settings-group-body">
                             <div class="acu-setting-row">
-                                <div class="acu-setting-info">
-                                    <span class="acu-setting-label">选项表特化</span>
-                                </div>
-                                <select id="cfg-option-table" class="acu-setting-select">
-                                    ${buildOptionTableSelectHtml()}
-                                </select>
+                                <div class="acu-setting-info"><span class="acu-setting-label">表格管理</span></div>
+                                <button type="button" id="cfg-open-table-manager" class="acu-setting-action-btn">
+                                    <i class="fa-solid fa-cog"></i> 管理
+                                </button>
                             </div>
-                            <div class="acu-table-manager-list" id="acu-table-manager-list">
-                                ${buildTableManagerHtml()}
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 5. 导航管理 -->
-                    <div class="acu-settings-group ${isExpanded('navigation') ? '' : 'collapsed'}" data-group="navigation">
-                        <div class="acu-settings-group-title">
-                            <span class="acu-settings-group-title-main">
-                                <i class="fa-solid ${chevronOf('navigation')} acu-group-chevron"></i>
-                                <i class="fa-solid fa-compass"></i>
-                                <span>导航管理</span>
-                            </span>
-                        </div>
-                        <div class="acu-settings-group-body">
-                            <div class="acu-settings-subhead acu-settings-subhead-first">
-                                <i class="fa-solid fa-grip-horizontal"></i>
-                                <span>操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
-                            </div>
-                            <div class="acu-table-manager-list" id="acu-action-manager-list">
-                                ${buildActionManagerHtml()}
-                            </div>
-                            <div class="acu-settings-actions-row">
-                                <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
-                                <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">导航管理</span></div>
+                                <button type="button" id="cfg-open-nav-manager" class="acu-setting-action-btn">
+                                    <i class="fa-solid fa-cog"></i> 管理
+                                </button>
                             </div>
                         </div>
                     </div>
 
-                    <!-- 6. 兼容选项 -->
+                    <!-- 4. 兼容选项 -->
                     <div class="acu-settings-group ${isExpanded('compat') ? '' : 'collapsed'}" data-group="compat">
                         <div class="acu-settings-group-title">
                             <span class="acu-settings-group-title-main">
@@ -1197,6 +1171,105 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                 ], config.diceNavAligned ? 'aligned' : 'compact')}
                             </div>
                         </div>
+                    </div>
+
+                    <!-- 5. 数据与维护 -->
+                    <div class="acu-settings-group ${isExpanded('maintenance') ? '' : 'collapsed'}" data-group="maintenance">
+                        <div class="acu-settings-group-title">
+                            <span class="acu-settings-group-title-main">
+                                <i class="fa-solid ${chevronOf('maintenance')} acu-group-chevron"></i>
+                                <i class="fa-solid fa-screwdriver-wrench"></i>
+                                <span>数据与维护</span>
+                            </span>
+                        </div>
+                        <div class="acu-settings-group-body">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label"><i class="fa-solid fa-trash-can"></i> 清空本地缓存</span>
+                                </div>
+                                <button type="button" id="cfg-clear-local-cache" class="acu-setting-action-btn">
+                                    <i class="fa-solid fa-eraser"></i> 清空
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 二级弹窗：表格管理 -->
+            <div class="acu-settings-manager-overlay" id="acu-table-manager-modal" role="dialog" aria-modal="true" hidden>
+                <div class="acu-settings-manager-backdrop" data-manager-close="true"></div>
+                <div class="acu-settings-manager-dialog ${themeCls}">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-settings-title-icon"><i class="fa-solid fa-table"></i></span>
+                            <span>表格管理 (${safeTableNames.length + 1})</span>
+                        </div>
+                        <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="acu-settings-manager-body">
+                        <div class="acu-setting-row">
+                            <div class="acu-setting-info">
+                                <span class="acu-setting-label">选项表特化</span>
+                            </div>
+                            <select id="cfg-option-table" class="acu-setting-select">
+                                ${buildOptionTableSelectHtml()}
+                            </select>
+                        </div>
+                        <div class="acu-table-manager-list acu-manager-list-tall" id="acu-table-manager-list">
+                            ${buildTableManagerHtml()}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 二级弹窗：导航管理 -->
+            <div class="acu-settings-manager-overlay" id="acu-nav-manager-modal" role="dialog" aria-modal="true" hidden>
+                <div class="acu-settings-manager-backdrop" data-manager-close="true"></div>
+                <div class="acu-settings-manager-dialog ${themeCls}">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-settings-title-icon"><i class="fa-solid fa-compass"></i></span>
+                            <span>导航管理</span>
+                        </div>
+                        <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="acu-settings-manager-body">
+                        <div class="acu-settings-subhead acu-settings-subhead-first">
+                            <i class="fa-solid fa-grip-horizontal"></i>
+                            <span>操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
+                        </div>
+                        <div class="acu-table-manager-list acu-manager-list-tall" id="acu-action-manager-list">
+                            ${buildActionManagerHtml()}
+                        </div>
+                        <div class="acu-settings-actions-row">
+                            <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
+                            <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 二级弹窗：清空本地缓存确认 -->
+            <div class="acu-settings-manager-overlay" id="acu-clear-cache-modal" role="dialog" aria-modal="true" hidden>
+                <div class="acu-settings-manager-backdrop" data-manager-close="true"></div>
+                <div class="acu-settings-manager-dialog acu-confirm-manager-dialog ${themeCls}">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-settings-title-icon"><i class="fa-solid fa-trash-can"></i></span>
+                            <span>清空本地缓存</span>
+                        </div>
+                        <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="acu-settings-manager-body">
+                        <div class="acu-confirm-warning-box">
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                            <div>将清空本可视化前端的全部本地配置、排序、隐藏表、仪表盘卡槽与视图缓存并恢复默认设置（不会影响酒馆聊天或数据库内容）。</div>
+                        </div>
+                    </div>
+                    <div class="acu-dialog-btns">
+                        <button type="button" class="acu-dialog-btn" data-manager-close="true"><i class="fa-solid fa-times"></i> 取消</button>
+                        <button type="button" class="acu-dialog-btn acu-btn-danger" id="btn-confirm-clear-cache"><i class="fa-solid fa-eraser"></i> 确认清空</button>
                     </div>
                 </div>
             </div>
@@ -1252,7 +1325,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         const newTheme = String($(this).val() || 'dark');
         const allThemes = THEMES.map(t => `acu-theme-${t.id}`).join(' ');
         $dialog.removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
-        $dialog.find('.acu-edit-dialog').removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
+        $dialog.find('.acu-edit-dialog, .acu-settings-manager-dialog').removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
         updateCfg({ theme: newTheme });
     });
     $dialog.find('#cfg-db-theme').on('change', function () {
@@ -1315,6 +1388,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
 
     // 面板与交互控件
     bindSegmented('cfg-frontend-pos', val => updateCfg({ frontendPosition: val }, true));
+    bindSegmented('cfg-actions-pos', val => updateCfg({ actionsPosition: val }, true));
     bindSegmented('cfg-collapse-style', val => {
         $dialog.find('#row-collapse-pos').prop('hidden', val !== 'pill');
         updateCfg({ collapseStyle: val }, true);
@@ -1326,6 +1400,29 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         updateCfg({ showOptionPanel: enabled }, true);
     });
     bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
+
+    // 二级管理弹窗开关控制
+    const openSubModal = id => {
+        $dialog.find('.acu-settings-manager-overlay').prop('hidden', true);
+        if (id === 'acu-table-manager-modal') refreshTableManagerList();
+        if (id === 'acu-nav-manager-modal') refreshActionManagerList();
+        $dialog.find(`#${id}`).prop('hidden', false);
+    };
+    const closeSubModals = () => {
+        const $open = $dialog.find('.acu-settings-manager-overlay').filter((_, el) => !el.hidden);
+        if ($open.length) {
+            $open.prop('hidden', true);
+            return true;
+        }
+        return false;
+    };
+    $dialog.find('#cfg-open-table-manager').on('click', () => openSubModal('acu-table-manager-modal'));
+    $dialog.find('#cfg-open-nav-manager').on('click', () => openSubModal('acu-nav-manager-modal'));
+    $dialog.find('#cfg-clear-local-cache').on('click', () => openSubModal('acu-clear-cache-modal'));
+    $dialog.on('click', '[data-manager-close="true"]', e => {
+        e.stopPropagation();
+        closeSubModals();
+    });
 
     // 表格管理（仪表盘与全部数据表：选项表特化、显隐、正/倒序、单列/双列及上下排序）
     $dialog.find('#cfg-option-table').on('change', function () {
@@ -1425,8 +1522,18 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         $dialog.remove();
         if (onRender) onRender(false);
     };
-    unbindEsc = bindEscToClose(close);
+    unbindEsc = bindEscToClose(() => {
+        if (!closeSubModals()) close();
+    });
 
+    $dialog.find('#btn-confirm-clear-cache').on('click', () => {
+        const { removedKeys } = clearLocalFrontendCache();
+        unbindEsc();
+        $dialog.remove();
+        showToast('success', `本地缓存已清空（已清理 ${removedKeys} 项配置缓存）`);
+        if (onClearCache) onClearCache();
+        else if (onRender) onRender(true);
+    });
     $dialog.find('#btn-enter-sort').on('click', () => {
         unbindEsc();
         $dialog.remove();

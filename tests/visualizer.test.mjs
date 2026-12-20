@@ -34,7 +34,7 @@ import { renderTablePanelHtml } from '../src/tableView.js';
 import { renderDashboardHtml } from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
 import { showSettingsModal } from '../src/modals.js';
-import { clearStorageCacheForTests, getConfig } from '../src/storage.js';
+import { clearLocalFrontendCache, clearStorageCacheForTests, getConfig } from '../src/storage.js';
 import { resetHostCacheForTests } from '../src/host.js';
 import { ACTION_BUTTON_DEFS, CONFIG_VERSION, DEFAULT_CONFIG, ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS, TAB_DASHBOARD } from '../src/constants.js';
 import { buildBundle } from '../scripts/build.mjs';
@@ -525,6 +525,15 @@ test('storage 配置迁移: 旧版 embedded 仪表盘自动迁至表格导航栏
         assert.equal(cfg.optionTable, 'auto', '选项表特化应默认为自动识别');
         assert.equal(cfg.theme, 'dark', '非法主题应安全回退至极夜深空 dark');
         assert.equal(cfg.fontSize, 15, '用户原有字体大小等配置应完整保留');
+
+        // 验证清空本地缓存只清理本前端 STORAGE_KEYS，不误删无关酒馆/第三方键
+        map.set(STORAGE_KEYS.TABLE_ORDER, JSON.stringify(['主角信息表']));
+        map.set('sillytavern_unrelated_key', 'keep_me');
+        const cleared = clearLocalFrontendCache();
+        assert.ok(cleared.removedKeys >= 2, '应清理本前端已写入的缓存键');
+        assert.equal(map.has(STORAGE_KEYS.UI_CONFIG), false, '应移除前端配置键');
+        assert.equal(map.has(STORAGE_KEYS.TABLE_ORDER), false, '应移除前端排序键');
+        assert.equal(map.get('sillytavern_unrelated_key'), 'keep_me', '绝不应误删酒馆或第三方 localStorage 键');
     } finally {
         globalThis.window = prevWin;
         resetHostCacheForTests();
@@ -765,9 +774,13 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.ok(html.startsWith('<div class="acu-edit-overlay'), 'HTML 应已 trim，确保 jQuery 单根节点');
         assert.ok(html.includes('acu-settings-dialog'), '应包含骰子风格设置弹窗容器');
         assert.ok(html.includes(`>v${SCRIPT_VERSION}<`), '设置页顶部版本徽章应同步当前 SCRIPT_VERSION');
-        assert.ok(html.includes('data-group="tables"'), '设置应包含独立的“表格管理”分组');
-        assert.ok(html.includes('data-group="navigation"'), '设置应包含独立的“导航管理”分组');
+        assert.ok(html.includes('id="cfg-frontend-pos"') && html.includes('悬浮底部') && html.includes('跟随消息') && html.includes('固定底部'), '面板与交互应提供 3 种导航盘位置');
+        assert.ok(html.includes('id="cfg-actions-pos"') && html.includes('功能按钮位置'), '面板与交互应提供底部/顶部功能按钮位置切换');
+        assert.ok(html.includes('id="cfg-collapse-style"') && html.includes('浮球'), '收起样式应支持长条/胶囊/浮球三种模式');
+        assert.ok(html.includes('id="cfg-open-table-manager"') && html.includes('id="acu-table-manager-modal"'), '面板与交互应通过独立“表格管理 → 管理”按钮打开二级弹窗');
+        assert.ok(html.includes('id="cfg-open-nav-manager"') && html.includes('id="acu-nav-manager-modal"'), '面板与交互应通过独立“导航管理 → 管理”按钮打开二级弹窗');
         assert.ok(html.includes('data-group="compat"'), '设置应包含独立的“兼容选项”分组');
+        assert.ok(html.includes('data-group="maintenance"') && html.includes('id="cfg-clear-local-cache"') && html.includes('id="acu-clear-cache-modal"'), '应包含“清空本地缓存”功能及确认弹窗');
         assert.ok(html.includes('id="cfg-dice-compat"'), '兼容选项应提供“兼容骰子前端显示”切换按钮');
         assert.ok(html.includes('id="row-dice-char-preview"') && html.includes('id="cfg-dice-char-preview"'), '开启兼容骰子前端显示后应展开“关联角色点击预览”子选项');
         assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
