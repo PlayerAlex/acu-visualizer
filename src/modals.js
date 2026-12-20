@@ -7,11 +7,16 @@
  */
 
 import {
+    ACTION_BUTTON_DEFS,
+    DEFAULT_ACTION_ORDER,
+    DEFAULT_SPECIAL_TABLES,
     EVENT_NS,
     FONTS,
     HIGHLIGHT_COLORS,
     ROOT_CLASS,
     SCRIPT_VERSION,
+    SPECIAL_TABLE_SLOTS,
+    TAB_DASHBOARD,
     THEMES,
 } from './constants.js';
 import {
@@ -26,9 +31,11 @@ import {
     getConfig,
     getHiddenTables,
     getReverseOrderTables,
+    getSavedActionOrder,
     getSavedTableOrder,
     getSettingsExpandedGroups,
     getTableStyles,
+    saveActionOrder,
     saveConfig,
     saveHiddenTables,
     saveReverseOrderTables,
@@ -37,10 +44,12 @@ import {
 } from './storage.js';
 import { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
 import {
+    autoMatchSpecialTable,
     clamp,
     escapeAttr,
     escapeHtml,
     getIconForTableName,
+    getSpecialTableBinding,
     normalizeCellValue,
 } from './utils.js';
 
@@ -147,14 +156,13 @@ export function showEditCellModal({ title = '编辑单元格内容', initialValu
             <div class="acu-edit-dialog ${themeCls}">
                 <div class="acu-edit-header">
                     <span>${escapeHtml(title)}</span>
-                    <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 保存</span>
                 </div>
                 <div class="acu-edit-body">
                     <textarea class="acu-edit-textarea" spellcheck="false"></textarea>
                 </div>
                 <div class="acu-dialog-btns">
                     <button type="button" class="acu-dialog-btn" id="dlg-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-save"><i class="fa-solid fa-check"></i> 保存</button>
+                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-save" title="Ctrl+Enter 保存"><i class="fa-solid fa-check"></i> 保存</button>
                 </div>
             </div>
         </div>
@@ -216,12 +224,11 @@ export function showCardEditModal(table, row, { onSave }) {
             <div class="acu-edit-dialog ${themeCls}">
                 <div class="acu-edit-header">
                     <span>整体编辑：${escapeHtml(table.name)} (#${row.dataRowIdx + 1})</span>
-                    <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 保存</span>
                 </div>
                 <div class="acu-edit-body">${fieldsHtml}</div>
                 <div class="acu-dialog-btns">
                     <button type="button" class="acu-dialog-btn" id="dlg-card-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-card-save"><i class="fa-solid fa-check"></i> 保存</button>
+                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-card-save" title="Ctrl+Enter 保存"><i class="fa-solid fa-check"></i> 保存</button>
                 </div>
             </div>
         </div>
@@ -299,12 +306,11 @@ export function showAddRowModal(table, { onSubmit }) {
             <div class="acu-edit-dialog ${themeCls}">
                 <div class="acu-edit-header">
                     <span><i class="fa-solid fa-plus" style="color:var(--acu-accent); margin-right:6px;"></i>新增记录：${escapeHtml(table.name)}</span>
-                    <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 提交</span>
                 </div>
                 <div class="acu-edit-body">${fieldsHtml}</div>
                 <div class="acu-dialog-btns">
                     <button type="button" class="acu-dialog-btn" id="dlg-add-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save"><i class="fa-solid fa-check"></i> 新增</button>
+                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save" title="Ctrl+Enter 提交"><i class="fa-solid fa-check"></i> 新增</button>
                 </div>
             </div>
         </div>
@@ -489,55 +495,120 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
     });
 }
 
-export function showSettingsModal(allTableNames, { onRender, onEnterSort, onResetOrder } = {}) {
+export function showSettingsModal(allTableNames, { tablesByName = null, onRender, onEnterSort, onResetOrder } = {}) {
     const $ = getJQ();
     if (!$) return;
     $('.acu-edit-overlay').remove();
 
     const safeTableNames = Array.isArray(allTableNames) ? allTableNames.filter(Boolean) : [];
+    const tablesMap = tablesByName && typeof tablesByName === 'object'
+        ? tablesByName
+        : Object.fromEntries(safeTableNames.map(name => [name, { name }]));
     const config = getConfig();
     const expandedGroups = getSettingsExpandedGroups();
     const isExpanded = id => expandedGroups.includes(id);
     const chevronOf = id => (isExpanded(id) ? 'fa-chevron-down' : 'fa-chevron-right');
 
+    const isThemeHighlight = !config.highlightColor || config.highlightColor === 'theme';
     const isCustomHighlight = Boolean(
-        config.highlightColor && !HIGHLIGHT_COLORS[config.highlightColor] && String(config.highlightColor).startsWith('#')
+        config.highlightColor && config.highlightColor !== 'theme' && !HIGHLIGHT_COLORS[config.highlightColor] && String(config.highlightColor).startsWith('#')
     );
     const rainbowGrad = 'conic-gradient(red, orange, yellow, green, blue, indigo, violet, red)';
 
-    const getOrderedTablesForManager = () => {
+    const actionDefById = new Map(ACTION_BUTTON_DEFS.map(def => [def.id, def]));
+
+    const getOrderedNavKeysForManager = () => {
+        const allValid = [TAB_DASHBOARD, ...safeTableNames];
         const savedOrder = getSavedTableOrder();
-        if (!savedOrder || savedOrder.length === 0) return [...safeTableNames];
-        const validSaved = savedOrder.filter(name => safeTableNames.includes(name));
-        const remainder = safeTableNames.filter(name => !validSaved.includes(name));
+        if (!savedOrder || savedOrder.length === 0) return allValid;
+        const validSaved = savedOrder.filter(key => allValid.includes(key));
+        const hasDash = validSaved.includes(TAB_DASHBOARD);
+        const remainderTables = safeTableNames.filter(name => !validSaved.includes(name));
+        return (hasDash ? [] : [TAB_DASHBOARD]).concat(validSaved, remainderTables);
+    };
+
+    const getOrderedActionIdsForManager = () => {
+        const saved = getSavedActionOrder();
+        if (!saved || saved.length === 0) return [...DEFAULT_ACTION_ORDER];
+        const validSaved = saved.filter(id => actionDefById.has(id));
+        const remainder = DEFAULT_ACTION_ORDER.filter(id => !validSaved.includes(id));
         return validSaved.concat(remainder);
     };
 
+    const buildSpecialTablesHtml = () => {
+        const currCfg = getConfig();
+        const autoCore = autoMatchSpecialTable(tablesMap, 'coreChar');
+        return SPECIAL_TABLE_SLOTS.map(slot => {
+            const exclude = slot.key === 'impChar' && autoCore ? new Set([autoCore.name]) : new Set();
+            const autoHit = autoMatchSpecialTable(tablesMap, slot.key, exclude);
+            const currentVal = getSpecialTableBinding(currCfg, slot.key);
+            const autoLabel = autoHit ? `自动 (${autoHit.name})` : '自动 (未匹配)';
+            const hasCustomMissing = currentVal !== 'auto' && currentVal !== 'none' && !safeTableNames.includes(currentVal);
+            return `
+                <div class="acu-setting-row">
+                    <div class="acu-setting-info">
+                        <span class="acu-setting-label">${escapeHtml(slot.label)}</span>
+                    </div>
+                    <select class="acu-setting-select acu-special-table-select" data-slot="${escapeAttr(slot.key)}">
+                        <option value="auto" ${currentVal === 'auto' ? 'selected' : ''}>${escapeHtml(autoLabel)}</option>
+                        <option value="none" ${currentVal === 'none' ? 'selected' : ''}>禁用</option>
+                        ${hasCustomMissing ? `<option value="${escapeAttr(currentVal)}" selected>${escapeHtml(currentVal)}</option>` : ''}
+                        ${safeTableNames.map(name => `<option value="${escapeAttr(name)}" ${currentVal === name ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+                    </select>
+                </div>
+            `;
+        }).join('');
+    };
+
     const buildTableManagerHtml = () => {
-        const ordered = getOrderedTablesForManager();
+        const currCfg = getConfig();
+        const ordered = getOrderedNavKeysForManager();
         const hiddenList = getHiddenTables();
         const reversedList = getReverseOrderTables();
-        if (ordered.length === 0) {
-            return '<div class="acu-empty-hint">暂未检测到数据表</div>';
-        }
-        return ordered.map((tName, idx) => {
-            const isHidden = hiddenList.includes(tName);
-            const isReversed = reversedList.includes(tName);
-            const attrName = escapeAttr(tName);
+        return ordered.map((navKey, idx) => {
+            const isDash = navKey === TAB_DASHBOARD;
+            const isHidden = isDash ? !currCfg.showDashboard : hiddenList.includes(navKey);
+            const isReversed = !isDash && reversedList.includes(navKey);
+            const attrKey = escapeAttr(navKey);
+            const displayLabel = isDash ? '仪表盘' : navKey;
+            const iconClass = isDash ? 'fa-chart-line' : getIconForTableName(navKey);
             return `
-                <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-table="${attrName}">
-                    <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-table="${attrName}" title="${isHidden ? '点击显示' : '点击隐藏'}">
+                <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-table="${attrKey}">
+                    <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-table="${attrKey}" title="${isHidden ? '点击显示' : '点击隐藏'}">
                         <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'}"></i>
                     </button>
-                    <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(getIconForTableName(tName))}"></i></div>
-                    <div class="acu-table-item-name" title="${attrName}">${escapeHtml(tName)}</div>
-                    <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrName}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
-                        <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
-                    </button>
-                    <button type="button" class="acu-table-mini-btn acu-table-move-up" data-table="${attrName}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
+                    <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(iconClass)}"></i></div>
+                    <div class="acu-table-item-name" title="${escapeAttr(displayLabel)}">${escapeHtml(displayLabel)}</div>
+                    ${isDash ? '' : `
+                        <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrKey}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
+                            <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                        </button>
+                    `}
+                    <button type="button" class="acu-table-mini-btn acu-table-move-up" data-table="${attrKey}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
                         <i class="fa-solid fa-arrow-up"></i>
                     </button>
-                    <button type="button" class="acu-table-mini-btn acu-table-move-down" data-table="${attrName}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
+                    <button type="button" class="acu-table-mini-btn acu-table-move-down" data-table="${attrKey}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
+                        <i class="fa-solid fa-arrow-down"></i>
+                    </button>
+                </div>
+            `;
+        }).join('');
+    };
+
+    const buildActionManagerHtml = () => {
+        const ordered = getOrderedActionIdsForManager();
+        return ordered.map((actionId, idx) => {
+            const def = actionDefById.get(actionId);
+            if (!def) return '';
+            const attrId = escapeAttr(actionId);
+            return `
+                <div class="acu-table-manager-item" data-action-id="${attrId}">
+                    <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(def.icon)}"></i></div>
+                    <div class="acu-table-item-name" title="${escapeAttr(def.label)}">${escapeHtml(def.label)}</div>
+                    <button type="button" class="acu-table-mini-btn acu-action-move-up" data-action-id="${attrId}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
+                        <i class="fa-solid fa-arrow-up"></i>
+                    </button>
+                    <button type="button" class="acu-table-mini-btn acu-action-move-down" data-action-id="${attrId}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
                         <i class="fa-solid fa-arrow-down"></i>
                     </button>
                 </div>
@@ -587,10 +658,9 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
                             <div class="acu-setting-row">
                                 <div class="acu-setting-info">
                                     <span class="acu-setting-label">数据库面板主题</span>
-                                    <span class="acu-setting-hint">同步美化 2.2+ #acu-app-v2</span>
                                 </div>
                                 <select id="cfg-db-theme" class="acu-setting-select">
-                                    <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>保持数据库原生</option>
+                                    <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>保持原生</option>
                                     ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.dbTheme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
                                 </select>
                             </div>
@@ -625,17 +695,17 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
                             <div class="acu-setting-row">
                                 <div class="acu-setting-info">
                                     <span class="acu-setting-label">高亮表格更新</span>
-                                    <span class="acu-setting-hint">按 row_id 精确比对本轮变更</span>
                                 </div>
                                 ${renderSegmented('cfg-highlight-new', '高亮表格更新', enableDisableOpts, config.highlightNew ? 'enabled' : 'disabled')}
                             </div>
                             <div class="acu-setting-row acu-setting-dependent-row" id="row-highlight-color" ${config.highlightNew ? '' : 'hidden'}>
                                 <div class="acu-setting-info"><span class="acu-setting-label">高亮色</span></div>
                                 <div class="acu-color-row" id="cfg-color-opts">
+                                    <button type="button" class="acu-color-theme-chip ${isThemeHighlight ? 'selected' : ''}" data-val="theme" title="同步当前主题默认更新高亮色">默认</button>
                                     ${Object.keys(HIGHLIGHT_COLORS).map(k => `<div class="acu-color-circle ${config.highlightColor === k ? 'selected' : ''}" data-val="${k}" title="${HIGHLIGHT_COLORS[k].name}" style="background-color:${HIGHLIGHT_COLORS[k].main}"></div>`).join('')}
                                     <div class="acu-custom-color-btn ${isCustomHighlight ? 'selected' : ''}" title="自定义高亮色">
                                         <div class="acu-custom-bg" style="background:${isCustomHighlight ? escapeAttr(config.highlightColor) : rainbowGrad}"></div>
-                                        <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(config.highlightColor) : '#d35400'}" />
+                                        <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(config.highlightColor) : '#00d2d3'}" />
                                     </div>
                                 </div>
                             </div>
@@ -740,7 +810,6 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
                             <div class="acu-setting-row">
                                 <div class="acu-setting-info">
                                     <span class="acu-setting-label">独立选项面板</span>
-                                    <span class="acu-setting-hint">关闭后选项表归入普通标签</span>
                                 </div>
                                 ${renderSegmented('cfg-show-option', '独立选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
                             </div>
@@ -754,22 +823,48 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
                         </div>
                     </div>
 
-                    <!-- 4. 表格与导航管理 -->
+                    <!-- 4. 特殊表格配置 -->
+                    <div class="acu-settings-group ${isExpanded('special') ? '' : 'collapsed'}" data-group="special">
+                        <div class="acu-settings-group-title">
+                            <span class="acu-settings-group-title-main">
+                                <i class="fa-solid ${chevronOf('special')} acu-group-chevron"></i>
+                                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                <span>特殊表格配置</span>
+                            </span>
+                        </div>
+                        <div class="acu-settings-group-body">
+                            <div id="acu-special-tables-list">
+                                ${buildSpecialTablesHtml()}
+                            </div>
+                            <div class="acu-settings-actions-row">
+                                <button type="button" class="acu-btn-block" id="btn-reset-special"><i class="fa-solid fa-rotate-left"></i> 恢复自动识别</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 5. 表格与导航管理 -->
                     <div class="acu-settings-group ${isExpanded('tables') ? '' : 'collapsed'}" data-group="tables">
                         <div class="acu-settings-group-title">
                             <span class="acu-settings-group-title-main">
                                 <i class="fa-solid ${chevronOf('tables')} acu-group-chevron"></i>
                                 <i class="fa-solid fa-table"></i>
-                                <span>表格与导航管理 (${safeTableNames.length})</span>
+                                <span>表格与导航管理 (${safeTableNames.length + 1})</span>
                             </span>
                         </div>
                         <div class="acu-settings-group-body">
                             <div class="acu-table-manager-list" id="acu-table-manager-list">
                                 ${buildTableManagerHtml()}
                             </div>
+                            <div class="acu-settings-subhead">
+                                <i class="fa-solid fa-grip-horizontal"></i>
+                                <span>底部操作按钮</span>
+                            </div>
+                            <div class="acu-table-manager-list" id="acu-action-manager-list">
+                                ${buildActionManagerHtml()}
+                            </div>
                             <div class="acu-settings-actions-row">
                                 <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
-                                <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复默认表序"><i class="fa-solid fa-rotate-left"></i> 恢复默认表序</button>
+                                <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复默认表序与按钮顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
                             </div>
                         </div>
                     </div>
@@ -839,17 +934,17 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
         updateCfg({ limitLongText: val === 'enabled' }, true);
     });
 
-    $dialog.find('.acu-color-circle').on('click', function () {
-        const val = $(this).attr('data-val');
-        $(this).siblings('.acu-color-circle').removeClass('selected');
+    $dialog.find('.acu-color-theme-chip, .acu-color-circle').on('click', function () {
+        const val = $(this).attr('data-val') || 'theme';
+        $dialog.find('#cfg-color-opts .acu-color-theme-chip, #cfg-color-opts .acu-color-circle').removeClass('selected');
         $(this).addClass('selected');
-        $(this).parent().find('.acu-custom-color-btn').removeClass('selected')
+        $dialog.find('#cfg-color-opts .acu-custom-color-btn').removeClass('selected')
             .find('.acu-custom-bg').css('background', rainbowGrad);
         updateCfg({ highlightColor: val });
     });
     $dialog.find('#cfg-highlight-custom').on('input change', function () {
-        const hex = String($(this).val() || '#d35400');
-        $dialog.find('#cfg-color-opts .acu-color-circle').removeClass('selected');
+        const hex = String($(this).val() || '#00d2d3');
+        $dialog.find('#cfg-color-opts .acu-color-theme-chip, #cfg-color-opts .acu-color-circle').removeClass('selected');
         $(this).closest('.acu-custom-color-btn').addClass('selected').find('.acu-custom-bg').css('background', hex);
         updateCfg({ highlightColor: hex });
     });
@@ -877,6 +972,7 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
         const enabled = val === 'enabled';
         $dialog.find('#row-dash-pos').prop('hidden', !enabled);
         updateCfg({ showDashboard: enabled }, true);
+        refreshTableManagerList();
     });
     bindSegmented('cfg-dash-pos', val => updateCfg({ dashboardPosition: val }, true));
 
@@ -894,14 +990,45 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
     });
     bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
 
-    // 表格与导航管理（事件委托支持实时重排刷新）
+    // 特殊表格自定义映射
+    const refreshSpecialTablesList = () => {
+        $dialog.find('#acu-special-tables-list').html(buildSpecialTablesHtml());
+    };
+    $dialog.find('#acu-special-tables-list').on('change', '.acu-special-table-select', function () {
+        const slotKey = String($(this).attr('data-slot') || '');
+        const val = String($(this).val() || 'auto');
+        if (!slotKey) return;
+        updateCfg({ specialTables: { [slotKey]: val } }, true);
+    });
+    $dialog.find('#btn-reset-special').on('click', () => {
+        updateCfg({ specialTables: { ...DEFAULT_SPECIAL_TABLES } }, true);
+        refreshSpecialTablesList();
+        showToast('info', '已恢复特殊表格自动识别');
+    });
+
+    // 表格与导航管理（含仪表盘与底部五个操作按钮顺序）
     const refreshTableManagerList = () => {
         $dialog.find('#acu-table-manager-list').html(buildTableManagerHtml());
+    };
+    const refreshActionManagerList = () => {
+        $dialog.find('#acu-action-manager-list').html(buildActionManagerHtml());
     };
     $dialog.find('#acu-table-manager-list')
         .on('click', '.acu-table-toggle-vis', function () {
             const tName = $(this).attr('data-table');
             if (!tName) return;
+            if (tName === TAB_DASHBOARD) {
+                const nextShow = !getConfig().showDashboard;
+                $dialog.find('#row-dash-pos').prop('hidden', !nextShow);
+                const targetVal = nextShow ? 'enabled' : 'disabled';
+                $dialog.find('#cfg-show-dash .acu-setting-segmented-option').each(function () {
+                    const active = $(this).attr('data-value') === targetVal;
+                    $(this).toggleClass('active', active).attr('aria-checked', active ? 'true' : 'false');
+                });
+                updateCfg({ showDashboard: nextShow }, true);
+                refreshTableManagerList();
+                return;
+            }
             let list = getHiddenTables();
             if (list.includes(tName)) list = list.filter(n => n !== tName);
             else list.push(tName);
@@ -911,7 +1038,7 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
         })
         .on('click', '.acu-table-toggle-rev', function () {
             const tName = $(this).attr('data-table');
-            if (!tName) return;
+            if (!tName || tName === TAB_DASHBOARD) return;
             let list = getReverseOrderTables();
             if (list.includes(tName)) list = list.filter(n => n !== tName);
             else list.push(tName);
@@ -922,7 +1049,7 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
         .on('click', '.acu-table-move-up, .acu-table-move-down', function () {
             const tName = $(this).attr('data-table');
             if (!tName) return;
-            const ordered = getOrderedTablesForManager();
+            const ordered = getOrderedNavKeysForManager();
             const idx = ordered.indexOf(tName);
             if (idx < 0) return;
             const delta = $(this).hasClass('acu-table-move-up') ? -1 : 1;
@@ -931,6 +1058,22 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
             [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
             saveTableOrder(ordered);
             refreshTableManagerList();
+            if (onRender) onRender(false);
+        });
+
+    $dialog.find('#acu-action-manager-list')
+        .on('click', '.acu-action-move-up, .acu-action-move-down', function () {
+            const actionId = $(this).attr('data-action-id');
+            if (!actionId) return;
+            const ordered = getOrderedActionIdsForManager();
+            const idx = ordered.indexOf(actionId);
+            if (idx < 0) return;
+            const delta = $(this).hasClass('acu-action-move-up') ? -1 : 1;
+            const targetIdx = idx + delta;
+            if (targetIdx < 0 || targetIdx >= ordered.length) return;
+            [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
+            saveActionOrder(ordered);
+            refreshActionManagerList();
             if (onRender) onRender(false);
         });
 
@@ -949,8 +1092,10 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
     });
     $dialog.find('#btn-reset-order').on('click', () => {
         saveTableOrder([]);
+        saveActionOrder([]);
         refreshTableManagerList();
-        showToast('info', '已恢复按数据库 orderNo 排序');
+        refreshActionManagerList();
+        showToast('info', '已恢复默认表序与按钮顺序');
         if (onResetOrder) onResetOrder();
     });
     $dialog.find('#dlg-close').on('click', close);

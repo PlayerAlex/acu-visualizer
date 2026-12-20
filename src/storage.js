@@ -4,7 +4,7 @@
  * - 规范化主题 ID，防止未知旧主题导致样式变量缺失
  */
 
-import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS, THEME_VARS } from './constants.js';
+import { CONFIG_VERSION, DEFAULT_CONFIG, DEFAULT_SPECIAL_TABLES, STORAGE_KEYS, THEME_VARS } from './constants.js';
 import { getHostWindow } from './host.js';
 import { deepClone } from './utils.js';
 
@@ -85,18 +85,37 @@ export function getConfig() {
     const saved = readJson(STORAGE_KEYS.UI_CONFIG, null);
     const base = {
         ...DEFAULT_CONFIG,
+        specialTables: { ...DEFAULT_SPECIAL_TABLES },
         gridColumns: isNarrow ? 4 : DEFAULT_CONFIG.gridColumns,
     };
     if (!saved || typeof saved !== 'object') return base;
 
-    const merged = { ...base, ...saved };
+    const merged = {
+        ...base,
+        ...saved,
+        specialTables: {
+            ...DEFAULT_SPECIAL_TABLES,
+            ...(saved.specialTables && typeof saved.specialTables === 'object' ? saved.specialTables : {}),
+        },
+    };
 
-    // V14.1 一次性升级迁移：将旧版默认嵌入消息的仪表盘迁至表格导航栏，后续仍允许用户在设置里改回
+    // 一次性升级迁移：
+    // - v2: 将旧版默认嵌入消息的仪表盘迁至表格导航栏
+    // - v3: 将更新高亮默认对齐骰子前端（跟随主题 --acu-hl-diff 且默认开启）
+    // - v4: 补齐可自定义的特殊化表格映射（specialTables）默认值
     const savedVer = Number(saved.configVersion) || 0;
     if (savedVer < CONFIG_VERSION) {
         merged.configVersion = CONFIG_VERSION;
-        if (merged.dashboardPosition === 'embedded') {
+        if (savedVer < 2 && merged.dashboardPosition === 'embedded') {
             merged.dashboardPosition = 'panel';
+        }
+        if (savedVer < 3) {
+            if (!saved.highlightColor || saved.highlightColor === 'orange') {
+                merged.highlightColor = 'theme';
+            }
+            if (saved.highlightNew === false || saved.highlightNew === undefined) {
+                merged.highlightNew = true;
+            }
         }
         writeJson(STORAGE_KEYS.UI_CONFIG, merged);
     }
@@ -111,9 +130,14 @@ export function getConfig() {
 }
 
 export function saveConfig(patch) {
+    const curr = getConfig();
+    const nextSpecial = patch && patch.specialTables && typeof patch.specialTables === 'object'
+        ? { ...DEFAULT_SPECIAL_TABLES, ...(curr.specialTables || {}), ...patch.specialTables }
+        : { ...DEFAULT_SPECIAL_TABLES, ...(curr.specialTables || {}) };
     const merged = {
-        ...getConfig(),
+        ...curr,
         ...(patch || {}),
+        specialTables: nextSpecial,
         configVersion: CONFIG_VERSION,
     };
     writeJson(STORAGE_KEYS.UI_CONFIG, merged);

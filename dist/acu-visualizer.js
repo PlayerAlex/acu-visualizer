@@ -9,17 +9,17 @@
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
     const SCRIPT_VERSION = '14.1.0';
-    const CONFIG_VERSION = 2;
+    const CONFIG_VERSION = 4;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
     const ROOT_CLASS = 'acu-fe-root';
 
     const TAB_DASHBOARD = 'acu_tab_dashboard_home';
 
-    // 保持与 V13.50 一致的 localStorage 键名，升级零丢失
+    // 使用独立的前端排序键，避免被旧版 V13.50 / 骰子前端遗留的 acu_table_order 覆盖数据库 orderNo 表序
     const STORAGE_KEYS = {
-        TABLE_ORDER: 'acu_table_order',
-        ACTION_ORDER: 'acu_action_order',
+        TABLE_ORDER: 'acu_fe_nav_order_v1',
+        ACTION_ORDER: 'acu_fe_action_order_v1',
         ACTIVE_TAB: 'acu_active_tab',
         UI_CONFIG: 'acu_ui_config_v18',
         UI_COLLAPSE: 'acu_ui_collapse_state',
@@ -33,6 +33,40 @@
         SETTINGS_GROUPS: 'acu_fe_settings_groups_v1',
     };
 
+    const SPECIAL_TABLE_SLOTS = [
+        { key: 'option',   label: '选项表',   keywords: ['选项', '行动选项', '行动建议'] },
+        { key: 'global',   label: '全局状态', keywords: ['全局数据', '全局'] },
+        { key: 'player',   label: '主角信息', keywords: ['主角信息', '主角', '玩家'] },
+        { key: 'skill',    label: '才艺技能', keywords: ['才艺技能', '技能', '能力', '功法'] },
+        { key: 'map',      label: '世界地图', keywords: ['世界地图', '地图', '地点', '场景'] },
+        { key: 'coreChar', label: '核心人物', keywords: ['核心人物', '核心角色'] },
+        { key: 'impChar',  label: '重要角色', keywords: ['重要角色', '重要人物', '周边人物', '人物', '角色'] },
+        { key: 'item',     label: '物品背包', keywords: ['物品', '背包', '道具', '物资'] },
+        { key: 'outfit',   label: '装扮装备', keywords: ['装扮', '装备', '服饰', '穿搭'] },
+        { key: 'memo',     label: '备忘任务', keywords: ['备忘录', '备忘', '任务', '日程'] },
+    ];
+
+    const DEFAULT_SPECIAL_TABLES = {
+        option: 'auto',
+        global: 'auto',
+        player: 'auto',
+        skill: 'auto',
+        map: 'auto',
+        coreChar: 'auto',
+        impChar: 'auto',
+        item: 'auto',
+        outfit: 'auto',
+        memo: 'auto',
+    };
+
+    const ACTION_BUTTON_DEFS = [
+        { id: 'acu-btn-open-db', domId: 'acu-fe-btn-open-db', icon: 'fa-database', label: '数据库主界面' },
+        { id: 'acu-btn-open-visualizer', domId: 'acu-fe-btn-open-visualizer', icon: 'fa-table-cells', label: '表格编辑器' },
+        { id: 'acu-btn-manual-update', domId: 'acu-fe-btn-manual-update', icon: 'fa-bolt', label: '手动更新' },
+        { id: 'acu-btn-settings', domId: 'acu-fe-btn-settings', icon: 'fa-cog', label: '前端设置' },
+        { id: 'acu-btn-toggle', domId: 'acu-fe-btn-toggle', icon: 'fa-chevron-down', label: '收起导航' },
+    ];
+
     const DEFAULT_CONFIG = {
         configVersion: CONFIG_VERSION,
         theme: 'dark',
@@ -42,8 +76,8 @@
         optionFontSize: 12,
         dashboardFontSize: 13,
         itemsPerPage: 20,
-        highlightNew: false,
-        highlightColor: 'orange',
+        highlightNew: true,
+        highlightColor: 'theme',
         layout: 'horizontal',
         limitLongText: false,
         showDashboard: true,
@@ -57,25 +91,26 @@
         frontendPosition: 'bottom',
         dashboardPosition: 'panel',
         dbTheme: 'default',
+        specialTables: { ...DEFAULT_SPECIAL_TABLES },
     };
 
     const THEMES = [
-        { id: 'dark', name: '极夜深空 (Dark)' },
-        { id: 'native', name: '跟随酒馆 (Adaptive)' },
-        { id: 'milk-dragon', name: '奶龙配色 (2.2默认)' },
-        { id: 'creamy-minimal', name: '奶油风 (V2)' },
-        { id: 'jirai-kei', name: '地雷色 (V2)' },
-        { id: 'modern', name: '现代清爽 (Modern)' },
-        { id: 'retro', name: '复古羊皮 (Retro)' },
-        { id: 'nightowl', name: '深蓝磨砂 (Night Owl)' },
-        { id: 'aurora', name: '极光幻境 (Aurora)' },
-        { id: 'forest', name: '森之物语 (Forest)' },
-        { id: 'ocean', name: '深海幽蓝 (Ocean)' },
-        { id: 'cyber', name: '赛博霓虹 (Cyber)' },
-        { id: 'sakura', name: '浅粉落樱 (Sakura)' },
-        { id: 'sunset', name: '日落沙滩 (Sunset)' },
-        { id: 'starship', name: '星际迷航 (Starship)' },
-        { id: 'sky', name: '天空之境 (Sky)' },
+        { id: 'dark', name: '极夜深空' },
+        { id: 'native', name: '跟随酒馆' },
+        { id: 'milk-dragon', name: '奶龙配色' },
+        { id: 'creamy-minimal', name: '奶油极简' },
+        { id: 'jirai-kei', name: '暗夜地雷' },
+        { id: 'modern', name: '现代清爽' },
+        { id: 'retro', name: '复古羊皮' },
+        { id: 'nightowl', name: '深蓝磨砂' },
+        { id: 'aurora', name: '极光幻境' },
+        { id: 'forest', name: '森之物语' },
+        { id: 'ocean', name: '深海幽蓝' },
+        { id: 'cyber', name: '赛博霓虹' },
+        { id: 'sakura', name: '浅粉落樱' },
+        { id: 'sunset', name: '日落沙滩' },
+        { id: 'starship', name: '星际迷航' },
+        { id: 'sky', name: '天空之境' },
     ];
 
     const FONTS = [
@@ -128,7 +163,7 @@
             inputBg: '#1e2024',
             overlayBg: 'rgba(0, 0, 0, 0.65)',
             hlDiff: '#00d2d3',
-            hlDiffBg: 'rgba(0, 210, 211, 0.18)',
+            hlDiffBg: 'rgba(0, 210, 211, 0.2)',
             successText: '#4cd964',
             successBg: 'rgba(76, 217, 100, 0.18)',
             warningText: '#ffa726',
@@ -339,7 +374,7 @@
             inputBg: '#ffffff',
             overlayBg: 'rgba(0, 0, 0, 0.45)',
             hlDiff: '#0d6efd',
-            hlDiffBg: 'rgba(13, 110, 253, 0.14)',
+            hlDiffBg: 'rgba(13, 110, 253, 0.15)',
             successText: '#28a745',
             successBg: 'rgba(40, 167, 69, 0.14)',
             warningText: '#d97706',
@@ -381,7 +416,7 @@
             inputBg: '#f5f2eb',
             overlayBg: 'rgba(94, 75, 53, 0.45)',
             hlDiff: '#2980b9',
-            hlDiffBg: 'rgba(41, 128, 185, 0.14)',
+            hlDiffBg: 'rgba(41, 128, 185, 0.15)',
             successText: '#27ae60',
             successBg: 'rgba(39, 174, 96, 0.14)',
             warningText: '#e67e22',
@@ -423,7 +458,7 @@
             inputBg: '#071b2c',
             overlayBg: 'rgba(1, 22, 39, 0.78)',
             hlDiff: '#82aaff',
-            hlDiffBg: 'rgba(130, 170, 255, 0.18)',
+            hlDiffBg: 'rgba(130, 170, 255, 0.2)',
             successText: '#addb67',
             successBg: 'rgba(173, 219, 103, 0.16)',
             warningText: '#ffcb6b',
@@ -507,7 +542,7 @@
             inputBg: '#ffffff',
             overlayBg: 'rgba(27, 94, 32, 0.28)',
             hlDiff: '#1e8449',
-            hlDiffBg: 'rgba(30, 132, 73, 0.16)',
+            hlDiffBg: 'rgba(30, 132, 73, 0.2)',
             successText: '#2e7d32',
             successBg: 'rgba(46, 125, 50, 0.15)',
             warningText: '#d97706',
@@ -548,8 +583,8 @@
             menuText: '#0369a1',
             inputBg: '#ffffff',
             overlayBg: 'rgba(3, 105, 161, 0.25)',
-            hlDiff: '#0284c7',
-            hlDiffBg: 'rgba(2, 132, 199, 0.16)',
+            hlDiff: '#0277bd',
+            hlDiffBg: 'rgba(2, 119, 189, 0.2)',
             successText: '#0288d1',
             successBg: 'rgba(2, 136, 209, 0.14)',
             warningText: '#d97706',
@@ -795,14 +830,14 @@
         'slot_6_1', 'slot_6_2',
     ];
 
-    Object.assign(exports, { SCRIPT_ID, SCRIPT_VERSION, CONFIG_VERSION, INSTANCE_KEY, EVENT_NS, ROOT_CLASS, TAB_DASHBOARD, STORAGE_KEYS, DEFAULT_CONFIG, THEMES, FONTS, HIGHLIGHT_COLORS, THEME_VARS, DEFAULT_ACTION_ORDER, DASHBOARD_SLOT_IDS });
+    Object.assign(exports, { SCRIPT_ID, SCRIPT_VERSION, CONFIG_VERSION, INSTANCE_KEY, EVENT_NS, ROOT_CLASS, TAB_DASHBOARD, STORAGE_KEYS, SPECIAL_TABLE_SLOTS, DEFAULT_SPECIAL_TABLES, ACTION_BUTTON_DEFS, DEFAULT_CONFIG, THEMES, FONTS, HIGHLIGHT_COLORS, THEME_VARS, DEFAULT_ACTION_ORDER, DASHBOARD_SLOT_IDS });
   },
   './utils.js': function (exports, __require) {
     /**
      * 通用工具函数：XSS 转义、颜色解析、图标匹配、节流防抖
      */
 
-    const { HIGHLIGHT_COLORS } = __require('./constants.js');
+    const { DEFAULT_SPECIAL_TABLES, HIGHLIGHT_COLORS, SPECIAL_TABLE_SLOTS } = __require('./constants.js');
 
     const HTML_ESCAPE_MAP = {
         '&': '&amp;',
@@ -940,10 +975,63 @@
     }
 
     function isOptionTableName(name) {
-        return typeof name === 'string' && name.includes('选项');
+        return typeof name === 'string' && SPECIAL_TABLE_SLOTS[0].keywords.some(kw => name.includes(kw));
     }
 
-    Object.assign(exports, { escapeHtml, escapeAttr, normalizeCellValue, deepClone, clamp, resolveColor, resolveTitleColor, getIconForTableName, debounce, rafThrottle, isOptionTableName });
+    function getSpecialTableBinding(config, slotKey) {
+        const raw = config?.specialTables?.[slotKey];
+        if (typeof raw === 'string' && raw.trim()) return raw.trim();
+        return DEFAULT_SPECIAL_TABLES[slotKey] || 'auto';
+    }
+
+    function autoMatchSpecialTable(tablesByName, slotKey, excludeNames = new Set()) {
+        const slot = SPECIAL_TABLE_SLOTS.find(s => s.key === slotKey);
+        if (!slot) return null;
+        const names = Object.keys(tablesByName || {});
+        for (const kw of slot.keywords) {
+            const hit = names.find(n => !excludeNames.has(n) && n.includes(kw));
+            if (hit) return tablesByName[hit];
+        }
+        return null;
+    }
+
+    function resolveSpecialTable(tablesByName, slotKey, config = null, excludeNames = new Set()) {
+        const tables = tablesByName || {};
+        const binding = getSpecialTableBinding(config, slotKey);
+        if (binding === 'none') return null;
+        if (binding !== 'auto') {
+            const direct = tables[binding];
+            return direct && !excludeNames.has(direct.name) ? direct : null;
+        }
+        return autoMatchSpecialTable(tables, slotKey, excludeNames);
+    }
+
+    function isTableSpecializedAsOption(tableName, config = null) {
+        if (!tableName) return false;
+        const binding = getSpecialTableBinding(config, 'option');
+        if (binding === 'none') return false;
+        if (binding !== 'auto') return tableName === binding;
+        return isOptionTableName(tableName);
+    }
+
+    function resolveOptionTables(tablesByName, orderedNames, config = null) {
+        const tables = tablesByName || {};
+        const names = Array.isArray(orderedNames) ? orderedNames : Object.keys(tables);
+        const binding = getSpecialTableBinding(config, 'option');
+        if (binding === 'none') return [];
+        if (binding !== 'auto') {
+            return tables[binding] ? [tables[binding]] : [];
+        }
+        const matched = [];
+        for (const name of names) {
+            if (tables[name] && isOptionTableName(name)) {
+                matched.push(tables[name]);
+            }
+        }
+        return matched;
+    }
+
+    Object.assign(exports, { escapeHtml, escapeAttr, normalizeCellValue, deepClone, clamp, resolveColor, resolveTitleColor, getIconForTableName, debounce, rafThrottle, isOptionTableName, getSpecialTableBinding, autoMatchSpecialTable, resolveSpecialTable, isTableSpecializedAsOption, resolveOptionTables });
   },
   './host.js': function (exports, __require) {
     /**
@@ -1256,7 +1344,7 @@
      * - 规范化主题 ID，防止未知旧主题导致样式变量缺失
      */
 
-    const { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS, THEME_VARS } = __require('./constants.js');
+    const { CONFIG_VERSION, DEFAULT_CONFIG, DEFAULT_SPECIAL_TABLES, STORAGE_KEYS, THEME_VARS } = __require('./constants.js');
     const { getHostWindow } = __require('./host.js');
     const { deepClone } = __require('./utils.js');
 
@@ -1337,18 +1425,37 @@
         const saved = readJson(STORAGE_KEYS.UI_CONFIG, null);
         const base = {
             ...DEFAULT_CONFIG,
+            specialTables: { ...DEFAULT_SPECIAL_TABLES },
             gridColumns: isNarrow ? 4 : DEFAULT_CONFIG.gridColumns,
         };
         if (!saved || typeof saved !== 'object') return base;
 
-        const merged = { ...base, ...saved };
+        const merged = {
+            ...base,
+            ...saved,
+            specialTables: {
+                ...DEFAULT_SPECIAL_TABLES,
+                ...(saved.specialTables && typeof saved.specialTables === 'object' ? saved.specialTables : {}),
+            },
+        };
 
-        // V14.1 一次性升级迁移：将旧版默认嵌入消息的仪表盘迁至表格导航栏，后续仍允许用户在设置里改回
+        // 一次性升级迁移：
+        // - v2: 将旧版默认嵌入消息的仪表盘迁至表格导航栏
+        // - v3: 将更新高亮默认对齐骰子前端（跟随主题 --acu-hl-diff 且默认开启）
+        // - v4: 补齐可自定义的特殊化表格映射（specialTables）默认值
         const savedVer = Number(saved.configVersion) || 0;
         if (savedVer < CONFIG_VERSION) {
             merged.configVersion = CONFIG_VERSION;
-            if (merged.dashboardPosition === 'embedded') {
+            if (savedVer < 2 && merged.dashboardPosition === 'embedded') {
                 merged.dashboardPosition = 'panel';
+            }
+            if (savedVer < 3) {
+                if (!saved.highlightColor || saved.highlightColor === 'orange') {
+                    merged.highlightColor = 'theme';
+                }
+                if (saved.highlightNew === false || saved.highlightNew === undefined) {
+                    merged.highlightNew = true;
+                }
             }
             writeJson(STORAGE_KEYS.UI_CONFIG, merged);
         }
@@ -1363,9 +1470,14 @@
     }
 
     function saveConfig(patch) {
+        const curr = getConfig();
+        const nextSpecial = patch && patch.specialTables && typeof patch.specialTables === 'object'
+            ? { ...DEFAULT_SPECIAL_TABLES, ...(curr.specialTables || {}), ...patch.specialTables }
+            : { ...DEFAULT_SPECIAL_TABLES, ...(curr.specialTables || {}) };
         const merged = {
-            ...getConfig(),
+            ...curr,
             ...(patch || {}),
+            specialTables: nextSpecial,
             configVersion: CONFIG_VERSION,
         };
         writeJson(STORAGE_KEYS.UI_CONFIG, merged);
@@ -1619,8 +1731,48 @@
         return false;
     }
 
+    function parseValidOrderNo(val) {
+        if (val === null || val === undefined || val === '') return null;
+        const n = Number(val);
+        return Number.isFinite(n) ? n : null;
+    }
+
+    function readTemplateOrderFallback(api) {
+        const byKey = new Map();
+        const byUid = new Map();
+        const byName = new Map();
+        if (!api || typeof api.getTableTemplate !== 'function') {
+            return { byKey, byUid, byName };
+        }
+        try {
+            let tpl = api.getTableTemplate({ scope: 'chat' });
+            if (!tpl) tpl = api.getTableTemplate({ scope: 'global' });
+            if (typeof tpl === 'string') {
+                try { tpl = JSON.parse(tpl); } catch { tpl = null; }
+            }
+            if (!tpl || typeof tpl !== 'object') return { byKey, byUid, byName };
+            let tplIdx = 0;
+            for (const key of Object.keys(tpl)) {
+                if (!key.startsWith('sheet_')) continue;
+                const sheet = tpl[key];
+                if (!sheet || typeof sheet !== 'object') continue;
+                const info = {
+                    orderNo: parseValidOrderNo(sheet.orderNo),
+                    tplIdx: tplIdx++,
+                };
+                byKey.set(key, info);
+                if (sheet.uid) byUid.set(String(sheet.uid), info);
+                if (sheet.name) byName.set(String(sheet.name), info);
+            }
+        } catch {
+            // ignore template read failures
+        }
+        return { byKey, byUid, byName };
+    }
+
     /**
      * 将原始 shujuku JSON 规范化为按 orderNo 严格升序排列的表格集合
+     * 若运行时快照中个别表缺失 orderNo，则自动回退读取当前聊天模板中的 orderNo 与表序
      */
     function processJsonData(rawJson, api = null) {
         if (!rawJson || typeof rawJson !== 'object') {
@@ -1629,6 +1781,7 @@
 
         const entries = [];
         let insertionIdx = 0;
+        let hasMissingOrderNo = false;
 
         for (const sheetKey of Object.keys(rawJson)) {
             if (!sheetKey.startsWith('sheet_')) continue;
@@ -1637,21 +1790,45 @@
             const content = Array.isArray(sheet.content) ? sheet.content : [];
             const headers = Array.isArray(content[0]) ? content[0] : [];
             const rawRows = content.slice(1).filter(r => Array.isArray(r));
-            const orderNo = Number.isFinite(Number(sheet.orderNo)) ? Number(sheet.orderNo) : Number.MAX_SAFE_INTEGER;
+            const parsedOrder = parseValidOrderNo(sheet.orderNo);
+            if (parsedOrder === null) hasMissingOrderNo = true;
 
             entries.push({
                 sheetKey,
                 sheet,
                 headers,
                 rawRows,
-                orderNo,
+                orderNo: parsedOrder,
+                tplIdx: Number.MAX_SAFE_INTEGER,
                 insertionIdx: insertionIdx++,
             });
         }
 
-        // 严格按 orderNo 升序排列（相同或缺失时保持原序）
+        if (hasMissingOrderNo && api) {
+            const fallback = readTemplateOrderFallback(api);
+            for (const item of entries) {
+                const hit = fallback.byKey.get(item.sheetKey)
+                    || (item.sheet.uid ? fallback.byUid.get(String(item.sheet.uid)) : null)
+                    || fallback.byName.get(String(item.sheet.name));
+                if (hit) {
+                    if (item.orderNo === null && hit.orderNo !== null) {
+                        item.orderNo = hit.orderNo;
+                    }
+                    item.tplIdx = hit.tplIdx;
+                }
+            }
+        }
+
+        for (const item of entries) {
+            if (item.orderNo === null) {
+                item.orderNo = item.tplIdx !== Number.MAX_SAFE_INTEGER ? item.tplIdx : Number.MAX_SAFE_INTEGER;
+            }
+        }
+
+        // 严格按 orderNo 升序排列（相同或缺失时依次按模板顺序、原始键顺序稳定排列）
         entries.sort((a, b) => {
             if (a.orderNo !== b.orderNo) return a.orderNo - b.orderNo;
+            if (a.tplIdx !== b.tplIdx) return a.tplIdx - b.tplIdx;
             return a.insertionIdx - b.insertionIdx;
         });
 
@@ -1985,7 +2162,8 @@
     ];
 
     function buildCssVarsObject(config, extra = {}) {
-        const colorVal = resolveColor(config.highlightColor, 'orange');
+        const useThemeHighlight = !config.highlightColor || config.highlightColor === 'theme';
+        const colorVal = useThemeHighlight ? null : resolveColor(config.highlightColor, 'cyan');
         const titleColorVal = resolveTitleColor(config);
         const gridCols = config.gridColumns > 0
             ? `repeat(${config.gridColumns}, minmax(0, 1fr))`
@@ -1997,8 +2175,8 @@
             '--acu-font-size': `${config.fontSize || 13}px`,
             '--acu-opt-font-size': `${config.optionFontSize || 12}px`,
             '--acu-dash-font-size': `${config.dashboardFontSize || 13}px`,
-            '--acu-highlight': colorVal.main,
-            '--acu-highlight-bg': colorVal.bg,
+            '--acu-highlight': colorVal ? colorVal.main : 'var(--acu-hl-diff)',
+            '--acu-highlight-bg': colorVal ? colorVal.bg : 'var(--acu-hl-diff-bg)',
             '--acu-title-color': titleColorVal,
             '--acu-nav-cols': gridCols,
             '--acu-text-max-height': limitLongText ? '96px' : 'none',
@@ -2283,8 +2461,8 @@
                 --acu-motion-normal: 220ms;
                 --acu-ease-standard: cubic-bezier(0.2, 0, 0, 1);
                 --acu-focus-ring: 0 0 0 2px color-mix(in srgb, var(--acu-accent) 34%, transparent);
-                --acu-highlight: #d35400;
-                --acu-highlight-bg: rgba(211, 84, 0, 0.14);
+                --acu-highlight: var(--acu-hl-diff);
+                --acu-highlight-bg: var(--acu-hl-diff-bg);
                 --acu-title-color: var(--acu-text-main);
             }
             @media (hover: none) and (pointer: coarse) {
@@ -2810,11 +2988,13 @@
             }
             .acu-wrapper${R} .acu-card-grid {
                 display: flex !important;
+                flex-direction: row !important;
                 flex-wrap: nowrap !important;
                 gap: 12px !important;
                 align-items: flex-start !important;
             }
             .acu-wrapper${R} .acu-layout-vertical .acu-card-grid {
+                flex-direction: row !important;
                 flex-wrap: wrap !important;
                 justify-content: flex-start !important;
                 padding-bottom: 6px;
@@ -2879,11 +3059,6 @@
                 flex-direction: column !important;
                 position: relative !important;
                 transition: border-color var(--acu-motion-fast) var(--acu-ease-standard), box-shadow var(--acu-motion-fast) var(--acu-ease-standard), transform var(--acu-motion-fast) var(--acu-ease-standard);
-            }
-            .acu-wrapper${R} .acu-data-card.acu-single-card {
-                flex: 1 1 auto !important;
-                width: 100% !important;
-                max-width: 100% !important;
             }
             .acu-wrapper${R} .acu-data-card:hover {
                 transform: translateY(-1px);
@@ -3073,12 +3248,19 @@
             .acu-cell-locked {
                 background: rgba(255, 167, 38, 0.07) !important;
             }
+            @keyframes acuPulseHighlight {
+                0% { opacity: 0.72; }
+                50% { opacity: 1; }
+                100% { opacity: 0.72; }
+            }
             .acu-highlight-changed {
                 color: var(--acu-highlight, var(--acu-hl-diff)) !important;
                 background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
                 border-radius: 4px;
                 padding: 0 4px;
                 font-weight: 700;
+                display: inline-block;
+                animation: acuPulseHighlight 2s infinite;
             }
 
             /* 统一复选框 */
@@ -3734,6 +3916,7 @@
             .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog {
                 width: 380px !important;
                 max-width: min(380px, 92vw) !important;
+                text-align: left !important;
             }
 
             .acu-edit-overlay${R} .acu-edit-header,
@@ -3751,12 +3934,14 @@
                 font-size: 14px !important;
             }
             .acu-edit-overlay${R} .acu-settings-title {
-                display: inline-flex;
-                align-items: center;
-                gap: 8px;
-                font-size: 15px;
-                font-weight: 700;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: flex-start !important;
+                gap: 8px !important;
+                font-size: 15px !important;
+                font-weight: 700 !important;
                 min-width: 0;
+                text-align: left !important;
             }
             .acu-edit-overlay${R} .acu-settings-title-icon {
                 color: var(--acu-accent);
@@ -3794,7 +3979,7 @@
             .acu-edit-overlay${R} .acu-settings-group-title {
                 display: flex !important;
                 align-items: center !important;
-                justify-content: space-between !important;
+                justify-content: flex-start !important;
                 gap: 8px !important;
                 padding: 11px 13px !important;
                 font-size: 13px !important;
@@ -3803,16 +3988,19 @@
                 background: var(--acu-table-head) !important;
                 cursor: pointer !important;
                 user-select: none;
+                text-align: left !important;
                 transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
             }
             .acu-edit-overlay${R} .acu-settings-group-title:hover {
                 background: var(--acu-table-hover) !important;
             }
             .acu-edit-overlay${R} .acu-settings-group-title-main {
-                display: inline-flex;
-                align-items: center;
-                gap: 8px;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: flex-start !important;
+                gap: 8px !important;
                 min-width: 0;
+                text-align: left !important;
             }
             .acu-edit-overlay${R} .acu-group-chevron {
                 font-size: 10px;
@@ -3829,32 +4017,33 @@
 
             .acu-edit-overlay${R} .acu-setting-row {
                 display: flex !important;
+                flex-direction: row !important;
                 justify-content: space-between !important;
                 align-items: center !important;
                 padding: 9px 0 !important;
                 border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 62%, transparent) !important;
                 gap: 10px !important;
                 min-height: 42px;
+                text-align: left !important;
             }
             .acu-edit-overlay${R} .acu-setting-row:last-child { border-bottom: none !important; }
             .acu-edit-overlay${R} .acu-setting-row[hidden] { display: none !important; }
-            .acu-edit-overlay${R} .acu-setting-dependent-row { margin-left: 16px; min-height: 38px; }
+            .acu-edit-overlay${R} .acu-setting-dependent-row { margin-left: 0 !important; min-height: 40px; }
             .acu-edit-overlay${R} .acu-setting-info {
-                display: flex;
-                flex-direction: column;
-                gap: 1px;
-                flex: 1 1 auto;
-                min-width: 0;
+                display: flex !important;
+                flex-direction: row !important;
+                align-items: center !important;
+                justify-content: flex-start !important;
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                text-align: left !important;
             }
             .acu-edit-overlay${R} .acu-setting-label {
-                font-size: 13px;
-                color: var(--acu-text-main);
-                font-weight: 500;
-            }
-            .acu-edit-overlay${R} .acu-setting-hint {
-                font-size: 10.5px;
-                color: var(--acu-text-sub);
-                opacity: 0.78;
+                font-size: 13px !important;
+                color: var(--acu-text-main) !important;
+                font-weight: 500 !important;
+                text-align: left !important;
+                width: 100%;
             }
 
             /* 骰子前端下拉框 / 分段开关 / 步进器 */
@@ -3869,6 +4058,8 @@
                 min-width: 135px !important;
                 max-width: 190px !important;
                 width: auto !important;
+                text-align: left !important;
+                text-align-last: left !important;
                 cursor: pointer !important;
                 -webkit-appearance: none !important;
                 appearance: none !important;
@@ -3965,9 +4156,31 @@
             /* 颜色圆点 */
             .acu-edit-overlay${R} .acu-color-row {
                 display: flex;
-                gap: 7px;
+                gap: 6px;
                 align-items: center;
                 flex-wrap: wrap;
+            }
+            .acu-edit-overlay${R} button.acu-color-theme-chip {
+                width: auto !important;
+                min-width: 0 !important;
+                height: 22px !important;
+                margin: 0 !important;
+                padding: 0 7px !important;
+                border-radius: 999px !important;
+                border: 1px solid var(--acu-border) !important;
+                background: var(--acu-hl-diff-bg) !important;
+                color: var(--acu-hl-diff) !important;
+                font-size: 11px !important;
+                font-weight: 600 !important;
+                cursor: pointer !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                gap: 4px !important;
+                box-shadow: none !important;
+            }
+            .acu-edit-overlay${R} button.acu-color-theme-chip.selected {
+                border-color: var(--acu-hl-diff) !important;
+                box-shadow: 0 0 0 1px var(--acu-hl-diff) !important;
             }
             .acu-edit-overlay${R} .acu-color-circle,
             .acu-edit-overlay${R} .acu-custom-color-btn {
@@ -3996,7 +4209,100 @@
                 cursor: pointer;
             }
 
+            /* 选项表特殊化视图（骰子前端 .acu-option-table-*） */
+            .acu-wrapper${R} .acu-option-table-content {
+                padding: 12px !important;
+                overflow-x: hidden !important;
+                overflow-y: auto !important;
+            }
+            .acu-wrapper${R} .acu-option-table-grid {
+                display: block !important;
+                width: 100% !important;
+            }
+            .acu-wrapper${R} .acu-option-table-panel {
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 6px !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                background: transparent !important;
+                border: none !important;
+            }
+            .acu-wrapper${R} button.acu-opt-btn.acu-option-table-row {
+                width: 100% !important;
+                max-width: none !important;
+                min-height: 34px !important;
+                margin: 0 !important;
+                padding: 8px 11px !important;
+                display: flex !important;
+                flex-direction: row !important;
+                align-items: flex-start !important;
+                justify-content: flex-start !important;
+                gap: 10px !important;
+                background: var(--acu-opt-bg, var(--acu-btn-bg)) !important;
+                border: 1px solid var(--acu-border) !important;
+                border-radius: 6px !important;
+                color: var(--acu-text-main) !important;
+                font-size: var(--acu-opt-font-size, 12.5px) !important;
+                line-height: 1.45 !important;
+                font-weight: 400 !important;
+                text-align: left !important;
+                cursor: pointer !important;
+                box-shadow: none !important;
+                transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard), transform var(--acu-motion-fast) var(--acu-ease-standard) !important;
+            }
+            .acu-wrapper${R} button.acu-opt-btn.acu-option-table-row:hover {
+                background: var(--acu-btn-hover) !important;
+                border-color: var(--acu-accent) !important;
+                transform: translateY(-1px);
+            }
+            .acu-wrapper${R} button.acu-opt-btn.acu-option-table-row.acu-highlight-changed {
+                border-color: var(--acu-highlight) !important;
+                background: var(--acu-highlight-bg) !important;
+                color: var(--acu-text-main) !important;
+                font-weight: 500 !important;
+            }
+            .acu-wrapper${R} .acu-option-table-index {
+                flex: 0 0 auto !important;
+                color: var(--acu-accent) !important;
+                font-weight: 700 !important;
+                font-size: 12px !important;
+                line-height: 1.45 !important;
+            }
+            .acu-wrapper${R} .acu-option-table-text {
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                white-space: pre-wrap !important;
+                word-break: break-word !important;
+                text-align: left !important;
+            }
+            .acu-wrapper${R} .acu-option-table-empty {
+                padding: 20px 12px;
+                text-align: center;
+                color: var(--acu-text-sub);
+                font-size: 12.5px;
+            }
+
             /* 表格管理列表（骰子前端 .acu-table-manager-list） */
+            .acu-edit-overlay${R} .acu-settings-subhead {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: flex-start !important;
+                gap: 6px !important;
+                margin: 10px 0 6px !important;
+                padding-top: 8px !important;
+                border-top: 1px solid var(--acu-border) !important;
+                font-size: 12.5px !important;
+                font-weight: 600 !important;
+                color: var(--acu-text-main) !important;
+                text-align: left !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-subhead i {
+                color: var(--acu-accent);
+                font-size: 12px;
+            }
             .acu-edit-overlay${R} .acu-table-manager-list {
                 display: flex;
                 flex-direction: column;
@@ -4038,6 +4344,7 @@
                 min-width: 0;
                 font-size: 12.5px;
                 color: var(--acu-text-main);
+                text-align: left !important;
                 white-space: nowrap;
                 overflow: hidden;
                 text-overflow: ellipsis;
@@ -4254,16 +4561,7 @@
     const { ROOT_CLASS, TAB_DASHBOARD } = __require('./constants.js');
     const { getJQ } = __require('./host.js');
     const { getDashEmbCollapsed, saveDashEmbCollapsed } = __require('./storage.js');
-    const { escapeAttr, escapeHtml, normalizeCellValue } = __require('./utils.js');
-
-    function findTableByKeywords(tablesByName, keywords, excludeNames = new Set()) {
-        const names = Object.keys(tablesByName || {});
-        for (const kw of keywords) {
-            const hit = names.find(n => !excludeNames.has(n) && n.includes(kw));
-            if (hit) return tablesByName[hit];
-        }
-        return null;
-    }
+    const { escapeAttr, escapeHtml, normalizeCellValue, resolveSpecialTable } = __require('./utils.js');
 
     function findColIdx(table, keywords) {
         if (!table || !Array.isArray(table.headers)) return -1;
@@ -4315,18 +4613,18 @@
         return 2;
     }
 
-    function renderDashboardHtml(tablesByName, { isEmbedded = false } = {}) {
+    function renderDashboardHtml(tablesByName, { isEmbedded = false, config = null } = {}) {
         const tables = tablesByName || {};
 
-        const globalTbl = findTableByKeywords(tables, ['全局数据', '全局']);
-        const playerTbl = findTableByKeywords(tables, ['主角信息', '主角', '玩家']);
-        const skillTbl = findTableByKeywords(tables, ['才艺技能', '技能', '能力', '功法']);
-        const mapTbl = findTableByKeywords(tables, ['世界地图', '地图', '地点', '场景']);
-        const coreCharTbl = findTableByKeywords(tables, ['核心人物', '核心角色']);
-        const impCharTbl = findTableByKeywords(tables, ['重要角色', '重要人物', '周边人物', '人物', '角色'], new Set(coreCharTbl ? [coreCharTbl.name] : []));
-        const itemTbl = findTableByKeywords(tables, ['物品', '背包', '道具', '物资']);
-        const outfitTbl = findTableByKeywords(tables, ['装扮', '装备', '服饰', '穿搭']);
-        const memoTbl = findTableByKeywords(tables, ['备忘录', '备忘', '任务', '日程']);
+        const globalTbl = resolveSpecialTable(tables, 'global', config);
+        const playerTbl = resolveSpecialTable(tables, 'player', config);
+        const skillTbl = resolveSpecialTable(tables, 'skill', config);
+        const mapTbl = resolveSpecialTable(tables, 'map', config);
+        const coreCharTbl = resolveSpecialTable(tables, 'coreChar', config);
+        const impCharTbl = resolveSpecialTable(tables, 'impChar', config, new Set(coreCharTbl ? [coreCharTbl.name] : []));
+        const itemTbl = resolveSpecialTable(tables, 'item', config);
+        const outfitTbl = resolveSpecialTable(tables, 'outfit', config);
+        const memoTbl = resolveSpecialTable(tables, 'memo', config);
 
         // 1. 解析全局状态（时间、天气、当前地点）
         let currentTime = '';
@@ -4780,13 +5078,15 @@
      * 数据表格面板渲染（骰子前端 UI 风格）：
      * - 双行左标题（.acu-title-main + .acu-title-sub）与右侧分组幽灵动作条（.acu-table-action-set + .acu-panel-control-set）
      * - 顶栏内置倒序切换、单列/双列切换、胶囊搜索框、新增行、多选删除、高度拖拽与关闭按钮
-     * - 单条记录表（如全局数据表、主角信息表）自动舒展铺满，多条记录按卡片宽度横向/竖向整齐排布
+     * - 选项表特殊化渲染（骰子前端可点击叙事条目面板，支持自定义绑定与原始编辑入口）
+     * - 所有数据卡片严格按从左到右前后顺序排列（高亮在原地生效，绝不打乱条目顺序）
      * - 完整保留 2.2+ 表锁角标、row_id 精确变更 Diff 高亮与全量 XSS 转义
      */
 
     const { isCellLocked, isRowLocked } = __require('./data.js');
+    const { extractOptionEntries } = __require('./optionsPanel.js');
     const { getReverseOrderTables, getTableStyles } = __require('./storage.js');
-    const { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } = __require('./utils.js');
+    const { escapeAttr, escapeHtml, getIconForTableName, isTableSpecializedAsOption, normalizeCellValue } = __require('./utils.js');
 
     function buildPageRange(currentPage, totalPages) {
         if (totalPages <= 7) {
@@ -4801,7 +5101,145 @@
         return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
     }
 
+    function renderOptionTablePanelHtml(table, state, config) {
+        const tableName = table.name;
+        const safeTableName = escapeHtml(tableName);
+        const attrTableName = escapeAttr(tableName);
+        const iconClass = getIconForTableName(tableName);
+        const isReversed = getReverseOrderTables().includes(tableName);
+        const searchTerm = (state.searchTerm || '').trim().toLowerCase();
+
+        let entries = extractOptionEntries(table).map(entry => {
+            const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${entry.rowId}`));
+            const isCellChanged = Boolean(
+                config.highlightNew && (
+                    isRowNew || state.diffMap.has(`${table.key}::cell::${entry.rowId}::${entry.colIdx}`)
+                )
+            );
+            return { ...entry, isChanged: isCellChanged };
+        });
+
+        const totalCount = entries.length;
+        if (searchTerm) {
+            entries = entries.filter(item =>
+                item.text.toLowerCase().includes(searchTerm) || item.header.toLowerCase().includes(searchTerm)
+            );
+        }
+        if (isReversed) {
+            entries = [...entries].reverse();
+        }
+
+        const itemsPerPage = Math.max(1, Number(config.itemsPerPage) || 20);
+        const displayTotal = entries.length;
+        const totalPages = Math.max(1, Math.ceil(displayTotal / itemsPerPage));
+        if (state.currentPage > totalPages) state.currentPage = 1;
+        if (state.currentPage < 1) state.currentPage = 1;
+
+        const startIdx = (state.currentPage - 1) * itemsPerPage;
+        const endIdx = startIdx + itemsPerPage;
+        const sliced = entries.slice(startIdx, endIdx);
+
+        const subText = displayTotal === 0
+            ? (searchTerm ? `无匹配选项 (共 ${totalCount} 项)` : '暂无可点击选项')
+            : `(${startIdx + 1}-${Math.min(endIdx, displayTotal)} / 共${displayTotal}项${searchTerm ? ` · 筛选自${totalCount}` : ''})`;
+
+        const rowsHtml = sliced.length > 0
+            ? sliced.map((item, idx) => {
+                const displayIndex = startIdx + idx + 1;
+                const hlCls = item.isChanged ? 'acu-highlight-changed' : '';
+                return `
+                    <button type="button" class="acu-opt-btn acu-option-table-row ${hlCls}"
+                            data-opt-val="${escapeAttr(item.text)}"
+                            data-key="${escapeAttr(table.key)}"
+                            data-tname="${attrTableName}"
+                            data-row="${item.dataRowIdx}"
+                            data-col="${item.colIdx}"
+                            title="${escapeAttr(item.header)}">
+                        <span class="acu-option-table-index">#${displayIndex}</span>
+                        <span class="acu-option-table-text">${escapeHtml(item.text)}</span>
+                    </button>
+                `;
+            }).join('')
+            : `<div class="acu-option-table-empty">${searchTerm ? `未找到匹配 “${escapeHtml(state.searchTerm)}” 的选项` : '暂无可点击选项'}</div>`;
+
+        let html = `
+            <div class="acu-panel-header">
+                <div class="acu-panel-title">
+                    <div class="acu-title-main">
+                        <i class="fa-solid ${escapeAttr(iconClass)}"></i>
+                        <span class="acu-title-text">${safeTableName}</span>
+                    </div>
+                    <div class="acu-title-sub">
+                        <span>${escapeHtml(subText)}</span>
+                        ${isReversed ? '<span style="color:var(--acu-accent);">↓倒序</span>' : ''}
+                    </div>
+                </div>
+                <div class="acu-header-actions acu-table-header-actions">
+                    <div class="acu-table-action-set">
+                        <button type="button" class="acu-view-btn" id="acu-btn-edit-option-row" data-table="${attrTableName}" title="编辑选项表内容">
+                            <i class="fa-solid fa-pen"></i>
+                        </button>
+                        ${totalCount > 1 ? `
+                            <button type="button" class="acu-view-btn acu-reverse-btn ${isReversed ? 'active' : ''}" data-table="${attrTableName}" data-reversed="${isReversed ? 'true' : 'false'}" title="${isReversed ? '当前：倒序，点击切正序' : '当前：正序，点击切倒序'}">
+                                <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                            </button>
+                        ` : ''}
+                        <div class="acu-search-wrapper">
+                            <i class="fa-solid fa-search acu-search-icon"></i>
+                            <input type="text" class="acu-search-input" id="acu-search-input" placeholder="搜索选项..." value="${escapeAttr(state.searchTerm || '')}" />
+                        </div>
+                    </div>
+                    <div class="acu-panel-control-set">
+                        <button type="button" class="acu-view-btn" id="acu-btn-refresh" title="刷新数据">
+                            <i class="fa-solid fa-sync-alt"></i>
+                        </button>
+                        <div class="acu-height-control">
+                            <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
+                        </div>
+                        <button type="button" class="acu-close-btn" id="acu-btn-close" title="关闭">
+                            <i class="fa-solid fa-times"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="acu-panel-content acu-option-table-content">
+                <div class="acu-card-grid acu-option-table-grid">
+                    <div class="acu-option-panel acu-option-table-panel">
+                        ${rowsHtml}
+                    </div>
+                </div>
+            </div>
+        `;
+
+        if (totalPages > 1) {
+            const range = buildPageRange(state.currentPage, totalPages);
+            const pageBtns = range.map(p => (
+                p === '...'
+                    ? '<span class="acu-page-info">...</span>'
+                    : `<button type="button" class="acu-page-btn ${p === state.currentPage ? 'active' : ''}" data-page="${p}">${p}</button>`
+            )).join('');
+
+            html += `
+                <div class="acu-panel-footer">
+                    <button type="button" class="acu-page-btn" data-page="${state.currentPage - 1}" ${state.currentPage <= 1 ? 'disabled' : ''}>
+                        <i class="fa-solid fa-chevron-left"></i>
+                    </button>
+                    ${pageBtns}
+                    <button type="button" class="acu-page-btn" data-page="${state.currentPage + 1}" ${state.currentPage >= totalPages ? 'disabled' : ''}>
+                        <i class="fa-solid fa-chevron-right"></i>
+                    </button>
+                </div>
+            `;
+        }
+
+        return html;
+    }
+
     function renderTablePanelHtml(table, state, config) {
+        if (table && isTableSpecializedAsOption(table.name, config)) {
+            return renderOptionTablePanelHtml(table, state, config);
+        }
+
         const tableName = table.name;
         const safeTableName = escapeHtml(tableName);
         const attrTableName = escapeAttr(tableName);
@@ -4879,15 +5317,11 @@
         }
 
         const isReversed = getReverseOrderTables().includes(tableName);
-        processedRows.sort((a, b) => {
-            if (config.highlightNew) {
-                if (a.hasChange && !b.hasChange) return -1;
-                if (!a.hasChange && b.hasChange) return 1;
-            }
-            return isReversed
+        processedRows.sort((a, b) => (
+            isReversed
                 ? b.row.dataRowIdx - a.row.dataRowIdx
-                : a.row.dataRowIdx - b.row.dataRowIdx;
-        });
+                : a.row.dataRowIdx - b.row.dataRowIdx
+        ));
 
         const totalCount = table.rows.length;
         const displayTotal = processedRows.length;
@@ -4907,7 +5341,6 @@
         const subText = displayTotal === 0
             ? `无匹配记录 (共 ${totalCount} 项)`
             : `(${startIdx + 1}-${Math.min(endIdx, displayTotal)} / 共${displayTotal}项${searchTerm ? ` · 筛选自${totalCount}` : ''})`;
-        const isSingleCard = slicedRows.length === 1;
 
         let html = `
             <div class="acu-panel-header">
@@ -5027,7 +5460,7 @@
             }
 
             html += `
-                <div class="acu-data-card ${isSingleCard ? 'acu-single-card' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                     ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                     <div class="acu-card-header">
                         ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
@@ -5094,17 +5527,31 @@
     const { getOptCollapsed, saveOptCollapsed } = __require('./storage.js');
     const { escapeAttr, escapeHtml, normalizeCellValue } = __require('./utils.js');
 
+    function extractOptionEntries(table) {
+        const entries = [];
+        if (!table || !Array.isArray(table.rows)) return entries;
+        const headers = Array.isArray(table.headers) ? table.headers : [];
+        for (const row of table.rows) {
+            for (const cIdx of table.visibleColIndices) {
+                const text = normalizeCellValue(row.cells[cIdx]).trim();
+                if (!text || text === 'auto_merged' || text === '暂无') continue;
+                entries.push({
+                    text,
+                    header: normalizeCellValue(headers[cIdx]).trim() || `选项${cIdx}`,
+                    dataRowIdx: row.dataRowIdx,
+                    rowId: row.rowId,
+                    colIdx: cIdx,
+                });
+            }
+        }
+        return entries;
+    }
+
     function extractOptionItems(optionTables) {
         const items = [];
         for (const table of optionTables || []) {
-            if (!table || !Array.isArray(table.rows)) continue;
-            for (const row of table.rows) {
-                for (const cIdx of table.visibleColIndices) {
-                    const text = normalizeCellValue(row.cells[cIdx]).trim();
-                    if (text && text !== 'auto_merged') {
-                        items.push(text);
-                    }
-                }
+            for (const entry of extractOptionEntries(table)) {
+                items.push(entry.text);
             }
         }
         return items;
@@ -5181,7 +5628,7 @@
         $container.find('.acu-option-panel').toggleClass('collapsed', nextCollapsed);
     }
 
-    Object.assign(exports, { extractOptionItems, computeOptionGridColumns, buildOptionsHtml, mountEmbeddedOptions, toggleEmbeddedOptionsCollapse });
+    Object.assign(exports, { extractOptionEntries, extractOptionItems, computeOptionGridColumns, buildOptionsHtml, mountEmbeddedOptions, toggleEmbeddedOptionsCollapse });
   },
   './modals.js': function (exports, __require) {
     /**
@@ -5192,12 +5639,12 @@
      * - 骰子风格 380px 设置弹窗（可折叠分组、分段开关、步进器、内置表格显示/倒序/排序管理、2.2+ 主题同步）
      */
 
-    const { EVENT_NS, FONTS, HIGHLIGHT_COLORS, ROOT_CLASS, SCRIPT_VERSION, THEMES, } = __require('./constants.js');
+    const { ACTION_BUTTON_DEFS, DEFAULT_ACTION_ORDER, DEFAULT_SPECIAL_TABLES, EVENT_NS, FONTS, HIGHLIGHT_COLORS, ROOT_CLASS, SCRIPT_VERSION, SPECIAL_TABLE_SLOTS, TAB_DASHBOARD, THEMES, } = __require('./constants.js');
     const { crudService, isCellLocked, isRowDeleteBlockedByLock, isRowLocked, } = __require('./data.js');
     const { getDB, getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
-    const { getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedTableOrder, getSettingsExpandedGroups, getTableStyles, saveConfig, saveHiddenTables, saveReverseOrderTables, saveSettingsExpandedGroups, saveTableOrder, } = __require('./storage.js');
+    const { getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSettingsExpandedGroups, getTableStyles, saveActionOrder, saveConfig, saveHiddenTables, saveReverseOrderTables, saveSettingsExpandedGroups, saveTableOrder, } = __require('./storage.js');
     const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
-    const { clamp, escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue, } = __require('./utils.js');
+    const { autoMatchSpecialTable, clamp, escapeAttr, escapeHtml, getIconForTableName, getSpecialTableBinding, normalizeCellValue, } = __require('./utils.js');
 
     function bindEscToClose(closeFn) {
         const $ = getJQ();
@@ -5302,14 +5749,13 @@
                 <div class="acu-edit-dialog ${themeCls}">
                     <div class="acu-edit-header">
                         <span>${escapeHtml(title)}</span>
-                        <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 保存</span>
                     </div>
                     <div class="acu-edit-body">
                         <textarea class="acu-edit-textarea" spellcheck="false"></textarea>
                     </div>
                     <div class="acu-dialog-btns">
                         <button type="button" class="acu-dialog-btn" id="dlg-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-save"><i class="fa-solid fa-check"></i> 保存</button>
+                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-save" title="Ctrl+Enter 保存"><i class="fa-solid fa-check"></i> 保存</button>
                     </div>
                 </div>
             </div>
@@ -5371,12 +5817,11 @@
                 <div class="acu-edit-dialog ${themeCls}">
                     <div class="acu-edit-header">
                         <span>整体编辑：${escapeHtml(table.name)} (#${row.dataRowIdx + 1})</span>
-                        <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 保存</span>
                     </div>
                     <div class="acu-edit-body">${fieldsHtml}</div>
                     <div class="acu-dialog-btns">
                         <button type="button" class="acu-dialog-btn" id="dlg-card-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-card-save"><i class="fa-solid fa-check"></i> 保存</button>
+                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-card-save" title="Ctrl+Enter 保存"><i class="fa-solid fa-check"></i> 保存</button>
                     </div>
                 </div>
             </div>
@@ -5454,12 +5899,11 @@
                 <div class="acu-edit-dialog ${themeCls}">
                     <div class="acu-edit-header">
                         <span><i class="fa-solid fa-plus" style="color:var(--acu-accent); margin-right:6px;"></i>新增记录：${escapeHtml(table.name)}</span>
-                        <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 提交</span>
                     </div>
                     <div class="acu-edit-body">${fieldsHtml}</div>
                     <div class="acu-dialog-btns">
                         <button type="button" class="acu-dialog-btn" id="dlg-add-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save"><i class="fa-solid fa-check"></i> 新增</button>
+                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save" title="Ctrl+Enter 提交"><i class="fa-solid fa-check"></i> 新增</button>
                     </div>
                 </div>
             </div>
@@ -5644,55 +6088,120 @@
         });
     }
 
-    function showSettingsModal(allTableNames, { onRender, onEnterSort, onResetOrder } = {}) {
+    function showSettingsModal(allTableNames, { tablesByName = null, onRender, onEnterSort, onResetOrder } = {}) {
         const $ = getJQ();
         if (!$) return;
         $('.acu-edit-overlay').remove();
 
         const safeTableNames = Array.isArray(allTableNames) ? allTableNames.filter(Boolean) : [];
+        const tablesMap = tablesByName && typeof tablesByName === 'object'
+            ? tablesByName
+            : Object.fromEntries(safeTableNames.map(name => [name, { name }]));
         const config = getConfig();
         const expandedGroups = getSettingsExpandedGroups();
         const isExpanded = id => expandedGroups.includes(id);
         const chevronOf = id => (isExpanded(id) ? 'fa-chevron-down' : 'fa-chevron-right');
 
+        const isThemeHighlight = !config.highlightColor || config.highlightColor === 'theme';
         const isCustomHighlight = Boolean(
-            config.highlightColor && !HIGHLIGHT_COLORS[config.highlightColor] && String(config.highlightColor).startsWith('#')
+            config.highlightColor && config.highlightColor !== 'theme' && !HIGHLIGHT_COLORS[config.highlightColor] && String(config.highlightColor).startsWith('#')
         );
         const rainbowGrad = 'conic-gradient(red, orange, yellow, green, blue, indigo, violet, red)';
 
-        const getOrderedTablesForManager = () => {
+        const actionDefById = new Map(ACTION_BUTTON_DEFS.map(def => [def.id, def]));
+
+        const getOrderedNavKeysForManager = () => {
+            const allValid = [TAB_DASHBOARD, ...safeTableNames];
             const savedOrder = getSavedTableOrder();
-            if (!savedOrder || savedOrder.length === 0) return [...safeTableNames];
-            const validSaved = savedOrder.filter(name => safeTableNames.includes(name));
-            const remainder = safeTableNames.filter(name => !validSaved.includes(name));
+            if (!savedOrder || savedOrder.length === 0) return allValid;
+            const validSaved = savedOrder.filter(key => allValid.includes(key));
+            const hasDash = validSaved.includes(TAB_DASHBOARD);
+            const remainderTables = safeTableNames.filter(name => !validSaved.includes(name));
+            return (hasDash ? [] : [TAB_DASHBOARD]).concat(validSaved, remainderTables);
+        };
+
+        const getOrderedActionIdsForManager = () => {
+            const saved = getSavedActionOrder();
+            if (!saved || saved.length === 0) return [...DEFAULT_ACTION_ORDER];
+            const validSaved = saved.filter(id => actionDefById.has(id));
+            const remainder = DEFAULT_ACTION_ORDER.filter(id => !validSaved.includes(id));
             return validSaved.concat(remainder);
         };
 
+        const buildSpecialTablesHtml = () => {
+            const currCfg = getConfig();
+            const autoCore = autoMatchSpecialTable(tablesMap, 'coreChar');
+            return SPECIAL_TABLE_SLOTS.map(slot => {
+                const exclude = slot.key === 'impChar' && autoCore ? new Set([autoCore.name]) : new Set();
+                const autoHit = autoMatchSpecialTable(tablesMap, slot.key, exclude);
+                const currentVal = getSpecialTableBinding(currCfg, slot.key);
+                const autoLabel = autoHit ? `自动 (${autoHit.name})` : '自动 (未匹配)';
+                const hasCustomMissing = currentVal !== 'auto' && currentVal !== 'none' && !safeTableNames.includes(currentVal);
+                return `
+                    <div class="acu-setting-row">
+                        <div class="acu-setting-info">
+                            <span class="acu-setting-label">${escapeHtml(slot.label)}</span>
+                        </div>
+                        <select class="acu-setting-select acu-special-table-select" data-slot="${escapeAttr(slot.key)}">
+                            <option value="auto" ${currentVal === 'auto' ? 'selected' : ''}>${escapeHtml(autoLabel)}</option>
+                            <option value="none" ${currentVal === 'none' ? 'selected' : ''}>禁用</option>
+                            ${hasCustomMissing ? `<option value="${escapeAttr(currentVal)}" selected>${escapeHtml(currentVal)}</option>` : ''}
+                            ${safeTableNames.map(name => `<option value="${escapeAttr(name)}" ${currentVal === name ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+                        </select>
+                    </div>
+                `;
+            }).join('');
+        };
+
         const buildTableManagerHtml = () => {
-            const ordered = getOrderedTablesForManager();
+            const currCfg = getConfig();
+            const ordered = getOrderedNavKeysForManager();
             const hiddenList = getHiddenTables();
             const reversedList = getReverseOrderTables();
-            if (ordered.length === 0) {
-                return '<div class="acu-empty-hint">暂未检测到数据表</div>';
-            }
-            return ordered.map((tName, idx) => {
-                const isHidden = hiddenList.includes(tName);
-                const isReversed = reversedList.includes(tName);
-                const attrName = escapeAttr(tName);
+            return ordered.map((navKey, idx) => {
+                const isDash = navKey === TAB_DASHBOARD;
+                const isHidden = isDash ? !currCfg.showDashboard : hiddenList.includes(navKey);
+                const isReversed = !isDash && reversedList.includes(navKey);
+                const attrKey = escapeAttr(navKey);
+                const displayLabel = isDash ? '仪表盘' : navKey;
+                const iconClass = isDash ? 'fa-chart-line' : getIconForTableName(navKey);
                 return `
-                    <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-table="${attrName}">
-                        <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-table="${attrName}" title="${isHidden ? '点击显示' : '点击隐藏'}">
+                    <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-table="${attrKey}">
+                        <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-table="${attrKey}" title="${isHidden ? '点击显示' : '点击隐藏'}">
                             <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'}"></i>
                         </button>
-                        <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(getIconForTableName(tName))}"></i></div>
-                        <div class="acu-table-item-name" title="${attrName}">${escapeHtml(tName)}</div>
-                        <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrName}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
-                            <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
-                        </button>
-                        <button type="button" class="acu-table-mini-btn acu-table-move-up" data-table="${attrName}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
+                        <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(iconClass)}"></i></div>
+                        <div class="acu-table-item-name" title="${escapeAttr(displayLabel)}">${escapeHtml(displayLabel)}</div>
+                        ${isDash ? '' : `
+                            <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrKey}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
+                                <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                            </button>
+                        `}
+                        <button type="button" class="acu-table-mini-btn acu-table-move-up" data-table="${attrKey}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
                             <i class="fa-solid fa-arrow-up"></i>
                         </button>
-                        <button type="button" class="acu-table-mini-btn acu-table-move-down" data-table="${attrName}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
+                        <button type="button" class="acu-table-mini-btn acu-table-move-down" data-table="${attrKey}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
+                            <i class="fa-solid fa-arrow-down"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        };
+
+        const buildActionManagerHtml = () => {
+            const ordered = getOrderedActionIdsForManager();
+            return ordered.map((actionId, idx) => {
+                const def = actionDefById.get(actionId);
+                if (!def) return '';
+                const attrId = escapeAttr(actionId);
+                return `
+                    <div class="acu-table-manager-item" data-action-id="${attrId}">
+                        <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(def.icon)}"></i></div>
+                        <div class="acu-table-item-name" title="${escapeAttr(def.label)}">${escapeHtml(def.label)}</div>
+                        <button type="button" class="acu-table-mini-btn acu-action-move-up" data-action-id="${attrId}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
+                            <i class="fa-solid fa-arrow-up"></i>
+                        </button>
+                        <button type="button" class="acu-table-mini-btn acu-action-move-down" data-action-id="${attrId}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
                             <i class="fa-solid fa-arrow-down"></i>
                         </button>
                     </div>
@@ -5742,10 +6251,9 @@
                                 <div class="acu-setting-row">
                                     <div class="acu-setting-info">
                                         <span class="acu-setting-label">数据库面板主题</span>
-                                        <span class="acu-setting-hint">同步美化 2.2+ #acu-app-v2</span>
                                     </div>
                                     <select id="cfg-db-theme" class="acu-setting-select">
-                                        <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>保持数据库原生</option>
+                                        <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>保持原生</option>
                                         ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.dbTheme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
                                     </select>
                                 </div>
@@ -5780,17 +6288,17 @@
                                 <div class="acu-setting-row">
                                     <div class="acu-setting-info">
                                         <span class="acu-setting-label">高亮表格更新</span>
-                                        <span class="acu-setting-hint">按 row_id 精确比对本轮变更</span>
                                     </div>
                                     ${renderSegmented('cfg-highlight-new', '高亮表格更新', enableDisableOpts, config.highlightNew ? 'enabled' : 'disabled')}
                                 </div>
                                 <div class="acu-setting-row acu-setting-dependent-row" id="row-highlight-color" ${config.highlightNew ? '' : 'hidden'}>
                                     <div class="acu-setting-info"><span class="acu-setting-label">高亮色</span></div>
                                     <div class="acu-color-row" id="cfg-color-opts">
+                                        <button type="button" class="acu-color-theme-chip ${isThemeHighlight ? 'selected' : ''}" data-val="theme" title="同步当前主题默认更新高亮色">默认</button>
                                         ${Object.keys(HIGHLIGHT_COLORS).map(k => `<div class="acu-color-circle ${config.highlightColor === k ? 'selected' : ''}" data-val="${k}" title="${HIGHLIGHT_COLORS[k].name}" style="background-color:${HIGHLIGHT_COLORS[k].main}"></div>`).join('')}
                                         <div class="acu-custom-color-btn ${isCustomHighlight ? 'selected' : ''}" title="自定义高亮色">
                                             <div class="acu-custom-bg" style="background:${isCustomHighlight ? escapeAttr(config.highlightColor) : rainbowGrad}"></div>
-                                            <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(config.highlightColor) : '#d35400'}" />
+                                            <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(config.highlightColor) : '#00d2d3'}" />
                                         </div>
                                     </div>
                                 </div>
@@ -5895,7 +6403,6 @@
                                 <div class="acu-setting-row">
                                     <div class="acu-setting-info">
                                         <span class="acu-setting-label">独立选项面板</span>
-                                        <span class="acu-setting-hint">关闭后选项表归入普通标签</span>
                                     </div>
                                     ${renderSegmented('cfg-show-option', '独立选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
                                 </div>
@@ -5909,22 +6416,48 @@
                             </div>
                         </div>
 
-                        <!-- 4. 表格与导航管理 -->
+                        <!-- 4. 特殊表格配置 -->
+                        <div class="acu-settings-group ${isExpanded('special') ? '' : 'collapsed'}" data-group="special">
+                            <div class="acu-settings-group-title">
+                                <span class="acu-settings-group-title-main">
+                                    <i class="fa-solid ${chevronOf('special')} acu-group-chevron"></i>
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                    <span>特殊表格配置</span>
+                                </span>
+                            </div>
+                            <div class="acu-settings-group-body">
+                                <div id="acu-special-tables-list">
+                                    ${buildSpecialTablesHtml()}
+                                </div>
+                                <div class="acu-settings-actions-row">
+                                    <button type="button" class="acu-btn-block" id="btn-reset-special"><i class="fa-solid fa-rotate-left"></i> 恢复自动识别</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 5. 表格与导航管理 -->
                         <div class="acu-settings-group ${isExpanded('tables') ? '' : 'collapsed'}" data-group="tables">
                             <div class="acu-settings-group-title">
                                 <span class="acu-settings-group-title-main">
                                     <i class="fa-solid ${chevronOf('tables')} acu-group-chevron"></i>
                                     <i class="fa-solid fa-table"></i>
-                                    <span>表格与导航管理 (${safeTableNames.length})</span>
+                                    <span>表格与导航管理 (${safeTableNames.length + 1})</span>
                                 </span>
                             </div>
                             <div class="acu-settings-group-body">
                                 <div class="acu-table-manager-list" id="acu-table-manager-list">
                                     ${buildTableManagerHtml()}
                                 </div>
+                                <div class="acu-settings-subhead">
+                                    <i class="fa-solid fa-grip-horizontal"></i>
+                                    <span>底部操作按钮</span>
+                                </div>
+                                <div class="acu-table-manager-list" id="acu-action-manager-list">
+                                    ${buildActionManagerHtml()}
+                                </div>
                                 <div class="acu-settings-actions-row">
                                     <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
-                                    <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复默认表序"><i class="fa-solid fa-rotate-left"></i> 恢复默认表序</button>
+                                    <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复默认表序与按钮顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
                                 </div>
                             </div>
                         </div>
@@ -5994,17 +6527,17 @@
             updateCfg({ limitLongText: val === 'enabled' }, true);
         });
 
-        $dialog.find('.acu-color-circle').on('click', function () {
-            const val = $(this).attr('data-val');
-            $(this).siblings('.acu-color-circle').removeClass('selected');
+        $dialog.find('.acu-color-theme-chip, .acu-color-circle').on('click', function () {
+            const val = $(this).attr('data-val') || 'theme';
+            $dialog.find('#cfg-color-opts .acu-color-theme-chip, #cfg-color-opts .acu-color-circle').removeClass('selected');
             $(this).addClass('selected');
-            $(this).parent().find('.acu-custom-color-btn').removeClass('selected')
+            $dialog.find('#cfg-color-opts .acu-custom-color-btn').removeClass('selected')
                 .find('.acu-custom-bg').css('background', rainbowGrad);
             updateCfg({ highlightColor: val });
         });
         $dialog.find('#cfg-highlight-custom').on('input change', function () {
-            const hex = String($(this).val() || '#d35400');
-            $dialog.find('#cfg-color-opts .acu-color-circle').removeClass('selected');
+            const hex = String($(this).val() || '#00d2d3');
+            $dialog.find('#cfg-color-opts .acu-color-theme-chip, #cfg-color-opts .acu-color-circle').removeClass('selected');
             $(this).closest('.acu-custom-color-btn').addClass('selected').find('.acu-custom-bg').css('background', hex);
             updateCfg({ highlightColor: hex });
         });
@@ -6032,6 +6565,7 @@
             const enabled = val === 'enabled';
             $dialog.find('#row-dash-pos').prop('hidden', !enabled);
             updateCfg({ showDashboard: enabled }, true);
+            refreshTableManagerList();
         });
         bindSegmented('cfg-dash-pos', val => updateCfg({ dashboardPosition: val }, true));
 
@@ -6049,14 +6583,45 @@
         });
         bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
 
-        // 表格与导航管理（事件委托支持实时重排刷新）
+        // 特殊表格自定义映射
+        const refreshSpecialTablesList = () => {
+            $dialog.find('#acu-special-tables-list').html(buildSpecialTablesHtml());
+        };
+        $dialog.find('#acu-special-tables-list').on('change', '.acu-special-table-select', function () {
+            const slotKey = String($(this).attr('data-slot') || '');
+            const val = String($(this).val() || 'auto');
+            if (!slotKey) return;
+            updateCfg({ specialTables: { [slotKey]: val } }, true);
+        });
+        $dialog.find('#btn-reset-special').on('click', () => {
+            updateCfg({ specialTables: { ...DEFAULT_SPECIAL_TABLES } }, true);
+            refreshSpecialTablesList();
+            showToast('info', '已恢复特殊表格自动识别');
+        });
+
+        // 表格与导航管理（含仪表盘与底部五个操作按钮顺序）
         const refreshTableManagerList = () => {
             $dialog.find('#acu-table-manager-list').html(buildTableManagerHtml());
+        };
+        const refreshActionManagerList = () => {
+            $dialog.find('#acu-action-manager-list').html(buildActionManagerHtml());
         };
         $dialog.find('#acu-table-manager-list')
             .on('click', '.acu-table-toggle-vis', function () {
                 const tName = $(this).attr('data-table');
                 if (!tName) return;
+                if (tName === TAB_DASHBOARD) {
+                    const nextShow = !getConfig().showDashboard;
+                    $dialog.find('#row-dash-pos').prop('hidden', !nextShow);
+                    const targetVal = nextShow ? 'enabled' : 'disabled';
+                    $dialog.find('#cfg-show-dash .acu-setting-segmented-option').each(function () {
+                        const active = $(this).attr('data-value') === targetVal;
+                        $(this).toggleClass('active', active).attr('aria-checked', active ? 'true' : 'false');
+                    });
+                    updateCfg({ showDashboard: nextShow }, true);
+                    refreshTableManagerList();
+                    return;
+                }
                 let list = getHiddenTables();
                 if (list.includes(tName)) list = list.filter(n => n !== tName);
                 else list.push(tName);
@@ -6066,7 +6631,7 @@
             })
             .on('click', '.acu-table-toggle-rev', function () {
                 const tName = $(this).attr('data-table');
-                if (!tName) return;
+                if (!tName || tName === TAB_DASHBOARD) return;
                 let list = getReverseOrderTables();
                 if (list.includes(tName)) list = list.filter(n => n !== tName);
                 else list.push(tName);
@@ -6077,7 +6642,7 @@
             .on('click', '.acu-table-move-up, .acu-table-move-down', function () {
                 const tName = $(this).attr('data-table');
                 if (!tName) return;
-                const ordered = getOrderedTablesForManager();
+                const ordered = getOrderedNavKeysForManager();
                 const idx = ordered.indexOf(tName);
                 if (idx < 0) return;
                 const delta = $(this).hasClass('acu-table-move-up') ? -1 : 1;
@@ -6086,6 +6651,22 @@
                 [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
                 saveTableOrder(ordered);
                 refreshTableManagerList();
+                if (onRender) onRender(false);
+            });
+
+        $dialog.find('#acu-action-manager-list')
+            .on('click', '.acu-action-move-up, .acu-action-move-down', function () {
+                const actionId = $(this).attr('data-action-id');
+                if (!actionId) return;
+                const ordered = getOrderedActionIdsForManager();
+                const idx = ordered.indexOf(actionId);
+                if (idx < 0) return;
+                const delta = $(this).hasClass('acu-action-move-up') ? -1 : 1;
+                const targetIdx = idx + delta;
+                if (targetIdx < 0 || targetIdx >= ordered.length) return;
+                [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
+                saveActionOrder(ordered);
+                refreshActionManagerList();
                 if (onRender) onRender(false);
             });
 
@@ -6104,8 +6685,10 @@
         });
         $dialog.find('#btn-reset-order').on('click', () => {
             saveTableOrder([]);
+            saveActionOrder([]);
             refreshTableManagerList();
-            showToast('info', '已恢复按数据库 orderNo 排序');
+            refreshActionManagerList();
+            showToast('info', '已恢复默认表序与按钮顺序');
             if (onResetOrder) onResetOrder();
         });
         $dialog.find('#dlg-close').on('click', close);
@@ -6130,12 +6713,12 @@
     const { mountEmbeddedDashboard, renderDashboardHtml, toggleEmbeddedDashboardCollapse, } = __require('./dashboard.js');
     const { computeDiffMap, crudService, isRowDeleteBlockedByLock, processJsonData, readTableDataSnapshot, } = __require('./data.js');
     const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
-    const { showAddRowModal, showCellContextMenu, showQuickViewModal, showSettingsModal, } = __require('./modals.js');
+    const { showAddRowModal, showCardEditModal, showCellContextMenu, showQuickViewModal, showSettingsModal, } = __require('./modals.js');
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
     const { getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveContextSnapshot, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
     const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, installMainStyles, uninstallAllStyles, } = __require('./styles.js');
     const { renderTablePanelHtml } = __require('./tableView.js');
-    const { debounce, escapeAttr, escapeHtml, getIconForTableName, isOptionTableName, rafThrottle, } = __require('./utils.js');
+    const { debounce, escapeAttr, escapeHtml, getIconForTableName, rafThrottle, resolveOptionTables, } = __require('./utils.js');
 
     function createVisualizerApp() {
         const state = {
@@ -6173,12 +6756,16 @@
         let boundApi = null;
         let eventsBound = false;
 
-        const getOrderedTabNames = (regularNames, regularMap) => {
+        const getOrderedNavKeys = (regularNames, regularMap, config) => {
+            const showDashInNav = Boolean(config.showDashboard && config.dashboardPosition === 'panel');
+            const defaultKeys = showDashInNav ? [TAB_DASHBOARD, ...regularNames] : [...regularNames];
             const savedOrder = getSavedTableOrder();
-            if (!savedOrder || savedOrder.length === 0) return regularNames;
-            const validSaved = savedOrder.filter(name => Boolean(regularMap[name]));
-            const remainder = regularNames.filter(name => !validSaved.includes(name));
-            return validSaved.concat(remainder);
+            if (!savedOrder || savedOrder.length === 0) return defaultKeys;
+            const validSet = new Set(defaultKeys);
+            const validSaved = savedOrder.filter(key => validSet.has(key));
+            const hasDash = validSaved.includes(TAB_DASHBOARD);
+            const remainderTables = regularNames.filter(name => !validSaved.includes(name));
+            return (showDashInNav && !hasDash ? [TAB_DASHBOARD] : []).concat(validSaved, remainderTables);
         };
 
         const getActionButtonsHtml = () => {
@@ -6287,23 +6874,11 @@
             state.allOrderedNames = processed.orderedNames;
 
             const config = getConfig();
-            const regularTables = {};
-            const regularOrderedNames = [];
-            const optionTables = [];
-
-            for (const name of processed.orderedNames) {
-                const tbl = processed.tablesByName[name];
-                if (isOptionTableName(name) && config.showOptionPanel) {
-                    optionTables.push(tbl);
-                } else {
-                    regularTables[name] = tbl;
-                    regularOrderedNames.push(name);
-                }
-            }
-
-            state.regularTables = regularTables;
-            state.regularOrderedNames = regularOrderedNames;
-            state.optionTables = optionTables;
+            state.regularTables = processed.tablesByName;
+            state.regularOrderedNames = processed.orderedNames;
+            state.optionTables = config.showOptionPanel
+                ? resolveOptionTables(processed.tablesByName, processed.orderedNames, config)
+                : [];
             state.isFillBusy = state.manualCallPending || isFillInProgress();
             if (state.isFillBusy) ensureFillWatcher();
             state.diffMap = computeDiffMap(loadContextSnapshot(state.contextKey), state.rawData);
@@ -6360,7 +6935,7 @@
             if (!$area.length || !activeTab) return;
 
             if (activeTab === TAB_DASHBOARD && config.dashboardPosition === 'panel') {
-                $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false }));
+                $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false, config }));
             } else if (state.regularTables[activeTab]) {
                 $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
             }
@@ -6380,7 +6955,7 @@
                 refreshDataState(forceRefresh);
                 const config = getConfig();
                 const hiddenTables = getHiddenTables();
-                const orderedNames = getOrderedTabNames(state.regularOrderedNames, state.regularTables);
+                const orderedNavKeys = getOrderedNavKeys(state.regularOrderedNames, state.regularTables, config);
 
                 let currentTabName = getActiveTabState();
                 if (state.isEditingOrder) currentTabName = null;
@@ -6416,7 +6991,7 @@
 
                 let panelHtml = '';
                 if (currentTabName === TAB_DASHBOARD) {
-                    panelHtml = renderDashboardHtml(state.regularTables, { isEmbedded: false });
+                    panelHtml = renderDashboardHtml(state.regularTables, { isEmbedded: false, config });
                 } else if (currentTabName && state.regularTables[currentTabName]) {
                     panelHtml = renderTablePanelHtml(state.regularTables[currentTabName], state, config);
                 }
@@ -6431,16 +7006,15 @@
                        </div>`
                     : '<div class="acu-order-controls" id="acu-order-hint"></div>';
 
-                const dashTabBtn = (showDash && config.dashboardPosition === 'panel')
-                    ? `<button type="button" class="acu-nav-btn acu-nav-dash-btn ${currentTabName === TAB_DASHBOARD ? 'active' : ''}" data-table="${TAB_DASHBOARD}" title="仪表盘"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></button>`
-                    : '';
-
-                const tableTabBtns = orderedNames
-                    .filter(name => !hiddenTables.includes(name))
-                    .map(name => {
-                        const iconClass = getIconForTableName(name);
-                        const activeCls = currentTabName === name ? 'active' : '';
-                        return `<button type="button" class="acu-nav-btn ${activeCls}" data-table="${escapeAttr(name)}" title="${escapeAttr(name)}"><i class="fa-solid ${escapeAttr(iconClass)}"></i><span>${escapeHtml(name)}</span></button>`;
+                const navTabBtns = orderedNavKeys
+                    .filter(key => key === TAB_DASHBOARD || !hiddenTables.includes(key))
+                    .map(key => {
+                        if (key === TAB_DASHBOARD) {
+                            return `<button type="button" class="acu-nav-btn acu-nav-dash-btn ${currentTabName === TAB_DASHBOARD ? 'active' : ''}" data-table="${TAB_DASHBOARD}" title="仪表盘"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></button>`;
+                        }
+                        const iconClass = getIconForTableName(key);
+                        const activeCls = currentTabName === key ? 'active' : '';
+                        return `<button type="button" class="acu-nav-btn ${activeCls}" data-table="${escapeAttr(key)}" title="${escapeAttr(key)}"><i class="fa-solid ${escapeAttr(iconClass)}"></i><span>${escapeHtml(key)}</span></button>`;
                     })
                     .join('');
 
@@ -6454,8 +7028,7 @@
                     <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
                         ${orderControlsHtml}
                         <div class="acu-nav-tabs-area">
-                            ${dashTabBtn}
-                            ${tableTabBtns}
+                            ${navTabBtns}
                         </div>
                         <div class="acu-nav-separator"></div>
                         <div class="acu-nav-actions-area">
@@ -6484,7 +7057,7 @@
                 }
 
                 if (showDash && config.dashboardPosition === 'embedded') {
-                    const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true });
+                    const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true, config });
                     mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
                 } else {
                     $('.acu-embedded-dashboard-container').remove();
@@ -6543,7 +7116,7 @@
             const customH = heights[tableName];
 
             if (tableName === TAB_DASHBOARD) {
-                $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false }));
+                $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false, config }));
             } else if (state.regularTables[tableName]) {
                 $area.html(renderTablePanelHtml(state.regularTables[tableName], state, config));
             } else {
@@ -6715,7 +7288,7 @@
             const newTabOrder = [];
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-tabs-area .acu-nav-btn`).each(function () {
                 const t = $(this).attr('data-table');
-                if (t && t !== TAB_DASHBOARD) newTabOrder.push(t);
+                if (t) newTabOrder.push(t);
             });
             saveTableOrder(newTabOrder);
 
@@ -6758,6 +7331,7 @@
         const openSettingsSafely = () => {
             try {
                 showSettingsModal(state.allOrderedNames, {
+                    tablesByName: state.tablesByName,
                     onRender: force => renderInterface(force),
                     onEnterSort: () => {
                         state.isEditingOrder = true;
@@ -6882,6 +7456,41 @@
                         await crudActions.insertNewRow(table, dataObj);
                     },
                 });
+            });
+
+            $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-edit-option-row`, function (e) {
+                e.stopPropagation();
+                const tName = $(this).attr('data-table');
+                const table = tName && state.regularTables[tName];
+                if (!table) return;
+                if (table.rows.length > 0) {
+                    showCardEditModal(table, table.rows[0], {
+                        onSave: async updateObj => {
+                            await crudActions.saveRowEdit(table, table.rows[0], updateObj);
+                        },
+                    });
+                } else {
+                    showAddRowModal(table, {
+                        onSubmit: async dataObj => {
+                            await crudActions.insertNewRow(table, dataObj);
+                        },
+                    });
+                }
+            });
+
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-option-table-row`, function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                $(this).blur();
+                const val = $(this).attr('data-opt-val');
+                if (!val) return;
+                const config = getConfig();
+                if (config.clickOptionToAutoSend) {
+                    state.hideOptionsUntilUpdate = true;
+                    $('.acu-embedded-options-container').hide();
+                }
+                fillOrSendOptionText(val, Boolean(config.clickOptionToAutoSend));
+                closePanel();
             });
 
             $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-multiselect`, e => {
@@ -7165,7 +7774,7 @@
                 '--acu-opt-cols': `repeat(${computeOptionGridColumns(optionItems.length)}, minmax(0, 1fr))`,
             }));
             if (config.showDashboard && config.dashboardPosition === 'embedded') {
-                const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true });
+                const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true, config });
                 mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
             }
             if (config.showOptionPanel && optionItems.length > 0 && !state.hideOptionsUntilUpdate) {

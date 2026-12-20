@@ -24,7 +24,8 @@ const LEGACY_STYLE_IDS = [
 ];
 
 export function buildCssVarsObject(config, extra = {}) {
-    const colorVal = resolveColor(config.highlightColor, 'orange');
+    const useThemeHighlight = !config.highlightColor || config.highlightColor === 'theme';
+    const colorVal = useThemeHighlight ? null : resolveColor(config.highlightColor, 'cyan');
     const titleColorVal = resolveTitleColor(config);
     const gridCols = config.gridColumns > 0
         ? `repeat(${config.gridColumns}, minmax(0, 1fr))`
@@ -36,8 +37,8 @@ export function buildCssVarsObject(config, extra = {}) {
         '--acu-font-size': `${config.fontSize || 13}px`,
         '--acu-opt-font-size': `${config.optionFontSize || 12}px`,
         '--acu-dash-font-size': `${config.dashboardFontSize || 13}px`,
-        '--acu-highlight': colorVal.main,
-        '--acu-highlight-bg': colorVal.bg,
+        '--acu-highlight': colorVal ? colorVal.main : 'var(--acu-hl-diff)',
+        '--acu-highlight-bg': colorVal ? colorVal.bg : 'var(--acu-hl-diff-bg)',
         '--acu-title-color': titleColorVal,
         '--acu-nav-cols': gridCols,
         '--acu-text-max-height': limitLongText ? '96px' : 'none',
@@ -322,8 +323,8 @@ export function buildMainStylesText() {
             --acu-motion-normal: 220ms;
             --acu-ease-standard: cubic-bezier(0.2, 0, 0, 1);
             --acu-focus-ring: 0 0 0 2px color-mix(in srgb, var(--acu-accent) 34%, transparent);
-            --acu-highlight: #d35400;
-            --acu-highlight-bg: rgba(211, 84, 0, 0.14);
+            --acu-highlight: var(--acu-hl-diff);
+            --acu-highlight-bg: var(--acu-hl-diff-bg);
             --acu-title-color: var(--acu-text-main);
         }
         @media (hover: none) and (pointer: coarse) {
@@ -849,11 +850,13 @@ export function buildMainStylesText() {
         }
         .acu-wrapper${R} .acu-card-grid {
             display: flex !important;
+            flex-direction: row !important;
             flex-wrap: nowrap !important;
             gap: 12px !important;
             align-items: flex-start !important;
         }
         .acu-wrapper${R} .acu-layout-vertical .acu-card-grid {
+            flex-direction: row !important;
             flex-wrap: wrap !important;
             justify-content: flex-start !important;
             padding-bottom: 6px;
@@ -918,11 +921,6 @@ export function buildMainStylesText() {
             flex-direction: column !important;
             position: relative !important;
             transition: border-color var(--acu-motion-fast) var(--acu-ease-standard), box-shadow var(--acu-motion-fast) var(--acu-ease-standard), transform var(--acu-motion-fast) var(--acu-ease-standard);
-        }
-        .acu-wrapper${R} .acu-data-card.acu-single-card {
-            flex: 1 1 auto !important;
-            width: 100% !important;
-            max-width: 100% !important;
         }
         .acu-wrapper${R} .acu-data-card:hover {
             transform: translateY(-1px);
@@ -1112,12 +1110,19 @@ export function buildMainStylesText() {
         .acu-cell-locked {
             background: rgba(255, 167, 38, 0.07) !important;
         }
+        @keyframes acuPulseHighlight {
+            0% { opacity: 0.72; }
+            50% { opacity: 1; }
+            100% { opacity: 0.72; }
+        }
         .acu-highlight-changed {
             color: var(--acu-highlight, var(--acu-hl-diff)) !important;
             background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
             border-radius: 4px;
             padding: 0 4px;
             font-weight: 700;
+            display: inline-block;
+            animation: acuPulseHighlight 2s infinite;
         }
 
         /* 统一复选框 */
@@ -1773,6 +1778,7 @@ export function buildMainStylesText() {
         .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog {
             width: 380px !important;
             max-width: min(380px, 92vw) !important;
+            text-align: left !important;
         }
 
         .acu-edit-overlay${R} .acu-edit-header,
@@ -1790,12 +1796,14 @@ export function buildMainStylesText() {
             font-size: 14px !important;
         }
         .acu-edit-overlay${R} .acu-settings-title {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 15px;
-            font-weight: 700;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            gap: 8px !important;
+            font-size: 15px !important;
+            font-weight: 700 !important;
             min-width: 0;
+            text-align: left !important;
         }
         .acu-edit-overlay${R} .acu-settings-title-icon {
             color: var(--acu-accent);
@@ -1833,7 +1841,7 @@ export function buildMainStylesText() {
         .acu-edit-overlay${R} .acu-settings-group-title {
             display: flex !important;
             align-items: center !important;
-            justify-content: space-between !important;
+            justify-content: flex-start !important;
             gap: 8px !important;
             padding: 11px 13px !important;
             font-size: 13px !important;
@@ -1842,16 +1850,19 @@ export function buildMainStylesText() {
             background: var(--acu-table-head) !important;
             cursor: pointer !important;
             user-select: none;
+            text-align: left !important;
             transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
         }
         .acu-edit-overlay${R} .acu-settings-group-title:hover {
             background: var(--acu-table-hover) !important;
         }
         .acu-edit-overlay${R} .acu-settings-group-title-main {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            gap: 8px !important;
             min-width: 0;
+            text-align: left !important;
         }
         .acu-edit-overlay${R} .acu-group-chevron {
             font-size: 10px;
@@ -1868,32 +1879,33 @@ export function buildMainStylesText() {
 
         .acu-edit-overlay${R} .acu-setting-row {
             display: flex !important;
+            flex-direction: row !important;
             justify-content: space-between !important;
             align-items: center !important;
             padding: 9px 0 !important;
             border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 62%, transparent) !important;
             gap: 10px !important;
             min-height: 42px;
+            text-align: left !important;
         }
         .acu-edit-overlay${R} .acu-setting-row:last-child { border-bottom: none !important; }
         .acu-edit-overlay${R} .acu-setting-row[hidden] { display: none !important; }
-        .acu-edit-overlay${R} .acu-setting-dependent-row { margin-left: 16px; min-height: 38px; }
+        .acu-edit-overlay${R} .acu-setting-dependent-row { margin-left: 0 !important; min-height: 40px; }
         .acu-edit-overlay${R} .acu-setting-info {
-            display: flex;
-            flex-direction: column;
-            gap: 1px;
-            flex: 1 1 auto;
-            min-width: 0;
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            text-align: left !important;
         }
         .acu-edit-overlay${R} .acu-setting-label {
-            font-size: 13px;
-            color: var(--acu-text-main);
-            font-weight: 500;
-        }
-        .acu-edit-overlay${R} .acu-setting-hint {
-            font-size: 10.5px;
-            color: var(--acu-text-sub);
-            opacity: 0.78;
+            font-size: 13px !important;
+            color: var(--acu-text-main) !important;
+            font-weight: 500 !important;
+            text-align: left !important;
+            width: 100%;
         }
 
         /* 骰子前端下拉框 / 分段开关 / 步进器 */
@@ -1908,6 +1920,8 @@ export function buildMainStylesText() {
             min-width: 135px !important;
             max-width: 190px !important;
             width: auto !important;
+            text-align: left !important;
+            text-align-last: left !important;
             cursor: pointer !important;
             -webkit-appearance: none !important;
             appearance: none !important;
@@ -2004,9 +2018,31 @@ export function buildMainStylesText() {
         /* 颜色圆点 */
         .acu-edit-overlay${R} .acu-color-row {
             display: flex;
-            gap: 7px;
+            gap: 6px;
             align-items: center;
             flex-wrap: wrap;
+        }
+        .acu-edit-overlay${R} button.acu-color-theme-chip {
+            width: auto !important;
+            min-width: 0 !important;
+            height: 22px !important;
+            margin: 0 !important;
+            padding: 0 7px !important;
+            border-radius: 999px !important;
+            border: 1px solid var(--acu-border) !important;
+            background: var(--acu-hl-diff-bg) !important;
+            color: var(--acu-hl-diff) !important;
+            font-size: 11px !important;
+            font-weight: 600 !important;
+            cursor: pointer !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 4px !important;
+            box-shadow: none !important;
+        }
+        .acu-edit-overlay${R} button.acu-color-theme-chip.selected {
+            border-color: var(--acu-hl-diff) !important;
+            box-shadow: 0 0 0 1px var(--acu-hl-diff) !important;
         }
         .acu-edit-overlay${R} .acu-color-circle,
         .acu-edit-overlay${R} .acu-custom-color-btn {
@@ -2035,7 +2071,100 @@ export function buildMainStylesText() {
             cursor: pointer;
         }
 
+        /* 选项表特殊化视图（骰子前端 .acu-option-table-*） */
+        .acu-wrapper${R} .acu-option-table-content {
+            padding: 12px !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+        }
+        .acu-wrapper${R} .acu-option-table-grid {
+            display: block !important;
+            width: 100% !important;
+        }
+        .acu-wrapper${R} .acu-option-table-panel {
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 6px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            background: transparent !important;
+            border: none !important;
+        }
+        .acu-wrapper${R} button.acu-opt-btn.acu-option-table-row {
+            width: 100% !important;
+            max-width: none !important;
+            min-height: 34px !important;
+            margin: 0 !important;
+            padding: 8px 11px !important;
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: flex-start !important;
+            justify-content: flex-start !important;
+            gap: 10px !important;
+            background: var(--acu-opt-bg, var(--acu-btn-bg)) !important;
+            border: 1px solid var(--acu-border) !important;
+            border-radius: 6px !important;
+            color: var(--acu-text-main) !important;
+            font-size: var(--acu-opt-font-size, 12.5px) !important;
+            line-height: 1.45 !important;
+            font-weight: 400 !important;
+            text-align: left !important;
+            cursor: pointer !important;
+            box-shadow: none !important;
+            transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard), transform var(--acu-motion-fast) var(--acu-ease-standard) !important;
+        }
+        .acu-wrapper${R} button.acu-opt-btn.acu-option-table-row:hover {
+            background: var(--acu-btn-hover) !important;
+            border-color: var(--acu-accent) !important;
+            transform: translateY(-1px);
+        }
+        .acu-wrapper${R} button.acu-opt-btn.acu-option-table-row.acu-highlight-changed {
+            border-color: var(--acu-highlight) !important;
+            background: var(--acu-highlight-bg) !important;
+            color: var(--acu-text-main) !important;
+            font-weight: 500 !important;
+        }
+        .acu-wrapper${R} .acu-option-table-index {
+            flex: 0 0 auto !important;
+            color: var(--acu-accent) !important;
+            font-weight: 700 !important;
+            font-size: 12px !important;
+            line-height: 1.45 !important;
+        }
+        .acu-wrapper${R} .acu-option-table-text {
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            white-space: pre-wrap !important;
+            word-break: break-word !important;
+            text-align: left !important;
+        }
+        .acu-wrapper${R} .acu-option-table-empty {
+            padding: 20px 12px;
+            text-align: center;
+            color: var(--acu-text-sub);
+            font-size: 12.5px;
+        }
+
         /* 表格管理列表（骰子前端 .acu-table-manager-list） */
+        .acu-edit-overlay${R} .acu-settings-subhead {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            gap: 6px !important;
+            margin: 10px 0 6px !important;
+            padding-top: 8px !important;
+            border-top: 1px solid var(--acu-border) !important;
+            font-size: 12.5px !important;
+            font-weight: 600 !important;
+            color: var(--acu-text-main) !important;
+            text-align: left !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-subhead i {
+            color: var(--acu-accent);
+            font-size: 12px;
+        }
         .acu-edit-overlay${R} .acu-table-manager-list {
             display: flex;
             flex-direction: column;
@@ -2077,6 +2206,7 @@ export function buildMainStylesText() {
             min-width: 0;
             font-size: 12.5px;
             color: var(--acu-text-main);
+            text-align: left !important;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;

@@ -118,8 +118,48 @@ export function isRowDeleteBlockedByLock(table, dataRowIdx) {
     return false;
 }
 
+function parseValidOrderNo(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+}
+
+function readTemplateOrderFallback(api) {
+    const byKey = new Map();
+    const byUid = new Map();
+    const byName = new Map();
+    if (!api || typeof api.getTableTemplate !== 'function') {
+        return { byKey, byUid, byName };
+    }
+    try {
+        let tpl = api.getTableTemplate({ scope: 'chat' });
+        if (!tpl) tpl = api.getTableTemplate({ scope: 'global' });
+        if (typeof tpl === 'string') {
+            try { tpl = JSON.parse(tpl); } catch { tpl = null; }
+        }
+        if (!tpl || typeof tpl !== 'object') return { byKey, byUid, byName };
+        let tplIdx = 0;
+        for (const key of Object.keys(tpl)) {
+            if (!key.startsWith('sheet_')) continue;
+            const sheet = tpl[key];
+            if (!sheet || typeof sheet !== 'object') continue;
+            const info = {
+                orderNo: parseValidOrderNo(sheet.orderNo),
+                tplIdx: tplIdx++,
+            };
+            byKey.set(key, info);
+            if (sheet.uid) byUid.set(String(sheet.uid), info);
+            if (sheet.name) byName.set(String(sheet.name), info);
+        }
+    } catch {
+        // ignore template read failures
+    }
+    return { byKey, byUid, byName };
+}
+
 /**
  * 将原始 shujuku JSON 规范化为按 orderNo 严格升序排列的表格集合
+ * 若运行时快照中个别表缺失 orderNo，则自动回退读取当前聊天模板中的 orderNo 与表序
  */
 export function processJsonData(rawJson, api = null) {
     if (!rawJson || typeof rawJson !== 'object') {
@@ -128,6 +168,7 @@ export function processJsonData(rawJson, api = null) {
 
     const entries = [];
     let insertionIdx = 0;
+    let hasMissingOrderNo = false;
 
     for (const sheetKey of Object.keys(rawJson)) {
         if (!sheetKey.startsWith('sheet_')) continue;
@@ -136,21 +177,45 @@ export function processJsonData(rawJson, api = null) {
         const content = Array.isArray(sheet.content) ? sheet.content : [];
         const headers = Array.isArray(content[0]) ? content[0] : [];
         const rawRows = content.slice(1).filter(r => Array.isArray(r));
-        const orderNo = Number.isFinite(Number(sheet.orderNo)) ? Number(sheet.orderNo) : Number.MAX_SAFE_INTEGER;
+        const parsedOrder = parseValidOrderNo(sheet.orderNo);
+        if (parsedOrder === null) hasMissingOrderNo = true;
 
         entries.push({
             sheetKey,
             sheet,
             headers,
             rawRows,
-            orderNo,
+            orderNo: parsedOrder,
+            tplIdx: Number.MAX_SAFE_INTEGER,
             insertionIdx: insertionIdx++,
         });
     }
 
-    // 严格按 orderNo 升序排列（相同或缺失时保持原序）
+    if (hasMissingOrderNo && api) {
+        const fallback = readTemplateOrderFallback(api);
+        for (const item of entries) {
+            const hit = fallback.byKey.get(item.sheetKey)
+                || (item.sheet.uid ? fallback.byUid.get(String(item.sheet.uid)) : null)
+                || fallback.byName.get(String(item.sheet.name));
+            if (hit) {
+                if (item.orderNo === null && hit.orderNo !== null) {
+                    item.orderNo = hit.orderNo;
+                }
+                item.tplIdx = hit.tplIdx;
+            }
+        }
+    }
+
+    for (const item of entries) {
+        if (item.orderNo === null) {
+            item.orderNo = item.tplIdx !== Number.MAX_SAFE_INTEGER ? item.tplIdx : Number.MAX_SAFE_INTEGER;
+        }
+    }
+
+    // 严格按 orderNo 升序排列（相同或缺失时依次按模板顺序、原始键顺序稳定排列）
     entries.sort((a, b) => {
         if (a.orderNo !== b.orderNo) return a.orderNo - b.orderNo;
+        if (a.tplIdx !== b.tplIdx) return a.tplIdx - b.tplIdx;
         return a.insertionIdx - b.insertionIdx;
     });
 

@@ -10,16 +10,7 @@
 import { ROOT_CLASS, TAB_DASHBOARD } from './constants.js';
 import { getJQ } from './host.js';
 import { getDashEmbCollapsed, saveDashEmbCollapsed } from './storage.js';
-import { escapeAttr, escapeHtml, normalizeCellValue } from './utils.js';
-
-function findTableByKeywords(tablesByName, keywords, excludeNames = new Set()) {
-    const names = Object.keys(tablesByName || {});
-    for (const kw of keywords) {
-        const hit = names.find(n => !excludeNames.has(n) && n.includes(kw));
-        if (hit) return tablesByName[hit];
-    }
-    return null;
-}
+import { escapeAttr, escapeHtml, normalizeCellValue, resolveSpecialTable } from './utils.js';
 
 function findColIdx(table, keywords) {
     if (!table || !Array.isArray(table.headers)) return -1;
@@ -71,18 +62,18 @@ function taskPriorityRank(priorityText) {
     return 2;
 }
 
-export function renderDashboardHtml(tablesByName, { isEmbedded = false } = {}) {
+export function renderDashboardHtml(tablesByName, { isEmbedded = false, config = null } = {}) {
     const tables = tablesByName || {};
 
-    const globalTbl = findTableByKeywords(tables, ['全局数据', '全局']);
-    const playerTbl = findTableByKeywords(tables, ['主角信息', '主角', '玩家']);
-    const skillTbl = findTableByKeywords(tables, ['才艺技能', '技能', '能力', '功法']);
-    const mapTbl = findTableByKeywords(tables, ['世界地图', '地图', '地点', '场景']);
-    const coreCharTbl = findTableByKeywords(tables, ['核心人物', '核心角色']);
-    const impCharTbl = findTableByKeywords(tables, ['重要角色', '重要人物', '周边人物', '人物', '角色'], new Set(coreCharTbl ? [coreCharTbl.name] : []));
-    const itemTbl = findTableByKeywords(tables, ['物品', '背包', '道具', '物资']);
-    const outfitTbl = findTableByKeywords(tables, ['装扮', '装备', '服饰', '穿搭']);
-    const memoTbl = findTableByKeywords(tables, ['备忘录', '备忘', '任务', '日程']);
+    const globalTbl = resolveSpecialTable(tables, 'global', config);
+    const playerTbl = resolveSpecialTable(tables, 'player', config);
+    const skillTbl = resolveSpecialTable(tables, 'skill', config);
+    const mapTbl = resolveSpecialTable(tables, 'map', config);
+    const coreCharTbl = resolveSpecialTable(tables, 'coreChar', config);
+    const impCharTbl = resolveSpecialTable(tables, 'impChar', config, new Set(coreCharTbl ? [coreCharTbl.name] : []));
+    const itemTbl = resolveSpecialTable(tables, 'item', config);
+    const outfitTbl = resolveSpecialTable(tables, 'outfit', config);
+    const memoTbl = resolveSpecialTable(tables, 'memo', config);
 
     // 1. 解析全局状态（时间、天气、当前地点）
     let currentTime = '';

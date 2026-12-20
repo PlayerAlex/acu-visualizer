@@ -9,17 +9,31 @@ import { getJQ } from './host.js';
 import { getOptCollapsed, saveOptCollapsed } from './storage.js';
 import { escapeAttr, escapeHtml, normalizeCellValue } from './utils.js';
 
+export function extractOptionEntries(table) {
+    const entries = [];
+    if (!table || !Array.isArray(table.rows)) return entries;
+    const headers = Array.isArray(table.headers) ? table.headers : [];
+    for (const row of table.rows) {
+        for (const cIdx of table.visibleColIndices) {
+            const text = normalizeCellValue(row.cells[cIdx]).trim();
+            if (!text || text === 'auto_merged' || text === '暂无') continue;
+            entries.push({
+                text,
+                header: normalizeCellValue(headers[cIdx]).trim() || `选项${cIdx}`,
+                dataRowIdx: row.dataRowIdx,
+                rowId: row.rowId,
+                colIdx: cIdx,
+            });
+        }
+    }
+    return entries;
+}
+
 export function extractOptionItems(optionTables) {
     const items = [];
     for (const table of optionTables || []) {
-        if (!table || !Array.isArray(table.rows)) continue;
-        for (const row of table.rows) {
-            for (const cIdx of table.visibleColIndices) {
-                const text = normalizeCellValue(row.cells[cIdx]).trim();
-                if (text && text !== 'auto_merged') {
-                    items.push(text);
-                }
-            }
+        for (const entry of extractOptionEntries(table)) {
+            items.push(entry.text);
         }
     }
     return items;

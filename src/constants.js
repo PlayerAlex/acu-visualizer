@@ -4,17 +4,17 @@
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
 export const SCRIPT_VERSION = '14.1.0';
-export const CONFIG_VERSION = 2;
+export const CONFIG_VERSION = 4;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const EVENT_NS = '.acu_fe';
 export const ROOT_CLASS = 'acu-fe-root';
 
 export const TAB_DASHBOARD = 'acu_tab_dashboard_home';
 
-// 保持与 V13.50 一致的 localStorage 键名，升级零丢失
+// 使用独立的前端排序键，避免被旧版 V13.50 / 骰子前端遗留的 acu_table_order 覆盖数据库 orderNo 表序
 export const STORAGE_KEYS = {
-    TABLE_ORDER: 'acu_table_order',
-    ACTION_ORDER: 'acu_action_order',
+    TABLE_ORDER: 'acu_fe_nav_order_v1',
+    ACTION_ORDER: 'acu_fe_action_order_v1',
     ACTIVE_TAB: 'acu_active_tab',
     UI_CONFIG: 'acu_ui_config_v18',
     UI_COLLAPSE: 'acu_ui_collapse_state',
@@ -28,6 +28,40 @@ export const STORAGE_KEYS = {
     SETTINGS_GROUPS: 'acu_fe_settings_groups_v1',
 };
 
+export const SPECIAL_TABLE_SLOTS = [
+    { key: 'option',   label: '选项表',   keywords: ['选项', '行动选项', '行动建议'] },
+    { key: 'global',   label: '全局状态', keywords: ['全局数据', '全局'] },
+    { key: 'player',   label: '主角信息', keywords: ['主角信息', '主角', '玩家'] },
+    { key: 'skill',    label: '才艺技能', keywords: ['才艺技能', '技能', '能力', '功法'] },
+    { key: 'map',      label: '世界地图', keywords: ['世界地图', '地图', '地点', '场景'] },
+    { key: 'coreChar', label: '核心人物', keywords: ['核心人物', '核心角色'] },
+    { key: 'impChar',  label: '重要角色', keywords: ['重要角色', '重要人物', '周边人物', '人物', '角色'] },
+    { key: 'item',     label: '物品背包', keywords: ['物品', '背包', '道具', '物资'] },
+    { key: 'outfit',   label: '装扮装备', keywords: ['装扮', '装备', '服饰', '穿搭'] },
+    { key: 'memo',     label: '备忘任务', keywords: ['备忘录', '备忘', '任务', '日程'] },
+];
+
+export const DEFAULT_SPECIAL_TABLES = {
+    option: 'auto',
+    global: 'auto',
+    player: 'auto',
+    skill: 'auto',
+    map: 'auto',
+    coreChar: 'auto',
+    impChar: 'auto',
+    item: 'auto',
+    outfit: 'auto',
+    memo: 'auto',
+};
+
+export const ACTION_BUTTON_DEFS = [
+    { id: 'acu-btn-open-db', domId: 'acu-fe-btn-open-db', icon: 'fa-database', label: '数据库主界面' },
+    { id: 'acu-btn-open-visualizer', domId: 'acu-fe-btn-open-visualizer', icon: 'fa-table-cells', label: '表格编辑器' },
+    { id: 'acu-btn-manual-update', domId: 'acu-fe-btn-manual-update', icon: 'fa-bolt', label: '手动更新' },
+    { id: 'acu-btn-settings', domId: 'acu-fe-btn-settings', icon: 'fa-cog', label: '前端设置' },
+    { id: 'acu-btn-toggle', domId: 'acu-fe-btn-toggle', icon: 'fa-chevron-down', label: '收起导航' },
+];
+
 export const DEFAULT_CONFIG = {
     configVersion: CONFIG_VERSION,
     theme: 'dark',
@@ -37,8 +71,8 @@ export const DEFAULT_CONFIG = {
     optionFontSize: 12,
     dashboardFontSize: 13,
     itemsPerPage: 20,
-    highlightNew: false,
-    highlightColor: 'orange',
+    highlightNew: true,
+    highlightColor: 'theme',
     layout: 'horizontal',
     limitLongText: false,
     showDashboard: true,
@@ -52,25 +86,26 @@ export const DEFAULT_CONFIG = {
     frontendPosition: 'bottom',
     dashboardPosition: 'panel',
     dbTheme: 'default',
+    specialTables: { ...DEFAULT_SPECIAL_TABLES },
 };
 
 export const THEMES = [
-    { id: 'dark', name: '极夜深空 (Dark)' },
-    { id: 'native', name: '跟随酒馆 (Adaptive)' },
-    { id: 'milk-dragon', name: '奶龙配色 (2.2默认)' },
-    { id: 'creamy-minimal', name: '奶油风 (V2)' },
-    { id: 'jirai-kei', name: '地雷色 (V2)' },
-    { id: 'modern', name: '现代清爽 (Modern)' },
-    { id: 'retro', name: '复古羊皮 (Retro)' },
-    { id: 'nightowl', name: '深蓝磨砂 (Night Owl)' },
-    { id: 'aurora', name: '极光幻境 (Aurora)' },
-    { id: 'forest', name: '森之物语 (Forest)' },
-    { id: 'ocean', name: '深海幽蓝 (Ocean)' },
-    { id: 'cyber', name: '赛博霓虹 (Cyber)' },
-    { id: 'sakura', name: '浅粉落樱 (Sakura)' },
-    { id: 'sunset', name: '日落沙滩 (Sunset)' },
-    { id: 'starship', name: '星际迷航 (Starship)' },
-    { id: 'sky', name: '天空之境 (Sky)' },
+    { id: 'dark', name: '极夜深空' },
+    { id: 'native', name: '跟随酒馆' },
+    { id: 'milk-dragon', name: '奶龙配色' },
+    { id: 'creamy-minimal', name: '奶油极简' },
+    { id: 'jirai-kei', name: '暗夜地雷' },
+    { id: 'modern', name: '现代清爽' },
+    { id: 'retro', name: '复古羊皮' },
+    { id: 'nightowl', name: '深蓝磨砂' },
+    { id: 'aurora', name: '极光幻境' },
+    { id: 'forest', name: '森之物语' },
+    { id: 'ocean', name: '深海幽蓝' },
+    { id: 'cyber', name: '赛博霓虹' },
+    { id: 'sakura', name: '浅粉落樱' },
+    { id: 'sunset', name: '日落沙滩' },
+    { id: 'starship', name: '星际迷航' },
+    { id: 'sky', name: '天空之境' },
 ];
 
 export const FONTS = [
@@ -123,7 +158,7 @@ export const THEME_VARS = {
         inputBg: '#1e2024',
         overlayBg: 'rgba(0, 0, 0, 0.65)',
         hlDiff: '#00d2d3',
-        hlDiffBg: 'rgba(0, 210, 211, 0.18)',
+        hlDiffBg: 'rgba(0, 210, 211, 0.2)',
         successText: '#4cd964',
         successBg: 'rgba(76, 217, 100, 0.18)',
         warningText: '#ffa726',
@@ -334,7 +369,7 @@ export const THEME_VARS = {
         inputBg: '#ffffff',
         overlayBg: 'rgba(0, 0, 0, 0.45)',
         hlDiff: '#0d6efd',
-        hlDiffBg: 'rgba(13, 110, 253, 0.14)',
+        hlDiffBg: 'rgba(13, 110, 253, 0.15)',
         successText: '#28a745',
         successBg: 'rgba(40, 167, 69, 0.14)',
         warningText: '#d97706',
@@ -376,7 +411,7 @@ export const THEME_VARS = {
         inputBg: '#f5f2eb',
         overlayBg: 'rgba(94, 75, 53, 0.45)',
         hlDiff: '#2980b9',
-        hlDiffBg: 'rgba(41, 128, 185, 0.14)',
+        hlDiffBg: 'rgba(41, 128, 185, 0.15)',
         successText: '#27ae60',
         successBg: 'rgba(39, 174, 96, 0.14)',
         warningText: '#e67e22',
@@ -418,7 +453,7 @@ export const THEME_VARS = {
         inputBg: '#071b2c',
         overlayBg: 'rgba(1, 22, 39, 0.78)',
         hlDiff: '#82aaff',
-        hlDiffBg: 'rgba(130, 170, 255, 0.18)',
+        hlDiffBg: 'rgba(130, 170, 255, 0.2)',
         successText: '#addb67',
         successBg: 'rgba(173, 219, 103, 0.16)',
         warningText: '#ffcb6b',
@@ -502,7 +537,7 @@ export const THEME_VARS = {
         inputBg: '#ffffff',
         overlayBg: 'rgba(27, 94, 32, 0.28)',
         hlDiff: '#1e8449',
-        hlDiffBg: 'rgba(30, 132, 73, 0.16)',
+        hlDiffBg: 'rgba(30, 132, 73, 0.2)',
         successText: '#2e7d32',
         successBg: 'rgba(46, 125, 50, 0.15)',
         warningText: '#d97706',
@@ -543,8 +578,8 @@ export const THEME_VARS = {
         menuText: '#0369a1',
         inputBg: '#ffffff',
         overlayBg: 'rgba(3, 105, 161, 0.25)',
-        hlDiff: '#0284c7',
-        hlDiffBg: 'rgba(2, 132, 199, 0.16)',
+        hlDiff: '#0277bd',
+        hlDiffBg: 'rgba(2, 119, 189, 0.2)',
         successText: '#0288d1',
         successBg: 'rgba(2, 136, 209, 0.14)',
         warningText: '#d97706',

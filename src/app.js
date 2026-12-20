@@ -41,6 +41,7 @@ import {
 } from './host.js';
 import {
     showAddRowModal,
+    showCardEditModal,
     showCellContextMenu,
     showQuickViewModal,
     showSettingsModal,
@@ -84,8 +85,8 @@ import {
     escapeAttr,
     escapeHtml,
     getIconForTableName,
-    isOptionTableName,
     rafThrottle,
+    resolveOptionTables,
 } from './utils.js';
 
 export function createVisualizerApp() {
@@ -124,12 +125,16 @@ export function createVisualizerApp() {
     let boundApi = null;
     let eventsBound = false;
 
-    const getOrderedTabNames = (regularNames, regularMap) => {
+    const getOrderedNavKeys = (regularNames, regularMap, config) => {
+        const showDashInNav = Boolean(config.showDashboard && config.dashboardPosition === 'panel');
+        const defaultKeys = showDashInNav ? [TAB_DASHBOARD, ...regularNames] : [...regularNames];
         const savedOrder = getSavedTableOrder();
-        if (!savedOrder || savedOrder.length === 0) return regularNames;
-        const validSaved = savedOrder.filter(name => Boolean(regularMap[name]));
-        const remainder = regularNames.filter(name => !validSaved.includes(name));
-        return validSaved.concat(remainder);
+        if (!savedOrder || savedOrder.length === 0) return defaultKeys;
+        const validSet = new Set(defaultKeys);
+        const validSaved = savedOrder.filter(key => validSet.has(key));
+        const hasDash = validSaved.includes(TAB_DASHBOARD);
+        const remainderTables = regularNames.filter(name => !validSaved.includes(name));
+        return (showDashInNav && !hasDash ? [TAB_DASHBOARD] : []).concat(validSaved, remainderTables);
     };
 
     const getActionButtonsHtml = () => {
@@ -238,23 +243,11 @@ export function createVisualizerApp() {
         state.allOrderedNames = processed.orderedNames;
 
         const config = getConfig();
-        const regularTables = {};
-        const regularOrderedNames = [];
-        const optionTables = [];
-
-        for (const name of processed.orderedNames) {
-            const tbl = processed.tablesByName[name];
-            if (isOptionTableName(name) && config.showOptionPanel) {
-                optionTables.push(tbl);
-            } else {
-                regularTables[name] = tbl;
-                regularOrderedNames.push(name);
-            }
-        }
-
-        state.regularTables = regularTables;
-        state.regularOrderedNames = regularOrderedNames;
-        state.optionTables = optionTables;
+        state.regularTables = processed.tablesByName;
+        state.regularOrderedNames = processed.orderedNames;
+        state.optionTables = config.showOptionPanel
+            ? resolveOptionTables(processed.tablesByName, processed.orderedNames, config)
+            : [];
         state.isFillBusy = state.manualCallPending || isFillInProgress();
         if (state.isFillBusy) ensureFillWatcher();
         state.diffMap = computeDiffMap(loadContextSnapshot(state.contextKey), state.rawData);
@@ -311,7 +304,7 @@ export function createVisualizerApp() {
         if (!$area.length || !activeTab) return;
 
         if (activeTab === TAB_DASHBOARD && config.dashboardPosition === 'panel') {
-            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false }));
+            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false, config }));
         } else if (state.regularTables[activeTab]) {
             $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
         }
@@ -331,7 +324,7 @@ export function createVisualizerApp() {
             refreshDataState(forceRefresh);
             const config = getConfig();
             const hiddenTables = getHiddenTables();
-            const orderedNames = getOrderedTabNames(state.regularOrderedNames, state.regularTables);
+            const orderedNavKeys = getOrderedNavKeys(state.regularOrderedNames, state.regularTables, config);
 
             let currentTabName = getActiveTabState();
             if (state.isEditingOrder) currentTabName = null;
@@ -367,7 +360,7 @@ export function createVisualizerApp() {
 
             let panelHtml = '';
             if (currentTabName === TAB_DASHBOARD) {
-                panelHtml = renderDashboardHtml(state.regularTables, { isEmbedded: false });
+                panelHtml = renderDashboardHtml(state.regularTables, { isEmbedded: false, config });
             } else if (currentTabName && state.regularTables[currentTabName]) {
                 panelHtml = renderTablePanelHtml(state.regularTables[currentTabName], state, config);
             }
@@ -382,16 +375,15 @@ export function createVisualizerApp() {
                    </div>`
                 : '<div class="acu-order-controls" id="acu-order-hint"></div>';
 
-            const dashTabBtn = (showDash && config.dashboardPosition === 'panel')
-                ? `<button type="button" class="acu-nav-btn acu-nav-dash-btn ${currentTabName === TAB_DASHBOARD ? 'active' : ''}" data-table="${TAB_DASHBOARD}" title="仪表盘"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></button>`
-                : '';
-
-            const tableTabBtns = orderedNames
-                .filter(name => !hiddenTables.includes(name))
-                .map(name => {
-                    const iconClass = getIconForTableName(name);
-                    const activeCls = currentTabName === name ? 'active' : '';
-                    return `<button type="button" class="acu-nav-btn ${activeCls}" data-table="${escapeAttr(name)}" title="${escapeAttr(name)}"><i class="fa-solid ${escapeAttr(iconClass)}"></i><span>${escapeHtml(name)}</span></button>`;
+            const navTabBtns = orderedNavKeys
+                .filter(key => key === TAB_DASHBOARD || !hiddenTables.includes(key))
+                .map(key => {
+                    if (key === TAB_DASHBOARD) {
+                        return `<button type="button" class="acu-nav-btn acu-nav-dash-btn ${currentTabName === TAB_DASHBOARD ? 'active' : ''}" data-table="${TAB_DASHBOARD}" title="仪表盘"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></button>`;
+                    }
+                    const iconClass = getIconForTableName(key);
+                    const activeCls = currentTabName === key ? 'active' : '';
+                    return `<button type="button" class="acu-nav-btn ${activeCls}" data-table="${escapeAttr(key)}" title="${escapeAttr(key)}"><i class="fa-solid ${escapeAttr(iconClass)}"></i><span>${escapeHtml(key)}</span></button>`;
                 })
                 .join('');
 
@@ -405,8 +397,7 @@ export function createVisualizerApp() {
                 <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
                     ${orderControlsHtml}
                     <div class="acu-nav-tabs-area">
-                        ${dashTabBtn}
-                        ${tableTabBtns}
+                        ${navTabBtns}
                     </div>
                     <div class="acu-nav-separator"></div>
                     <div class="acu-nav-actions-area">
@@ -435,7 +426,7 @@ export function createVisualizerApp() {
             }
 
             if (showDash && config.dashboardPosition === 'embedded') {
-                const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true });
+                const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true, config });
                 mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
             } else {
                 $('.acu-embedded-dashboard-container').remove();
@@ -494,7 +485,7 @@ export function createVisualizerApp() {
         const customH = heights[tableName];
 
         if (tableName === TAB_DASHBOARD) {
-            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false }));
+            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false, config }));
         } else if (state.regularTables[tableName]) {
             $area.html(renderTablePanelHtml(state.regularTables[tableName], state, config));
         } else {
@@ -666,7 +657,7 @@ export function createVisualizerApp() {
         const newTabOrder = [];
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-tabs-area .acu-nav-btn`).each(function () {
             const t = $(this).attr('data-table');
-            if (t && t !== TAB_DASHBOARD) newTabOrder.push(t);
+            if (t) newTabOrder.push(t);
         });
         saveTableOrder(newTabOrder);
 
@@ -709,6 +700,7 @@ export function createVisualizerApp() {
     const openSettingsSafely = () => {
         try {
             showSettingsModal(state.allOrderedNames, {
+                tablesByName: state.tablesByName,
                 onRender: force => renderInterface(force),
                 onEnterSort: () => {
                     state.isEditingOrder = true;
@@ -833,6 +825,41 @@ export function createVisualizerApp() {
                     await crudActions.insertNewRow(table, dataObj);
                 },
             });
+        });
+
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-edit-option-row`, function (e) {
+            e.stopPropagation();
+            const tName = $(this).attr('data-table');
+            const table = tName && state.regularTables[tName];
+            if (!table) return;
+            if (table.rows.length > 0) {
+                showCardEditModal(table, table.rows[0], {
+                    onSave: async updateObj => {
+                        await crudActions.saveRowEdit(table, table.rows[0], updateObj);
+                    },
+                });
+            } else {
+                showAddRowModal(table, {
+                    onSubmit: async dataObj => {
+                        await crudActions.insertNewRow(table, dataObj);
+                    },
+                });
+            }
+        });
+
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-option-table-row`, function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            $(this).blur();
+            const val = $(this).attr('data-opt-val');
+            if (!val) return;
+            const config = getConfig();
+            if (config.clickOptionToAutoSend) {
+                state.hideOptionsUntilUpdate = true;
+                $('.acu-embedded-options-container').hide();
+            }
+            fillOrSendOptionText(val, Boolean(config.clickOptionToAutoSend));
+            closePanel();
         });
 
         $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-multiselect`, e => {
@@ -1116,7 +1143,7 @@ export function createVisualizerApp() {
             '--acu-opt-cols': `repeat(${computeOptionGridColumns(optionItems.length)}, minmax(0, 1fr))`,
         }));
         if (config.showDashboard && config.dashboardPosition === 'embedded') {
-            const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true });
+            const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true, config });
             mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
         }
         if (config.showOptionPanel && optionItems.length > 0 && !state.hideOptionsUntilUpdate) {

@@ -2,13 +2,15 @@
  * 数据表格面板渲染（骰子前端 UI 风格）：
  * - 双行左标题（.acu-title-main + .acu-title-sub）与右侧分组幽灵动作条（.acu-table-action-set + .acu-panel-control-set）
  * - 顶栏内置倒序切换、单列/双列切换、胶囊搜索框、新增行、多选删除、高度拖拽与关闭按钮
- * - 单条记录表（如全局数据表、主角信息表）自动舒展铺满，多条记录按卡片宽度横向/竖向整齐排布
+ * - 选项表特殊化渲染（骰子前端可点击叙事条目面板，支持自定义绑定与原始编辑入口）
+ * - 所有数据卡片严格按从左到右前后顺序排列（高亮在原地生效，绝不打乱条目顺序）
  * - 完整保留 2.2+ 表锁角标、row_id 精确变更 Diff 高亮与全量 XSS 转义
  */
 
 import { isCellLocked, isRowLocked } from './data.js';
+import { extractOptionEntries } from './optionsPanel.js';
 import { getReverseOrderTables, getTableStyles } from './storage.js';
-import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
+import { escapeAttr, escapeHtml, getIconForTableName, isTableSpecializedAsOption, normalizeCellValue } from './utils.js';
 
 function buildPageRange(currentPage, totalPages) {
     if (totalPages <= 7) {
@@ -23,7 +25,145 @@ function buildPageRange(currentPage, totalPages) {
     return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
 }
 
+function renderOptionTablePanelHtml(table, state, config) {
+    const tableName = table.name;
+    const safeTableName = escapeHtml(tableName);
+    const attrTableName = escapeAttr(tableName);
+    const iconClass = getIconForTableName(tableName);
+    const isReversed = getReverseOrderTables().includes(tableName);
+    const searchTerm = (state.searchTerm || '').trim().toLowerCase();
+
+    let entries = extractOptionEntries(table).map(entry => {
+        const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${entry.rowId}`));
+        const isCellChanged = Boolean(
+            config.highlightNew && (
+                isRowNew || state.diffMap.has(`${table.key}::cell::${entry.rowId}::${entry.colIdx}`)
+            )
+        );
+        return { ...entry, isChanged: isCellChanged };
+    });
+
+    const totalCount = entries.length;
+    if (searchTerm) {
+        entries = entries.filter(item =>
+            item.text.toLowerCase().includes(searchTerm) || item.header.toLowerCase().includes(searchTerm)
+        );
+    }
+    if (isReversed) {
+        entries = [...entries].reverse();
+    }
+
+    const itemsPerPage = Math.max(1, Number(config.itemsPerPage) || 20);
+    const displayTotal = entries.length;
+    const totalPages = Math.max(1, Math.ceil(displayTotal / itemsPerPage));
+    if (state.currentPage > totalPages) state.currentPage = 1;
+    if (state.currentPage < 1) state.currentPage = 1;
+
+    const startIdx = (state.currentPage - 1) * itemsPerPage;
+    const endIdx = startIdx + itemsPerPage;
+    const sliced = entries.slice(startIdx, endIdx);
+
+    const subText = displayTotal === 0
+        ? (searchTerm ? `无匹配选项 (共 ${totalCount} 项)` : '暂无可点击选项')
+        : `(${startIdx + 1}-${Math.min(endIdx, displayTotal)} / 共${displayTotal}项${searchTerm ? ` · 筛选自${totalCount}` : ''})`;
+
+    const rowsHtml = sliced.length > 0
+        ? sliced.map((item, idx) => {
+            const displayIndex = startIdx + idx + 1;
+            const hlCls = item.isChanged ? 'acu-highlight-changed' : '';
+            return `
+                <button type="button" class="acu-opt-btn acu-option-table-row ${hlCls}"
+                        data-opt-val="${escapeAttr(item.text)}"
+                        data-key="${escapeAttr(table.key)}"
+                        data-tname="${attrTableName}"
+                        data-row="${item.dataRowIdx}"
+                        data-col="${item.colIdx}"
+                        title="${escapeAttr(item.header)}">
+                    <span class="acu-option-table-index">#${displayIndex}</span>
+                    <span class="acu-option-table-text">${escapeHtml(item.text)}</span>
+                </button>
+            `;
+        }).join('')
+        : `<div class="acu-option-table-empty">${searchTerm ? `未找到匹配 “${escapeHtml(state.searchTerm)}” 的选项` : '暂无可点击选项'}</div>`;
+
+    let html = `
+        <div class="acu-panel-header">
+            <div class="acu-panel-title">
+                <div class="acu-title-main">
+                    <i class="fa-solid ${escapeAttr(iconClass)}"></i>
+                    <span class="acu-title-text">${safeTableName}</span>
+                </div>
+                <div class="acu-title-sub">
+                    <span>${escapeHtml(subText)}</span>
+                    ${isReversed ? '<span style="color:var(--acu-accent);">↓倒序</span>' : ''}
+                </div>
+            </div>
+            <div class="acu-header-actions acu-table-header-actions">
+                <div class="acu-table-action-set">
+                    <button type="button" class="acu-view-btn" id="acu-btn-edit-option-row" data-table="${attrTableName}" title="编辑选项表内容">
+                        <i class="fa-solid fa-pen"></i>
+                    </button>
+                    ${totalCount > 1 ? `
+                        <button type="button" class="acu-view-btn acu-reverse-btn ${isReversed ? 'active' : ''}" data-table="${attrTableName}" data-reversed="${isReversed ? 'true' : 'false'}" title="${isReversed ? '当前：倒序，点击切正序' : '当前：正序，点击切倒序'}">
+                            <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                        </button>
+                    ` : ''}
+                    <div class="acu-search-wrapper">
+                        <i class="fa-solid fa-search acu-search-icon"></i>
+                        <input type="text" class="acu-search-input" id="acu-search-input" placeholder="搜索选项..." value="${escapeAttr(state.searchTerm || '')}" />
+                    </div>
+                </div>
+                <div class="acu-panel-control-set">
+                    <button type="button" class="acu-view-btn" id="acu-btn-refresh" title="刷新数据">
+                        <i class="fa-solid fa-sync-alt"></i>
+                    </button>
+                    <div class="acu-height-control">
+                        <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
+                    </div>
+                    <button type="button" class="acu-close-btn" id="acu-btn-close" title="关闭">
+                        <i class="fa-solid fa-times"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div class="acu-panel-content acu-option-table-content">
+            <div class="acu-card-grid acu-option-table-grid">
+                <div class="acu-option-panel acu-option-table-panel">
+                    ${rowsHtml}
+                </div>
+            </div>
+        </div>
+    `;
+
+    if (totalPages > 1) {
+        const range = buildPageRange(state.currentPage, totalPages);
+        const pageBtns = range.map(p => (
+            p === '...'
+                ? '<span class="acu-page-info">...</span>'
+                : `<button type="button" class="acu-page-btn ${p === state.currentPage ? 'active' : ''}" data-page="${p}">${p}</button>`
+        )).join('');
+
+        html += `
+            <div class="acu-panel-footer">
+                <button type="button" class="acu-page-btn" data-page="${state.currentPage - 1}" ${state.currentPage <= 1 ? 'disabled' : ''}>
+                    <i class="fa-solid fa-chevron-left"></i>
+                </button>
+                ${pageBtns}
+                <button type="button" class="acu-page-btn" data-page="${state.currentPage + 1}" ${state.currentPage >= totalPages ? 'disabled' : ''}>
+                    <i class="fa-solid fa-chevron-right"></i>
+                </button>
+            </div>
+        `;
+    }
+
+    return html;
+}
+
 export function renderTablePanelHtml(table, state, config) {
+    if (table && isTableSpecializedAsOption(table.name, config)) {
+        return renderOptionTablePanelHtml(table, state, config);
+    }
+
     const tableName = table.name;
     const safeTableName = escapeHtml(tableName);
     const attrTableName = escapeAttr(tableName);
@@ -101,15 +241,11 @@ export function renderTablePanelHtml(table, state, config) {
     }
 
     const isReversed = getReverseOrderTables().includes(tableName);
-    processedRows.sort((a, b) => {
-        if (config.highlightNew) {
-            if (a.hasChange && !b.hasChange) return -1;
-            if (!a.hasChange && b.hasChange) return 1;
-        }
-        return isReversed
+    processedRows.sort((a, b) => (
+        isReversed
             ? b.row.dataRowIdx - a.row.dataRowIdx
-            : a.row.dataRowIdx - b.row.dataRowIdx;
-    });
+            : a.row.dataRowIdx - b.row.dataRowIdx
+    ));
 
     const totalCount = table.rows.length;
     const displayTotal = processedRows.length;
@@ -129,7 +265,6 @@ export function renderTablePanelHtml(table, state, config) {
     const subText = displayTotal === 0
         ? `无匹配记录 (共 ${totalCount} 项)`
         : `(${startIdx + 1}-${Math.min(endIdx, displayTotal)} / 共${displayTotal}项${searchTerm ? ` · 筛选自${totalCount}` : ''})`;
-    const isSingleCard = slicedRows.length === 1;
 
     let html = `
         <div class="acu-panel-header">
@@ -249,7 +384,7 @@ export function renderTablePanelHtml(table, state, config) {
         }
 
         html += `
-            <div class="acu-data-card ${isSingleCard ? 'acu-single-card' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+            <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                 ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
                 <div class="acu-card-header">
                     ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}

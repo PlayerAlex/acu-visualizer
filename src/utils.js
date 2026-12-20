@@ -2,7 +2,7 @@
  * 通用工具函数：XSS 转义、颜色解析、图标匹配、节流防抖
  */
 
-import { HIGHLIGHT_COLORS } from './constants.js';
+import { DEFAULT_SPECIAL_TABLES, HIGHLIGHT_COLORS, SPECIAL_TABLE_SLOTS } from './constants.js';
 
 const HTML_ESCAPE_MAP = {
     '&': '&amp;',
@@ -140,5 +140,58 @@ export function rafThrottle(fn) {
 }
 
 export function isOptionTableName(name) {
-    return typeof name === 'string' && name.includes('选项');
+    return typeof name === 'string' && SPECIAL_TABLE_SLOTS[0].keywords.some(kw => name.includes(kw));
+}
+
+export function getSpecialTableBinding(config, slotKey) {
+    const raw = config?.specialTables?.[slotKey];
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+    return DEFAULT_SPECIAL_TABLES[slotKey] || 'auto';
+}
+
+export function autoMatchSpecialTable(tablesByName, slotKey, excludeNames = new Set()) {
+    const slot = SPECIAL_TABLE_SLOTS.find(s => s.key === slotKey);
+    if (!slot) return null;
+    const names = Object.keys(tablesByName || {});
+    for (const kw of slot.keywords) {
+        const hit = names.find(n => !excludeNames.has(n) && n.includes(kw));
+        if (hit) return tablesByName[hit];
+    }
+    return null;
+}
+
+export function resolveSpecialTable(tablesByName, slotKey, config = null, excludeNames = new Set()) {
+    const tables = tablesByName || {};
+    const binding = getSpecialTableBinding(config, slotKey);
+    if (binding === 'none') return null;
+    if (binding !== 'auto') {
+        const direct = tables[binding];
+        return direct && !excludeNames.has(direct.name) ? direct : null;
+    }
+    return autoMatchSpecialTable(tables, slotKey, excludeNames);
+}
+
+export function isTableSpecializedAsOption(tableName, config = null) {
+    if (!tableName) return false;
+    const binding = getSpecialTableBinding(config, 'option');
+    if (binding === 'none') return false;
+    if (binding !== 'auto') return tableName === binding;
+    return isOptionTableName(tableName);
+}
+
+export function resolveOptionTables(tablesByName, orderedNames, config = null) {
+    const tables = tablesByName || {};
+    const names = Array.isArray(orderedNames) ? orderedNames : Object.keys(tables);
+    const binding = getSpecialTableBinding(config, 'option');
+    if (binding === 'none') return [];
+    if (binding !== 'auto') {
+        return tables[binding] ? [tables[binding]] : [];
+    }
+    const matched = [];
+    for (const name of names) {
+        if (tables[name] && isOptionTableName(name)) {
+            matched.push(tables[name]);
+        }
+    }
+    return matched;
 }
