@@ -11,7 +11,7 @@ import { isCellLocked, isRowLocked } from './data.js';
 import {
     buildCharacterRefIndex,
     formatCardTitleDisplay,
-    isDiceDisplayCompatEnabled,
+    isDiceCharPreviewEnabled,
     renderDiceCellContent,
 } from './diceCompat.js';
 import { extractOptionEntries } from './optionsPanel.js';
@@ -323,8 +323,7 @@ export function renderTablePanelHtml(table, state, config) {
             <div class="acu-card-grid">
     `;
 
-    const diceCompat = isDiceDisplayCompatEnabled(config);
-    const charRefIndex = diceCompat ? buildCharacterRefIndex(state.regularTables) : null;
+    const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
 
     if (slicedRows.length === 0) {
         html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;

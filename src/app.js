@@ -26,6 +26,7 @@ import {
     processJsonData,
     readTableDataSnapshot,
 } from './data.js';
+import { isDiceCharPreviewEnabled } from './diceCompat.js';
 import {
     fillOrSendOptionText,
     getDB,
@@ -1065,9 +1066,10 @@ export function createVisualizerApp() {
             }
         });
 
-        // 关联角色芯片点击直接弹出对应角色档案卡片预览（兼容骰子前端显示）
+        // 关联角色芯片点击直接弹出对应角色档案卡片预览（需开启「兼容选项 → 关联角色点击预览」）
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-char-ref-link`, function (e) {
             if (state.isMultiSelectMode) return;
+            if (!isDiceCharPreviewEnabled(getConfig())) return;
             e.preventDefault();
             e.stopPropagation();
             const refTableName = $(this).attr('data-ref-table');
@@ -1076,7 +1078,13 @@ export function createVisualizerApp() {
             const refColIdx = refColAttr !== undefined && refColAttr !== '' ? Number(refColAttr) : undefined;
             const table = refTableName && state.regularTables[refTableName];
             const row = table && table.rows[refRowIdx];
-            if (table && row) showQuickViewModal(row, table, refColIdx, state.regularTables);
+            if (table && row) {
+                showQuickViewModal(row, table, refColIdx, state.regularTables, {
+                    onJumpTable: targetName => {
+                        if (targetName && state.regularTables[targetName]) switchTab(targetName);
+                    },
+                });
+            }
         });
 
         // 单元格点击上下文菜单
@@ -1235,7 +1243,13 @@ export function createVisualizerApp() {
             const colIdx = colAttr !== undefined && colAttr !== '' ? Number(colAttr) : undefined;
             const table = tName && state.regularTables[tName];
             const row = table && table.rows[rowIdx];
-            if (table && row) showQuickViewModal(row, table, colIdx, state.regularTables);
+            if (table && row) {
+                showQuickViewModal(row, table, colIdx, state.regularTables, {
+                    onJumpTable: targetName => {
+                        if (targetName && state.regularTables[targetName]) switchTab(targetName);
+                    },
+                });
+            }
         });
 
         // 行动选项面板交互（骰子风 .acu-opt-header + .acu-opt-btn）

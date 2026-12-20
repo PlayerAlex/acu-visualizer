@@ -328,21 +328,42 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
         searchTerm: '',
     };
 
-    // 1. 启用兼容模式（默认）：关联角色拆成胶囊，命中的角色（含逗号别名“千早”）带直览引用属性，关系说明保留标题
-    const netHtml = renderTablePanelHtml(tablesByName['关系网络表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true });
-    assert.ok(netHtml.includes('acu-tag-container'), '关联角色应渲染为胶囊标签容器');
-    assert.ok(netHtml.includes('acu-char-ref-link'), '已建档的关联角色应生成可点击直览芯片');
-    assert.ok(netHtml.includes('data-ref-table="主角信息表"'), '“周砚”应命中主角信息表');
-    assert.ok(netHtml.includes('data-ref-table="核心人物表"'), '别名“千早”应命中核心人物表中的“千早爱音”');
-    assert.ok(netHtml.includes('>赵师傅<'), '未建档角色应保留普通胶囊展示');
-    assert.ok(netHtml.includes('>关系说明<') && netHtml.includes('周砚日常工作的小型修理厂'), '纯叙述“关系说明”不应被关系拆分规则吞掉标签');
+    // 1. 纯兼容模式（diceDisplayCompat=true, diceCharPreview=false）：只做纯骰子前端显示兼容，不注入点击弹窗链接
+    const pureNetHtml = renderTablePanelHtml(tablesByName['关系网络表'], state, {
+        ...DEFAULT_CONFIG,
+        diceDisplayCompat: true,
+        diceCharPreview: false,
+    });
+    assert.ok(pureNetHtml.includes('acu-tag-container'), '纯兼容模式下关联角色应渲染为胶囊标签容器');
+    assert.ok(pureNetHtml.includes('>周砚<') && pureNetHtml.includes('>千早<') && pureNetHtml.includes('>赵师傅<'));
+    assert.equal(pureNetHtml.includes('acu-char-ref-link'), false, '关闭“关联角色点击预览”时必须保持纯显示兼容，不注入点击弹窗链接');
+    assert.ok(pureNetHtml.includes('>关系说明<') && pureNetHtml.includes('周砚日常工作的小型修理厂'), '纯叙述“关系说明”不应被关系拆分规则吞掉标签');
+
+    // 1b. 开启进阶子选项“关联角色点击预览”（diceDisplayCompat=true, diceCharPreview=true）：命中已建档角色升级为可点击直览芯片
+    const previewNetHtml = renderTablePanelHtml(tablesByName['关系网络表'], state, {
+        ...DEFAULT_CONFIG,
+        diceDisplayCompat: true,
+        diceCharPreview: true,
+    });
+    assert.ok(previewNetHtml.includes('acu-char-ref-link'), '开启“关联角色点击预览”后已建档角色应生成可点击直览芯片');
+    assert.ok(previewNetHtml.includes('data-ref-table="主角信息表"'), '“周砚”应命中主角信息表');
+    assert.ok(previewNetHtml.includes('data-ref-table="核心人物表"'), '别名“千早”应命中核心人物表中的“千早爱音”');
+    assert.ok(previewNetHtml.includes('>赵师傅<'), '未建档角色应保留普通胶囊展示');
 
     // 2. 核心人物表：别名主名、人际关系对齐行、隐藏无效占位值“无”
     const coreHtml = renderTablePanelHtml(tablesByName['核心人物表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true });
     assert.ok(coreHtml.includes('>千早爱音<'), '逗号别名角色标题应显示主名称');
     assert.ok(coreHtml.includes('acu-relation-container') && coreHtml.includes('acu-hide-label'), '人际关系应按骰子前端关系列表拆分并隐藏重复标签');
     assert.ok(coreHtml.includes('acu-relation-badge') && coreHtml.includes('旧友,搭档'));
+    assert.equal(coreHtml.includes('acu-char-ref-inline'), false, '纯兼容模式下人际关系仅展示普通文本名，不强制转为点击链接');
     assert.equal(coreHtml.includes('>备注<'), false, '无效占位值“无”在兼容模式下应隐藏该行');
+
+    const corePreviewHtml = renderTablePanelHtml(tablesByName['核心人物表'], state, {
+        ...DEFAULT_CONFIG,
+        diceDisplayCompat: true,
+        diceCharPreview: true,
+    });
+    assert.ok(corePreviewHtml.includes('acu-char-ref-inline') && corePreviewHtml.includes('data-ref-table="主角信息表"'), '开启点击预览后人际关系中的已建档角色支持点击直览');
 
     // 3. 主角信息表：列名括号清理 + JSON 双列属性网格 + 数值绿色徽章
     const protagHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true });
@@ -686,6 +707,7 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.ok(mainCss.includes('.acu-relation-container') && mainCss.includes('.acu-char-ref-link') && mainCss.includes('.acu-multi-attr-container'), '应包含骰子前端显示兼容样式');
     assert.equal(DEFAULT_CONFIG.actionsBottomRight, false, '操作按钮右下角默认关闭，开启后生效');
     assert.equal(DEFAULT_CONFIG.diceDisplayCompat, true, '兼容骰子前端显示应默认开启且可在兼容选项内关闭');
+    assert.equal(DEFAULT_CONFIG.diceCharPreview, false, '关联角色点击预览为进阶增强子选项，默认关闭');
     assert.equal(mainCss.includes('.acu-color-theme-chip'), false, '高亮色区不应存在“默认”按钮样式');
     assert.equal(mainCss.includes('@import url'), false);
 });
@@ -742,6 +764,7 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.ok(html.includes('data-group="navigation"'), '设置应包含独立的“导航管理”分组');
         assert.ok(html.includes('data-group="compat"'), '设置应包含独立的“兼容选项”分组');
         assert.ok(html.includes('id="cfg-dice-compat"'), '兼容选项应提供“兼容骰子前端显示”切换按钮');
+        assert.ok(html.includes('id="row-dice-char-preview"') && html.includes('id="cfg-dice-char-preview"'), '开启兼容骰子前端显示后应展开“关联角色点击预览”子选项');
         assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
         assert.ok(html.includes('id="cfg-option-table"'), '表格管理应提供唯一的选项表特化自定义下拉');
         assert.ok(html.includes('id="acu-table-manager-list"'), '表格管理应包含数据表列表');

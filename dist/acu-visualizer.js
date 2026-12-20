@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.30 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.31 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.30';
+    const SCRIPT_VERSION = '14.31';
     const CONFIG_VERSION = 5;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -67,6 +67,7 @@
         dashboardPosition: 'panel',
         actionsBottomRight: false,
         diceDisplayCompat: true,
+        diceCharPreview: false,
         dbTheme: 'default',
     };
 
@@ -2166,6 +2167,10 @@
         return config?.diceDisplayCompat !== false;
     }
 
+    function isDiceCharPreviewEnabled(config) {
+        return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceCharPreview);
+    }
+
     function isDiceInvalidValue(value) {
         const lowered = String(value ?? '').trim().toLowerCase();
         if (!lowered) return false;
@@ -2464,6 +2469,7 @@
         hideInvalid = true,
     }) {
         const diceCompat = isDiceDisplayCompatEnabled(config);
+        const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
         const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
         const headerName = formatDisplayHeader(rawHeader, diceCompat);
         const rawText = normalizeCellValue(cell).trim();
@@ -2508,7 +2514,7 @@
             );
             if (relations.length > 0 && relations.some(rel => rel.relation)) {
                 const relHtml = relations.map((rel, idx) => {
-                    const refHit = lookupCharacterRef(charRefIndex, rel.name, selfContext);
+                    const refHit = lookupCharacterRef(activeCharRefIndex, rel.name, selfContext);
                     const nameHtml = renderCharacterChipHtml(rel.name, refHit, 'acu-badge-neutral', true);
                     const relBadge = rel.relation
                         ? `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`
@@ -2574,7 +2580,7 @@
                 .filter(s => s && !isDiceInvalidValue(s));
             if (charParts.length > 0 && charParts.every(p => p.length <= 16)) {
                 const tagsHtml = charParts.map(name => {
-                    const refHit = lookupCharacterRef(charRefIndex, name, selfContext);
+                    const refHit = lookupCharacterRef(activeCharRefIndex, name, selfContext);
                     return renderCharacterChipHtml(name, refHit, 'acu-badge-neutral', false);
                 }).join('');
                 return {
@@ -2595,7 +2601,7 @@
                 .filter(s => s && !isDiceInvalidValue(s));
             if (parts.length > 1 && parts.every(p => p.length <= 6)) {
                 const tagsHtml = parts.map(part => {
-                    const refHit = lookupCharacterRef(charRefIndex, part, selfContext);
+                    const refHit = lookupCharacterRef(activeCharRefIndex, part, selfContext);
                     const subStyle = getDiceBadgeStyle(part) || 'acu-badge-neutral';
                     return renderCharacterChipHtml(part, refHit, subStyle, false);
                 }).join('');
@@ -2630,7 +2636,7 @@
         };
     }
 
-    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseRelationshipString, parseAttributeString, renderDiceCellContent });
+    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseRelationshipString, parseAttributeString, renderDiceCellContent });
   },
   './styles.js': function (exports, __require) {
     /**
@@ -4509,8 +4515,15 @@
                 max-height: min(82vh, calc(100dvh - 48px)) !important;
                 box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45) !important;
             }
-            .acu-preview-overlay${R} button.acu-card-preview-close {
+            .acu-preview-overlay${R} .acu-card-preview-actions {
                 margin-left: auto !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                gap: 4px !important;
+                flex-shrink: 0 !important;
+            }
+            .acu-preview-overlay${R} button.acu-card-preview-btn,
+            .acu-preview-overlay${R} button.acu-card-preview-close {
                 width: 30px !important;
                 height: 30px !important;
                 min-width: 30px !important;
@@ -4524,10 +4537,14 @@
                 border-radius: 6px !important;
                 background: transparent !important;
                 color: var(--acu-text-sub) !important;
-                font-size: 15px !important;
+                font-size: 14px !important;
                 cursor: pointer !important;
                 box-shadow: none !important;
             }
+            .acu-preview-overlay${R} button.acu-card-preview-close {
+                font-size: 15px !important;
+            }
+            .acu-preview-overlay${R} button.acu-card-preview-btn:hover,
             .acu-preview-overlay${R} button.acu-card-preview-close:hover {
                 border-color: var(--acu-border) !important;
                 background: var(--acu-table-hover) !important;
@@ -5231,7 +5248,7 @@
      */
 
     const { ROOT_CLASS, TAB_DASHBOARD } = __require('./constants.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceDisplayCompatEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { getJQ } = __require('./host.js');
     const { getDashConfig, getDashEmbCollapsed, saveDashEmbCollapsed } = __require('./storage.js');
     const { escapeAttr, escapeHtml, getIconForTableName, isTableSpecializedAsOption, normalizeCellValue, } = __require('./utils.js');
@@ -5594,7 +5611,7 @@
         const tables = tablesByName || {};
         const { slots, isAutoGenerated } = resolveEffectiveDashSlots(tables, orderedNames, config, dashConfig);
         const normalizedSearch = String(searchTerm || '').trim().toLowerCase();
-        const charRefIndex = isDiceDisplayCompatEnabled(config) ? buildCharacterRefIndex(tables) : null;
+        const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(tables) : null;
 
         const renderedCols = [];
         for (const col of DASHBOARD_COLUMNS) {
@@ -5768,7 +5785,7 @@
      */
 
     const { isCellLocked, isRowLocked } = __require('./data.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceDisplayCompatEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { extractOptionEntries } = __require('./optionsPanel.js');
     const { getReverseOrderTables, getTableStyles } = __require('./storage.js');
     const { escapeAttr, escapeHtml, getIconForTableName, isTableSpecializedAsOption, normalizeCellValue } = __require('./utils.js');
@@ -6078,8 +6095,7 @@
                 <div class="acu-card-grid">
         `;
 
-        const diceCompat = isDiceDisplayCompatEnabled(config);
-        const charRefIndex = diceCompat ? buildCharacterRefIndex(state.regularTables) : null;
+        const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
 
         if (slicedRows.length === 0) {
             html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
@@ -6346,7 +6362,7 @@
     const { ACTION_BUTTON_DEFS, DEFAULT_ACTION_ORDER, EVENT_NS, FONTS, HIGHLIGHT_COLORS, ROOT_CLASS, SCRIPT_VERSION, TAB_DASHBOARD, THEMES, } = __require('./constants.js');
     const { DASHBOARD_ALL_SLOT_IDS, resolveEffectiveDashSlots, } = __require('./dashboard.js');
     const { crudService, isCellLocked, isRowDeleteBlockedByLock, isRowLocked, } = __require('./data.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceDisplayCompatEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { getDB, getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
     const { getActiveTabState, getConfig, getDashConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSettingsExpandedGroups, getTableStyles, saveActionOrder, saveConfig, saveDashConfig, saveHiddenTables, saveReverseOrderTables, saveSettingsExpandedGroups, saveTableOrder, saveTableStyles, } = __require('./storage.js');
     const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
@@ -6381,11 +6397,14 @@
         `;
     }
 
-    function showQuickViewModal(row, table, titleColIdx, allTables = null) {
+    function showQuickViewModal(row, table, titleColIdx, allTables = null, opts = {}) {
         const $ = getJQ();
         if (!$ || !row || !table) return;
         const config = getConfig();
         $('.acu-preview-overlay').remove();
+
+        const history = Array.isArray(opts.history) ? opts.history : [];
+        const onJumpTable = typeof opts.onJumpTable === 'function' ? opts.onJumpTable : null;
 
         const headers = table.headers || [];
         const currentStyle = getTableStyles()[table.name] || 'list';
@@ -6395,8 +6414,8 @@
             : (table.visibleColIndices[0] || 1);
         const rawTitleVal = normalizeCellValue(row.cells[resolvedTitleCol]).trim() || table.name;
         const titleVal = formatCardTitleDisplay(table.name, rawTitleVal, config);
-        const diceCompat = isDiceDisplayCompatEnabled(config);
-        const charRefIndex = diceCompat && allTables ? buildCharacterRefIndex(allTables) : null;
+        const charPreviewOn = isDiceCharPreviewEnabled(config);
+        const charRefIndex = charPreviewOn && allTables ? buildCharacterRefIndex(allTables) : null;
         const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
 
         const bodyCols = table.visibleColIndices.filter(cIdx => {
@@ -6434,14 +6453,25 @@
             `;
         }).join('');
 
+        const backBtnHtml = history.length > 0
+            ? '<button type="button" class="acu-card-preview-btn" id="qv-back" title="返回上一张卡片"><i class="fa-solid fa-arrow-left"></i></button>'
+            : '';
+        const jumpBtnHtml = onJumpTable
+            ? `<button type="button" class="acu-card-preview-btn" id="qv-jump-table" title="打开「${escapeAttr(table.name)}」表格"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>`
+            : '';
+
         const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
         const $overlay = $(`
             <div class="acu-preview-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
                 <div class="acu-data-card">
                     <div class="acu-card-header">
+                        ${backBtnHtml}
                         <span class="acu-card-index"><i class="fa-solid ${escapeAttr(getIconForTableName(table.name))}"></i> ${escapeHtml(table.name)}</span>
                         <span class="acu-editable-title" style="cursor:default;" title="${escapeAttr(rawTitleVal)}">${escapeHtml(titleVal)}</span>
-                        <button type="button" class="acu-card-preview-close" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        <div class="acu-card-preview-actions">
+                            ${jumpBtnHtml}
+                            <button type="button" class="acu-card-preview-close" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
                     </div>
                     <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
                         ${rowsHtml || '<div class="acu-empty-hint">暂无内容</div>'}
@@ -6458,10 +6488,23 @@
         };
         unbindEsc = bindEscToClose(close);
 
+        $overlay.find('#qv-back').on('click', () => {
+            const prev = history[history.length - 1];
+            if (!prev) return;
+            unbindEsc();
+            showQuickViewModal(prev.row, prev.table, prev.titleColIdx, allTables, {
+                history: history.slice(0, -1),
+                onJumpTable,
+            });
+        });
+        $overlay.find('#qv-jump-table').on('click', () => {
+            close();
+            if (onJumpTable) onJumpTable(table.name);
+        });
         $overlay.on('click', '.acu-char-ref-link', function (e) {
             e.preventDefault();
             e.stopPropagation();
-            if (!allTables) return;
+            if (!allTables || !isDiceCharPreviewEnabled(getConfig())) return;
             const refTableName = $(this).attr('data-ref-table');
             const refRowIdx = Number($(this).attr('data-ref-row'));
             const refColAttr = $(this).attr('data-ref-col');
@@ -6470,7 +6513,10 @@
             const targetRow = targetTable && targetTable.rows[refRowIdx];
             if (targetTable && targetRow) {
                 unbindEsc();
-                showQuickViewModal(targetRow, targetTable, refColIdx, allTables);
+                showQuickViewModal(targetRow, targetTable, refColIdx, allTables, {
+                    history: [...history, { row, table, titleColIdx: resolvedTitleCol }],
+                    onJumpTable,
+                });
             }
         });
         $overlay.find('#qv-close').on('click', close);
@@ -7466,6 +7512,10 @@
                                     <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端显示</span></div>
                                     ${renderSegmented('cfg-dice-compat', '兼容骰子前端显示', enableDisableOpts, config.diceDisplayCompat !== false ? 'enabled' : 'disabled')}
                                 </div>
+                                <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-char-preview" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
+                                    <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
+                                    ${renderSegmented('cfg-dice-char-preview', '关联角色点击预览', enableDisableOpts, config.diceCharPreview ? 'enabled' : 'disabled')}
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -7640,7 +7690,12 @@
         // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
         bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
         // 兼容选项
-        bindSegmented('cfg-dice-compat', val => updateCfg({ diceDisplayCompat: val === 'enabled' }, true));
+        bindSegmented('cfg-dice-compat', val => {
+            const enabled = val === 'enabled';
+            $dialog.find('#row-dice-char-preview').prop('hidden', !enabled);
+            updateCfg({ diceDisplayCompat: enabled }, true);
+        });
+        bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
         $dialog.find('#acu-nav-order-list')
             .on('click', '.acu-nav-toggle-vis', function () {
                 const navKey = $(this).attr('data-nav-key');
@@ -7738,6 +7793,7 @@
     const { DEFAULT_ACTION_ORDER, EVENT_NS, INSTANCE_KEY, ROOT_CLASS, TAB_DASHBOARD, } = __require('./constants.js');
     const { mountEmbeddedDashboard, renderDashboardHtml, toggleEmbeddedDashboardCollapse, } = __require('./dashboard.js');
     const { computeDiffMap, crudService, isRowDeleteBlockedByLock, processJsonData, readTableDataSnapshot, } = __require('./data.js');
+    const { isDiceCharPreviewEnabled } = __require('./diceCompat.js');
     const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
     const { showAddRowModal, showCardEditModal, showCellContextMenu, showDashSlotModal, showQuickViewModal, showSettingsModal, } = __require('./modals.js');
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
@@ -8720,9 +8776,10 @@
                 }
             });
 
-            // 关联角色芯片点击直接弹出对应角色档案卡片预览（兼容骰子前端显示）
+            // 关联角色芯片点击直接弹出对应角色档案卡片预览（需开启「兼容选项 → 关联角色点击预览」）
             $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-char-ref-link`, function (e) {
                 if (state.isMultiSelectMode) return;
+                if (!isDiceCharPreviewEnabled(getConfig())) return;
                 e.preventDefault();
                 e.stopPropagation();
                 const refTableName = $(this).attr('data-ref-table');
@@ -8731,7 +8788,13 @@
                 const refColIdx = refColAttr !== undefined && refColAttr !== '' ? Number(refColAttr) : undefined;
                 const table = refTableName && state.regularTables[refTableName];
                 const row = table && table.rows[refRowIdx];
-                if (table && row) showQuickViewModal(row, table, refColIdx, state.regularTables);
+                if (table && row) {
+                    showQuickViewModal(row, table, refColIdx, state.regularTables, {
+                        onJumpTable: targetName => {
+                            if (targetName && state.regularTables[targetName]) switchTab(targetName);
+                        },
+                    });
+                }
             });
 
             // 单元格点击上下文菜单
@@ -8890,7 +8953,13 @@
                 const colIdx = colAttr !== undefined && colAttr !== '' ? Number(colAttr) : undefined;
                 const table = tName && state.regularTables[tName];
                 const row = table && table.rows[rowIdx];
-                if (table && row) showQuickViewModal(row, table, colIdx, state.regularTables);
+                if (table && row) {
+                    showQuickViewModal(row, table, colIdx, state.regularTables, {
+                        onJumpTable: targetName => {
+                            if (targetName && state.regularTables[targetName]) switchTab(targetName);
+                        },
+                    });
+                }
             });
 
             // 行动选项面板交互（骰子风 .acu-opt-header + .acu-opt-btn）

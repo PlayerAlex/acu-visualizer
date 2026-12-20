@@ -1874,8 +1874,15 @@ export function buildMainStylesText() {
             max-height: min(82vh, calc(100dvh - 48px)) !important;
             box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45) !important;
         }
-        .acu-preview-overlay${R} button.acu-card-preview-close {
+        .acu-preview-overlay${R} .acu-card-preview-actions {
             margin-left: auto !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 4px !important;
+            flex-shrink: 0 !important;
+        }
+        .acu-preview-overlay${R} button.acu-card-preview-btn,
+        .acu-preview-overlay${R} button.acu-card-preview-close {
             width: 30px !important;
             height: 30px !important;
             min-width: 30px !important;
@@ -1889,10 +1896,14 @@ export function buildMainStylesText() {
             border-radius: 6px !important;
             background: transparent !important;
             color: var(--acu-text-sub) !important;
-            font-size: 15px !important;
+            font-size: 14px !important;
             cursor: pointer !important;
             box-shadow: none !important;
         }
+        .acu-preview-overlay${R} button.acu-card-preview-close {
+            font-size: 15px !important;
+        }
+        .acu-preview-overlay${R} button.acu-card-preview-btn:hover,
         .acu-preview-overlay${R} button.acu-card-preview-close:hover {
             border-color: var(--acu-border) !important;
             background: var(--acu-table-hover) !important;

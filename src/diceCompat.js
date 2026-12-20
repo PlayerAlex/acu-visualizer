@@ -42,6 +42,10 @@ export function isDiceDisplayCompatEnabled(config) {
     return config?.diceDisplayCompat !== false;
 }
 
+export function isDiceCharPreviewEnabled(config) {
+    return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceCharPreview);
+}
+
 export function isDiceInvalidValue(value) {
     const lowered = String(value ?? '').trim().toLowerCase();
     if (!lowered) return false;
@@ -340,6 +344,7 @@ export function renderDiceCellContent({
     hideInvalid = true,
 }) {
     const diceCompat = isDiceDisplayCompatEnabled(config);
+    const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
     const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
     const headerName = formatDisplayHeader(rawHeader, diceCompat);
     const rawText = normalizeCellValue(cell).trim();
@@ -384,7 +389,7 @@ export function renderDiceCellContent({
         );
         if (relations.length > 0 && relations.some(rel => rel.relation)) {
             const relHtml = relations.map((rel, idx) => {
-                const refHit = lookupCharacterRef(charRefIndex, rel.name, selfContext);
+                const refHit = lookupCharacterRef(activeCharRefIndex, rel.name, selfContext);
                 const nameHtml = renderCharacterChipHtml(rel.name, refHit, 'acu-badge-neutral', true);
                 const relBadge = rel.relation
                     ? `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`
@@ -450,7 +455,7 @@ export function renderDiceCellContent({
             .filter(s => s && !isDiceInvalidValue(s));
         if (charParts.length > 0 && charParts.every(p => p.length <= 16)) {
             const tagsHtml = charParts.map(name => {
-                const refHit = lookupCharacterRef(charRefIndex, name, selfContext);
+                const refHit = lookupCharacterRef(activeCharRefIndex, name, selfContext);
                 return renderCharacterChipHtml(name, refHit, 'acu-badge-neutral', false);
             }).join('');
             return {
@@ -471,7 +476,7 @@ export function renderDiceCellContent({
             .filter(s => s && !isDiceInvalidValue(s));
         if (parts.length > 1 && parts.every(p => p.length <= 6)) {
             const tagsHtml = parts.map(part => {
-                const refHit = lookupCharacterRef(charRefIndex, part, selfContext);
+                const refHit = lookupCharacterRef(activeCharRefIndex, part, selfContext);
                 const subStyle = getDiceBadgeStyle(part) || 'acu-badge-neutral';
                 return renderCharacterChipHtml(part, refHit, subStyle, false);
             }).join('');

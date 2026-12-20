@@ -30,7 +30,7 @@ import {
 import {
     buildCharacterRefIndex,
     formatCardTitleDisplay,
-    isDiceDisplayCompatEnabled,
+    isDiceCharPreviewEnabled,
     renderDiceCellContent,
 } from './diceCompat.js';
 import { getDB, getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
@@ -93,11 +93,14 @@ function renderSegmented(id, label, options, selectedValue) {
     `;
 }
 
-export function showQuickViewModal(row, table, titleColIdx, allTables = null) {
+export function showQuickViewModal(row, table, titleColIdx, allTables = null, opts = {}) {
     const $ = getJQ();
     if (!$ || !row || !table) return;
     const config = getConfig();
     $('.acu-preview-overlay').remove();
+
+    const history = Array.isArray(opts.history) ? opts.history : [];
+    const onJumpTable = typeof opts.onJumpTable === 'function' ? opts.onJumpTable : null;
 
     const headers = table.headers || [];
     const currentStyle = getTableStyles()[table.name] || 'list';
@@ -107,8 +110,8 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null) {
         : (table.visibleColIndices[0] || 1);
     const rawTitleVal = normalizeCellValue(row.cells[resolvedTitleCol]).trim() || table.name;
     const titleVal = formatCardTitleDisplay(table.name, rawTitleVal, config);
-    const diceCompat = isDiceDisplayCompatEnabled(config);
-    const charRefIndex = diceCompat && allTables ? buildCharacterRefIndex(allTables) : null;
+    const charPreviewOn = isDiceCharPreviewEnabled(config);
+    const charRefIndex = charPreviewOn && allTables ? buildCharacterRefIndex(allTables) : null;
     const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
 
     const bodyCols = table.visibleColIndices.filter(cIdx => {
@@ -146,14 +149,25 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null) {
         `;
     }).join('');
 
+    const backBtnHtml = history.length > 0
+        ? '<button type="button" class="acu-card-preview-btn" id="qv-back" title="返回上一张卡片"><i class="fa-solid fa-arrow-left"></i></button>'
+        : '';
+    const jumpBtnHtml = onJumpTable
+        ? `<button type="button" class="acu-card-preview-btn" id="qv-jump-table" title="打开「${escapeAttr(table.name)}」表格"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>`
+        : '';
+
     const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
     const $overlay = $(`
         <div class="acu-preview-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
             <div class="acu-data-card">
                 <div class="acu-card-header">
+                    ${backBtnHtml}
                     <span class="acu-card-index"><i class="fa-solid ${escapeAttr(getIconForTableName(table.name))}"></i> ${escapeHtml(table.name)}</span>
                     <span class="acu-editable-title" style="cursor:default;" title="${escapeAttr(rawTitleVal)}">${escapeHtml(titleVal)}</span>
-                    <button type="button" class="acu-card-preview-close" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    <div class="acu-card-preview-actions">
+                        ${jumpBtnHtml}
+                        <button type="button" class="acu-card-preview-close" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
                 </div>
                 <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
                     ${rowsHtml || '<div class="acu-empty-hint">暂无内容</div>'}
@@ -170,10 +184,23 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null) {
     };
     unbindEsc = bindEscToClose(close);
 
+    $overlay.find('#qv-back').on('click', () => {
+        const prev = history[history.length - 1];
+        if (!prev) return;
+        unbindEsc();
+        showQuickViewModal(prev.row, prev.table, prev.titleColIdx, allTables, {
+            history: history.slice(0, -1),
+            onJumpTable,
+        });
+    });
+    $overlay.find('#qv-jump-table').on('click', () => {
+        close();
+        if (onJumpTable) onJumpTable(table.name);
+    });
     $overlay.on('click', '.acu-char-ref-link', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        if (!allTables) return;
+        if (!allTables || !isDiceCharPreviewEnabled(getConfig())) return;
         const refTableName = $(this).attr('data-ref-table');
         const refRowIdx = Number($(this).attr('data-ref-row'));
         const refColAttr = $(this).attr('data-ref-col');
@@ -182,7 +209,10 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null) {
         const targetRow = targetTable && targetTable.rows[refRowIdx];
         if (targetTable && targetRow) {
             unbindEsc();
-            showQuickViewModal(targetRow, targetTable, refColIdx, allTables);
+            showQuickViewModal(targetRow, targetTable, refColIdx, allTables, {
+                history: [...history, { row, table, titleColIdx: resolvedTitleCol }],
+                onJumpTable,
+            });
         }
     });
     $overlay.find('#qv-close').on('click', close);
@@ -1178,6 +1208,10 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                 <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端显示</span></div>
                                 ${renderSegmented('cfg-dice-compat', '兼容骰子前端显示', enableDisableOpts, config.diceDisplayCompat !== false ? 'enabled' : 'disabled')}
                             </div>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-char-preview" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
+                                <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
+                                ${renderSegmented('cfg-dice-char-preview', '关联角色点击预览', enableDisableOpts, config.diceCharPreview ? 'enabled' : 'disabled')}
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1352,7 +1386,12 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
     bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
     // 兼容选项
-    bindSegmented('cfg-dice-compat', val => updateCfg({ diceDisplayCompat: val === 'enabled' }, true));
+    bindSegmented('cfg-dice-compat', val => {
+        const enabled = val === 'enabled';
+        $dialog.find('#row-dice-char-preview').prop('hidden', !enabled);
+        updateCfg({ diceDisplayCompat: enabled }, true);
+    });
+    bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
     $dialog.find('#acu-nav-order-list')
         .on('click', '.acu-nav-toggle-vis', function () {
             const navKey = $(this).attr('data-nav-key');
