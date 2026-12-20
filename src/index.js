@@ -1,0 +1,38 @@
+/**
+ * 酒馆助手 (TavernHelper) 可视化前端入口
+ * 生命周期绑定：就绪即挂载，pagehide / unload 自动完整卸载，零残留
+ */
+
+import { createVisualizerApp } from './app.js';
+import { getJQ } from './host.js';
+
+export function bootstrap() {
+    const app = createVisualizerApp();
+
+    const start = () => app.mount();
+    const stop = () => app.dispose();
+
+    const $ = getJQ();
+    if ($) {
+        $(start);
+    } else if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', start, { once: true });
+        } else {
+            start();
+        }
+    } else {
+        start();
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', stop, { once: true });
+        window.addEventListener('unload', stop, { once: true });
+    }
+
+    return app;
+}
+
+if (typeof window !== 'undefined') {
+    bootstrap();
+}

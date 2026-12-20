@@ -1,0 +1,13 @@
+{
+  "name": "acu-visualizer-frontend",
+  "version": "14.0.0",
+  "description": "龙血玄黄·数据库 (AlbusKen/shujuku 2.2+) 可视化前端酒馆助手脚本",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "validate": "node scripts/validate.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/build.mjs && node scripts/validate.mjs && node --test tests/*.test.mjs"
+  }
+}
