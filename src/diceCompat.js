@@ -226,7 +226,7 @@ export function getDiceBadgeStyle(text, numericBadgeEnabled = false) {
     const str = String(text ?? '').trim();
     if (!str || str.includes('\n')) return '';
     if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
-        return numericBadgeEnabled ? 'acu-badge-green' : '';
+        return numericBadgeEnabled ? 'acu-badge-neutral' : '';
     }
     if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
     if (STATUS_BADGE_VALUES.has(str)) return 'acu-badge-neutral';
@@ -503,7 +503,9 @@ export function renderDiceCellContent({
                 const refHit = lookupCharacterRef(activeCharRefIndex, rel.name, selfContext);
                 const nameHtml = renderCharacterChipHtml(rel.name, refHit, 'acu-badge-neutral', true);
                 const relBadge = rel.relation
-                    ? `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`
+                    ? (refHit
+                        ? `<button type="button" class="acu-relation-badge acu-char-ref-link" data-ref-table="${escapeAttr(refHit.tableName)}" data-ref-row="${refHit.dataRowIdx}" data-ref-col="${refHit.titleColIdx}" title="点击查看「${escapeAttr(refHit.displayName)}」档案">${escapeHtml(rel.relation)}</button>`
+                        : `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`)
                     : '';
                 const dividerCls = idx < relations.length - 1 ? 'acu-relation-divider' : '';
                 return `<div class="acu-relation-item ${dividerCls}">${nameHtml}${relBadge}</div>`;
@@ -610,11 +612,11 @@ export function renderDiceCellContent({
         }
     }
 
-    // 5. 骰子/MVU 复合数值格式（仅开启进阶子选项「数值绿色徽章」时启用徽章美化，默认保持纯文本）
+    // 5. 骰子/MVU 复合数值格式（开启「数值气泡徽章」时采用统一中性主题气泡，不再刺眼发绿）
     if (numericBadgeOn) {
         const numericCompound = parseNumericCompoundValue(displayStr);
         if (numericCompound) {
-            const parts = [`<span class="acu-badge acu-badge-green">${escapeHtml(numericCompound.value)}</span>`];
+            const parts = [`<span class="acu-badge acu-badge-neutral">${escapeHtml(numericCompound.value)}</span>`];
             if (numericCompound.range) {
                 parts.push(`<span class="acu-num-range">${escapeHtml(numericCompound.range)}</span>`);
             }

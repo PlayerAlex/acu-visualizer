@@ -787,7 +787,7 @@ export function createVisualizerApp() {
             .toggleClass('acu-manual-mode', Boolean(customH))
             .css({
                 height: customH ? `${customH}px` : 'auto',
-                maxHeight: customH ? 'min(86vh, calc(100dvh - 110px))' : 'min(78vh, calc(100dvh - 130px))',
+                maxHeight: customH ? 'min(86vh, calc(100dvh - 108px))' : 'min(82vh, calc(100dvh - 118px))',
             })
             .addClass('visible');
         syncPanelDirection();
@@ -1755,6 +1755,53 @@ export function createVisualizerApp() {
             }
         });
 
+        // 横向布局智能滚轮横向滚动（桌面端鼠标滚轮上下滚动直接平滑看右边；高卡片内部可上下滚时优先让卡片内滚完）
+        $body.on(`wheel${EVENT_NS}`, `${rootSel} .acu-panel-content, ${rootSel} .acu-changes-horizontal`, function (e) {
+            const ev = e.originalEvent || e;
+            if (!ev) return;
+            const scroller = this;
+            const $scroller = $(scroller);
+            if ($scroller.hasClass('acu-panel-scroll-y') || $scroller.hasClass('acu-option-table-content')) return;
+            if ($scroller.closest('.acu-data-display').hasClass('acu-layout-vertical')) return;
+
+            const maxScrollLeft = scroller.scrollWidth - scroller.clientWidth;
+            if (maxScrollLeft <= 1) return;
+
+            const absX = Math.abs(ev.deltaX || 0);
+            const absY = Math.abs(ev.deltaY || 0);
+            if (absX === 0 && absY === 0) return;
+
+            const isHorizontalGesture = absX > 0 && absX >= absY;
+            if (!isHorizontalGesture && !ev.shiftKey) {
+                const win = getHostWindow();
+                let node = ev.target;
+                while (node && node !== scroller) {
+                    if (node.nodeType === 1 && node.scrollHeight > node.clientHeight + 2) {
+                        const ovY = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(node).overflowY : '';
+                        if (ovY === 'auto' || ovY === 'scroll') {
+                            const goingDown = ev.deltaY > 0;
+                            const canScrollY = goingDown
+                                ? (node.scrollTop + node.clientHeight < node.scrollHeight - 1)
+                                : (node.scrollTop > 1);
+                            if (canScrollY) return;
+                        }
+                    }
+                    node = node.parentElement;
+                }
+            }
+
+            const rawDelta = isHorizontalGesture ? ev.deltaX : ev.deltaY;
+            const multiplier = ev.deltaMode === 1 ? 36 : (ev.deltaMode === 2 ? scroller.clientWidth * 0.85 : 1);
+            const step = rawDelta * multiplier;
+            if (step === 0) return;
+
+            const prevLeft = scroller.scrollLeft;
+            scroller.scrollLeft = Math.max(0, Math.min(maxScrollLeft, prevLeft + step));
+            if (scroller.scrollLeft !== prevLeft || ev.shiftKey || isHorizontalGesture) {
+                e.preventDefault();
+            }
+        });
+
         // 关联角色芯片点击直接弹出对应角色档案卡片预览（需开启「兼容选项 → 关联角色点击预览」）
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-char-ref-link`, function (e) {
             if (state.isMultiSelectMode) return;
@@ -1765,8 +1812,8 @@ export function createVisualizerApp() {
             const refRowIdx = Number($(this).attr('data-ref-row'));
             const refColAttr = $(this).attr('data-ref-col');
             const refColIdx = refColAttr !== undefined && refColAttr !== '' ? Number(refColAttr) : undefined;
-            const table = refTableName && state.regularTables[refTableName];
-            const row = table && table.rows[refRowIdx];
+            const table = refTableName && (state.regularTables[refTableName] || state.tablesByName[refTableName]);
+            const row = table && (table.rows.find(r => r.dataRowIdx === refRowIdx) || table.rows[refRowIdx]);
             if (table && row) {
                 showQuickViewModal(row, table, refColIdx, state.regularTables, {
                     onJumpTable: targetName => {
@@ -1910,23 +1957,43 @@ export function createVisualizerApp() {
             showToast('info', '已移除该槽位');
             renderInterface(false);
         });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-index-chip[data-dash-jump]`, function (e) {
+            e.stopPropagation();
+            const cardId = String($(this).attr('data-dash-jump') || '');
+            if (!cardId) return;
+            const doc = getHostDocument();
+            const targetEl = doc && doc.getElementById(cardId);
+            if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+                targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-slot-move-btn`, function (e) {
+            e.stopPropagation();
+            const fromSlot = String($(this).attr('data-move-from') || '');
+            const toSlot = String($(this).attr('data-move-to') || '');
+            if (fromSlot && toSlot && fromSlot !== toSlot) {
+                swapDashboardSlots(fromSlot, toSlot, state.regularTables, state.regularOrderedNames, getConfig());
+                renderInterface(false);
+            }
+        });
         let dashDragFromSlot = '';
-        $body.on(`dragstart${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function (e) {
+        const dashDragSel = `.${ROOT_CLASS} .acu-dash-bento-card[data-dash-slot], .${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`;
+        $body.on(`dragstart${EVENT_NS}`, dashDragSel, function (e) {
             if (!state.isDashEditing) return;
             dashDragFromSlot = String($(this).attr('data-dash-slot') || '');
             try {
                 e.originalEvent?.dataTransfer?.setData('text/plain', dashDragFromSlot);
             } catch { /* ignore */ }
         });
-        $body.on(`dragover${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function (e) {
+        $body.on(`dragover${EVENT_NS}`, dashDragSel, function (e) {
             if (!state.isDashEditing || !dashDragFromSlot) return;
             e.preventDefault();
             $(this).addClass('is-drop-target');
         });
-        $body.on(`dragleave${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function () {
+        $body.on(`dragleave${EVENT_NS}`, dashDragSel, function () {
             $(this).removeClass('is-drop-target');
         });
-        $body.on(`drop${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function (e) {
+        $body.on(`drop${EVENT_NS}`, dashDragSel, function (e) {
             if (!state.isDashEditing || !dashDragFromSlot) return;
             e.preventDefault();
             $(this).removeClass('is-drop-target');
@@ -1935,13 +2002,13 @@ export function createVisualizerApp() {
             dashDragFromSlot = '';
             if (toSlot && fromSlot && toSlot !== fromSlot) {
                 swapDashboardSlots(fromSlot, toSlot, state.regularTables, state.regularOrderedNames, getConfig());
-                showToast('success', '已互换槽位顺序');
+                showToast('success', '已调整卡片顺序');
                 renderInterface(false);
             }
         });
-        $body.on(`dragend${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function () {
+        $body.on(`dragend${EVENT_NS}`, dashDragSel, function () {
             dashDragFromSlot = '';
-            $(`.${ROOT_CLASS} .acu-dash-tab-item.is-drop-target`).removeClass('is-drop-target');
+            $(`.${ROOT_CLASS} .is-drop-target`).removeClass('is-drop-target');
         });
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-slot-setting-btn`, function (e) {
             e.stopPropagation();

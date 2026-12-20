@@ -587,9 +587,9 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
         diceDisplayCompat: true,
         diceCharPreview: true,
     });
-    assert.ok(corePreviewHtml.includes('acu-char-ref-inline') && corePreviewHtml.includes('data-ref-table="主角信息表"'), '开启点击预览后人际关系中的已建档角色支持点击直览');
+    assert.ok(corePreviewHtml.includes('acu-char-ref-inline') && corePreviewHtml.includes('acu-relation-badge acu-char-ref-link') && corePreviewHtml.includes('data-ref-table="主角信息表"'), '开启点击预览后人际关系中的人名与关系胶囊均支持点击直览');
 
-    // 3. 主角信息表：列名括号清理 + JSON 双列属性网格 + 纯数字默认纯文本（仅开启“数值绿色徽章”进阶优化后才显示绿徽章）
+    // 3. 主角信息表：列名括号清理 + JSON 双列属性网格 + 纯数字默认纯文本（开启“数值气泡徽章”后采用统一中性气泡，告别诡异发绿）
     const protagHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true, diceNumericBadge: false });
     assert.ok(protagHtml.includes('>外貌特征<') && !protagHtml.includes('给AI看'), '列名括号注释应自动清理');
     assert.ok(protagHtml.includes('acu-multi-attr-container') && protagHtml.includes('>力量<') && protagHtml.includes('>80<'));
@@ -597,7 +597,8 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
     assert.ok(protagHtml.includes('>25<'), '纯数字应保持清爽普通文本展示');
 
     const protagNumericOptHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true, diceNumericBadge: true });
-    assert.ok(protagNumericOptHtml.includes('acu-badge-green') && protagNumericOptHtml.includes('>25<'), '开启进阶优化“数值绿色徽章”后纯数字才渲染为绿色徽章');
+    assert.equal(protagNumericOptHtml.includes('acu-badge-green'), false, '开启数值气泡徽章后绝不应让年龄变成诡异荧光绿');
+    assert.ok(protagNumericOptHtml.includes('acu-badge-neutral') && protagNumericOptHtml.includes('>25<'), '开启进阶优化“数值气泡徽章”后纯数字应渲染为统一主题气泡');
 
     // 4. <user> / {{user}} 占位符展示替换与 XSS 防护
     const userCell = renderDiceCellContent({
@@ -651,13 +652,13 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
     assert.equal(multilineRel.hideLabel, true);
     assert.ok(multilineRel.contentHtml.includes('acu-relation-container') && multilineRel.contentHtml.includes('班主任'));
 
-    // 数值兼容：默认纯数字不套绿徽章，开启进阶优化“数值绿色徽章”后支持分数、负数、小数、百分比、Lv.N、MVU 范围复合值
-    assert.equal(getDiceBadgeStyle('26', false), '', '默认关闭数值绿色徽章时纯数字不套徽章');
+    // 数值兼容：默认纯数字不套徽章，开启“数值气泡徽章”后统一采用清爽中性主题气泡（不再变绿）
+    assert.equal(getDiceBadgeStyle('26', false), '', '默认关闭数值气泡徽章时纯数字不套徽章');
     assert.equal(getDiceBadgeStyle('80/100', false), '');
-    assert.equal(getDiceBadgeStyle('80/100', true), 'acu-badge-green');
-    assert.equal(getDiceBadgeStyle('-20', true), 'acu-badge-green');
-    assert.equal(getDiceBadgeStyle('92.5%', true), 'acu-badge-green');
-    assert.equal(getDiceBadgeStyle('Lv.5', true), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('80/100', true), 'acu-badge-neutral');
+    assert.equal(getDiceBadgeStyle('-20', true), 'acu-badge-neutral');
+    assert.equal(getDiceBadgeStyle('92.5%', true), 'acu-badge-neutral');
+    assert.equal(getDiceBadgeStyle('Lv.5', true), 'acu-badge-neutral');
     assert.equal(getDiceBadgeStyle('3天后出发', true), 'acu-badge-neutral');
 
     assert.deepEqual(parseNumericCompoundValue('85,[0,100] 信赖'), { value: '85', range: '[0,100]', desc: '信赖' });
@@ -669,14 +670,14 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
         cell: '85,[0,100] 信赖',
         config: { diceDisplayCompat: true, diceNumericBadge: false },
     });
-    assert.equal(rangeCellPlain.contentHtml.includes('acu-badge-green'), false, '未开启进阶优化时复合数值保持普通文本');
+    assert.equal(rangeCellPlain.contentHtml.includes('acu-num-compound'), false, '未开启进阶优化时复合数值保持普通文本');
 
     const rangeCellOpt = renderDiceCellContent({
         rawHeaderName: '好感度',
         cell: '85,[0,100] 信赖',
         config: { diceDisplayCompat: true, diceNumericBadge: true },
     });
-    assert.ok(rangeCellOpt.contentHtml.includes('acu-num-compound') && rangeCellOpt.contentHtml.includes('acu-badge-green') && rangeCellOpt.contentHtml.includes('[0,100]') && rangeCellOpt.contentHtml.includes('信赖'));
+    assert.ok(rangeCellOpt.contentHtml.includes('acu-num-compound') && rangeCellOpt.contentHtml.includes('acu-badge-neutral') && rangeCellOpt.contentHtml.includes('[0,100]') && rangeCellOpt.contentHtml.includes('信赖'));
 
     assert.deepEqual(parseAttributeString('力量 80; 敏捷 70'), [
         { name: '力量', value: '80' },
@@ -744,8 +745,8 @@ test('通用三列卡槽仪表盘: 零模板特化，对任意表名自动按单
         diffMap,
     });
 
-    assert.ok(html.includes('acu-dash-grid'), '应渲染通用三列卡槽网格');
-    assert.ok(html.includes('acu-dash-kv-list'), '单行表“船舰状态”应自动采用卡片展示 (kv)');
+    assert.ok(html.includes('acu-dash-bento-grid'), '应渲染全景 Bento 网格');
+    assert.ok(html.includes('acu-dash-kv-grid'), '单行表“船舰状态”应自动采用紧凑双列 KV 卡片展示');
     assert.ok(html.includes('晨星号') && html.includes('92%'), '单行表应展示键值字段');
     assert.ok(html.includes('acu-dash-capsule-grid'), '多行表应自动采用条目总览 (capsule)');
     assert.ok(html.includes('林越') && html.includes('苏岚'), '多行表应展示条目胶囊');
@@ -767,8 +768,8 @@ test('通用三列卡槽仪表盘: 零模板特化，对任意表名自动按单
     assert.equal(searchedHtml.includes('林越'), false, '搜索应过滤未匹配条目');
     assert.equal(searchedHtml.includes('晨星号'), false, '搜索应隐藏无匹配内容的卡槽卡片');
 
-    // 验证组内标签页记忆状态 (activeTabs)
-    const tabbedHtml = renderDashboardHtml(tablesByName, {
+    // 验证旧版双槽配置 (slot_1_1 + slot_1_2) 均平铺完整展示，不再隐藏在嵌套第二标签页后
+    const flatHtml = renderDashboardHtml(tablesByName, {
         isEmbedded: false,
         orderedNames,
         config: DEFAULT_CONFIG,
@@ -776,10 +777,9 @@ test('通用三列卡槽仪表盘: 零模板特化，对任意表名自动按单
             slot_1_1: { isEmpty: false, title: '主表A', tableName: '船舰状态', rule: 'kv' },
             slot_1_2: { isEmpty: false, title: '副表B', tableName: '船员名册', rule: 'capsule', capCol: 1 },
         },
-        activeTabs: { grp_1: 'slot_1_2' },
     });
-    assert.ok(tabbedHtml.includes('id="grp_1-slot_1_2"'), '应渲染第二标签页');
-    assert.ok(tabbedHtml.includes('class="acu-dash-tab-pane active" id="grp_1-slot_1_2"'), '重渲染后应保持用户记忆的激活标签页');
+    assert.ok(flatHtml.includes('id="acu-dash-card-slot_1_1"') && flatHtml.includes('主表A'), '应平铺展示第一卡片');
+    assert.ok(flatHtml.includes('id="acu-dash-card-slot_1_2"') && flatHtml.includes('副表B') && flatHtml.includes('林越'), '第二卡片内容应同屏完整可见不再被嵌套标签隐藏');
 
     // 验证自定义卡槽配置生效
     const customHtml = renderDashboardHtml(tablesByName, {
@@ -1055,7 +1055,8 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
         assert.equal(darkColors.background, '#2e3337', '深色气泡应采用比底层面板略微抬升的纯哑光表面色');
         assert.equal(bubbleUpdates[0].borderRadius, 10, '圆角应与当前主题风格匹配');
         assert.ok(dbCss.includes('background-image: none !important'), '应剥离数据库气泡浅色顶部白雾渐变层');
-        assert.notEqual(darkColors.info.toLowerCase(), '#7fd6ca', '气泡强调色应自动去荧光柔化，避免刺眼荧光青');
+        assert.equal(darkColors.info, darkColors.text, '气泡标题与正文应采用完全统一的高可读文字色');
+        assert.notEqual(darkColors.info.toLowerCase(), '#7fd6ca', '气泡强调色应避免刺眼荧光青');
         assert.equal(/^#[0-9a-f]{6}$/i.test(darkColors.info), true, '柔化后的气泡强调色应为合法十六进制色值');
         assert.notEqual(softenBubbleAccentColor('#00f3ff', true).toLowerCase(), '#00f3ff');
         for (const [k, v] of Object.entries(darkColors)) {
@@ -2073,9 +2074,11 @@ test('V14.81 新增能力: 选项面板位置、仪表盘删除槽位/清空/拖
         }, null, DEFAULT_CONFIG);
         assert.ok(previewHtml.includes('江心洲渡口') && previewHtml.includes('width:78%'), '实时预览器在无真表时应自动降级到示例表并渲染进度条');
 
-        // 4. 窄屏设置分类栏 3x2 网格（无需横向滑动即可完整点选 6 个分类） + 骰子前端导航兼容严格限定仅电脑端 + 导航栏字号与横向滚动条
+        // 4. 窄屏恢复原版单行横滑分类栏 + 手机隐藏仅电脑端设置 + 手机顶栏双行防挤压 + 骰子前端导航兼容仅电脑端 + 导航栏字号与横向滚动条
         const mainCss = buildMainStylesText();
-        assert.ok(mainCss.includes('grid-template-columns: repeat(3, minmax(0, 1fr)) !important;'), '窄屏设置顶栏应采用 3x2 网格确保所有 6 个分类可见可点');
+        assert.ok(mainCss.includes('overflow-x: auto !important;') && mainCss.includes('.acu-desktop-only-section'), '窄屏设置顶栏应保留单行横滑样式，且在手机端自动隐藏仅电脑端设置组');
+        assert.ok(mainCss.includes('display: contents !important;') && mainCss.includes('.acu-spec-arrange-grid'), '手机端应确保面板标题完整可见且特化网格单列防溢出');
+        assert.ok(mainCss.includes('display: block !important;\n            height: 8px !important;'), '横向布局默认应显示可拖动的 8px 细横滚动条');
         assert.ok(mainCss.includes('@media (min-width: 769px)') && mainCss.includes('acu-hide-horizontal-scrollbar'), '兼容骰子前端导航应仅在电脑端 (>=769px) 生效，并支持隐藏横向滚动条');
         const desktopOnlyIdx = mainCss.indexOf('@media (min-width: 769px)');
         const bottomRightIdx = mainCss.indexOf('.acu-nav-container.acu-actions-bottom-right:not(.collapsed)');

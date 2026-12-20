@@ -6,7 +6,12 @@
  */
 
 import { STORAGE_KEYS, TAB_FAVORITES } from './constants.js';
-import { formatCardTitleDisplay, renderDiceCellContent } from './diceCompat.js';
+import {
+    buildCharacterRefIndex,
+    formatCardTitleDisplay,
+    isDiceCharPreviewEnabled,
+    renderDiceCellContent,
+} from './diceCompat.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
 import { kvGetItem, kvSetItem } from './kvStore.js';
 import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
@@ -243,10 +248,12 @@ export function renderFavoritesPanelHtml(
         </div>
     `;
 
+    const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(tables) : null;
     const cardsHtml = filtered.length > 0
         ? filtered.map(({ fav, table, row, titleCol, rawTitle, displayTitle }) => {
             const iconClass = getIconForTableName(fav.tableName);
             const customIcon = renderCustomIconSlotHtml(fav.tableName, rawTitle, { sizeClass: 'sm' });
+            const selfContext = row ? { tableName: fav.tableName, dataRowIdx: row.dataRowIdx } : null;
             let previewRowsHtml = '';
             if (table && row) {
                 const headers = table.headers || [];
@@ -258,6 +265,8 @@ export function renderFavoritesPanelHtml(
                         rawHeaderName: normalizeCellValue(headers[cIdx]) || `列${cIdx}`,
                         cell: val,
                         config,
+                        charRefIndex,
+                        selfContext,
                         allowHideLabel: true,
                         hideInvalid: true,
                     });
