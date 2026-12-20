@@ -2,7 +2,7 @@
  * 通用工具函数：XSS 转义、颜色解析、图标匹配、节流防抖
  */
 
-import { DEFAULT_SPECIAL_TABLES, HIGHLIGHT_COLORS, SPECIAL_TABLE_SLOTS } from './constants.js';
+import { HIGHLIGHT_COLORS } from './constants.js';
 
 const HTML_ESCAPE_MAP = {
     '&': '&amp;',
@@ -48,15 +48,15 @@ export function clamp(val, min, max) {
     return Math.min(max, Math.max(min, n));
 }
 
-export function resolveColor(rawValue, fallbackKey = 'orange') {
+export function resolveColor(rawValue, fallbackKey = 'cyan') {
     if (rawValue && HIGHLIGHT_COLORS[rawValue]) {
         return HIGHLIGHT_COLORS[rawValue];
     }
     if (typeof rawValue === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawValue.trim())) {
         const hex = rawValue.trim();
-        return { main: hex, bg: `${hex}1f` };
+        return { main: hex, bg: `${hex}33` };
     }
-    return HIGHLIGHT_COLORS[fallbackKey] || HIGHLIGHT_COLORS.orange;
+    return HIGHLIGHT_COLORS[fallbackKey] || HIGHLIGHT_COLORS.cyan;
 }
 
 export function resolveTitleColor(config) {
@@ -65,7 +65,7 @@ export function resolveTitleColor(config) {
 }
 
 /**
- * 按具体语义优先匹配 Font Awesome 6 Free 图标，完整适配《人物日记表》14 表与通用模板
+ * 按通用语义匹配 Font Awesome 6 Free 图标，未知表名统一回退 fa-table
  */
 export function getIconForTableName(name) {
     if (!name) return 'fa-table';
@@ -140,40 +140,27 @@ export function rafThrottle(fn) {
 }
 
 export function isOptionTableName(name) {
-    return typeof name === 'string' && SPECIAL_TABLE_SLOTS[0].keywords.some(kw => name.includes(kw));
+    return typeof name === 'string' && name.includes('选项');
 }
 
-export function getSpecialTableBinding(config, slotKey) {
-    const raw = config?.specialTables?.[slotKey];
+export function getOptionTableBinding(config) {
+    const raw = config?.optionTable;
     if (typeof raw === 'string' && raw.trim()) return raw.trim();
-    return DEFAULT_SPECIAL_TABLES[slotKey] || 'auto';
+    return 'auto';
 }
 
-export function autoMatchSpecialTable(tablesByName, slotKey, excludeNames = new Set()) {
-    const slot = SPECIAL_TABLE_SLOTS.find(s => s.key === slotKey);
-    if (!slot) return null;
-    const names = Object.keys(tablesByName || {});
-    for (const kw of slot.keywords) {
-        const hit = names.find(n => !excludeNames.has(n) && n.includes(kw));
-        if (hit) return tablesByName[hit];
+export function autoMatchOptionTable(tablesByName, orderedNames = null) {
+    const tables = tablesByName || {};
+    const names = Array.isArray(orderedNames) ? orderedNames : Object.keys(tables);
+    for (const name of names) {
+        if (tables[name] && isOptionTableName(name)) return tables[name];
     }
     return null;
 }
 
-export function resolveSpecialTable(tablesByName, slotKey, config = null, excludeNames = new Set()) {
-    const tables = tablesByName || {};
-    const binding = getSpecialTableBinding(config, slotKey);
-    if (binding === 'none') return null;
-    if (binding !== 'auto') {
-        const direct = tables[binding];
-        return direct && !excludeNames.has(direct.name) ? direct : null;
-    }
-    return autoMatchSpecialTable(tables, slotKey, excludeNames);
-}
-
 export function isTableSpecializedAsOption(tableName, config = null) {
     if (!tableName) return false;
-    const binding = getSpecialTableBinding(config, 'option');
+    const binding = getOptionTableBinding(config);
     if (binding === 'none') return false;
     if (binding !== 'auto') return tableName === binding;
     return isOptionTableName(tableName);
@@ -182,7 +169,7 @@ export function isTableSpecializedAsOption(tableName, config = null) {
 export function resolveOptionTables(tablesByName, orderedNames, config = null) {
     const tables = tablesByName || {};
     const names = Array.isArray(orderedNames) ? orderedNames : Object.keys(tables);
-    const binding = getSpecialTableBinding(config, 'option');
+    const binding = getOptionTableBinding(config);
     if (binding === 'none') return [];
     if (binding !== 'auto') {
         return tables[binding] ? [tables[binding]] : [];

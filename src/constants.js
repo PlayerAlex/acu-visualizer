@@ -4,7 +4,7 @@
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
 export const SCRIPT_VERSION = '14.1.0';
-export const CONFIG_VERSION = 4;
+export const CONFIG_VERSION = 5;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const EVENT_NS = '.acu_fe';
 export const ROOT_CLASS = 'acu-fe-root';
@@ -28,32 +28,6 @@ export const STORAGE_KEYS = {
     SETTINGS_GROUPS: 'acu_fe_settings_groups_v1',
 };
 
-export const SPECIAL_TABLE_SLOTS = [
-    { key: 'option',   label: '选项表',   keywords: ['选项', '行动选项', '行动建议'] },
-    { key: 'global',   label: '全局状态', keywords: ['全局数据', '全局'] },
-    { key: 'player',   label: '主角信息', keywords: ['主角信息', '主角', '玩家'] },
-    { key: 'skill',    label: '才艺技能', keywords: ['才艺技能', '技能', '能力', '功法'] },
-    { key: 'map',      label: '世界地图', keywords: ['世界地图', '地图', '地点', '场景'] },
-    { key: 'coreChar', label: '核心人物', keywords: ['核心人物', '核心角色'] },
-    { key: 'impChar',  label: '重要角色', keywords: ['重要角色', '重要人物', '周边人物', '人物', '角色'] },
-    { key: 'item',     label: '物品背包', keywords: ['物品', '背包', '道具', '物资'] },
-    { key: 'outfit',   label: '装扮装备', keywords: ['装扮', '装备', '服饰', '穿搭'] },
-    { key: 'memo',     label: '备忘任务', keywords: ['备忘录', '备忘', '任务', '日程'] },
-];
-
-export const DEFAULT_SPECIAL_TABLES = {
-    option: 'auto',
-    global: 'auto',
-    player: 'auto',
-    skill: 'auto',
-    map: 'auto',
-    coreChar: 'auto',
-    impChar: 'auto',
-    item: 'auto',
-    outfit: 'auto',
-    memo: 'auto',
-};
-
 export const ACTION_BUTTON_DEFS = [
     { id: 'acu-btn-open-db', domId: 'acu-fe-btn-open-db', icon: 'fa-database', label: '数据库主界面' },
     { id: 'acu-btn-open-visualizer', domId: 'acu-fe-btn-open-visualizer', icon: 'fa-table-cells', label: '表格编辑器' },
@@ -72,7 +46,7 @@ export const DEFAULT_CONFIG = {
     dashboardFontSize: 13,
     itemsPerPage: 20,
     highlightNew: true,
-    highlightColor: 'theme',
+    highlightColor: 'cyan',
     layout: 'horizontal',
     limitLongText: false,
     showDashboard: true,
@@ -80,13 +54,13 @@ export const DEFAULT_CONFIG = {
     titleColor: 'orange',
     gridColumns: 0,
     showOptionPanel: true,
+    optionTable: 'auto',
     clickOptionToAutoSend: false,
     collapseStyle: 'bar',
     collapsePosition: 'center',
     frontendPosition: 'bottom',
     dashboardPosition: 'panel',
     dbTheme: 'default',
-    specialTables: { ...DEFAULT_SPECIAL_TABLES },
 };
 
 export const THEMES = [
@@ -120,13 +94,13 @@ export const FONTS = [
 ];
 
 export const HIGHLIGHT_COLORS = {
-    orange: { main: '#d35400', bg: 'rgba(211, 84, 0, 0.14)', name: '活力橙' },
-    red:    { main: '#e91e63', bg: 'rgba(233, 30, 99, 0.14)', name: '绯红' },
-    blue:   { main: '#2196f3', bg: 'rgba(33, 150, 243, 0.14)', name: '海蓝' },
-    green:  { main: '#27ae60', bg: 'rgba(39, 174, 96, 0.14)', name: '翠绿' },
-    purple: { main: '#9b8cd9', bg: 'rgba(155, 140, 217, 0.18)', name: '极夜紫' },
-    cyan:   { main: '#00d2d3', bg: 'rgba(0, 210, 211, 0.16)', name: '青空蓝' },
-    teal:   { main: '#1abc9c', bg: 'rgba(26, 188, 156, 0.14)', name: '青绿' },
+    cyan:   { main: '#00d2d3', bg: 'rgba(0, 210, 211, 0.2)', name: '极夜青' },
+    orange: { main: '#d35400', bg: 'rgba(211, 84, 0, 0.16)', name: '活力橙' },
+    red:    { main: '#e91e63', bg: 'rgba(233, 30, 99, 0.16)', name: '绯红' },
+    blue:   { main: '#2196f3', bg: 'rgba(33, 150, 243, 0.16)', name: '海蓝' },
+    green:  { main: '#27ae60', bg: 'rgba(39, 174, 96, 0.16)', name: '翠绿' },
+    purple: { main: '#9b8cd9', bg: 'rgba(155, 140, 217, 0.2)', name: '极夜紫' },
+    teal:   { main: '#1abc9c', bg: 'rgba(26, 188, 156, 0.16)', name: '青绿' },
 };
 
 /**

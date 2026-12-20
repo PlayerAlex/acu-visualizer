@@ -27,7 +27,7 @@ import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
 import { showSettingsModal } from '../src/modals.js';
 import { clearStorageCacheForTests, getConfig } from '../src/storage.js';
 import { resetHostCacheForTests } from '../src/host.js';
-import { ACTION_BUTTON_DEFS, CONFIG_VERSION, DEFAULT_CONFIG, ROOT_CLASS, SPECIAL_TABLE_SLOTS, STORAGE_KEYS, TAB_DASHBOARD } from '../src/constants.js';
+import { ACTION_BUTTON_DEFS, CONFIG_VERSION, DEFAULT_CONFIG, ROOT_CLASS, STORAGE_KEYS, TAB_DASHBOARD } from '../src/constants.js';
 import { buildBundle } from '../scripts/build.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -213,7 +213,7 @@ test('卡片排序与高亮: 严格从左到右按 1→2→3→4 前后排布，
     assert.ok(html.includes('acu-highlight-changed'), '3、4 号变更项仍应在原地保留高亮类');
 });
 
-test('选项表特殊化与特殊表格自定义映射: 选项表使用可点击叙事列表，且支持设置内自由重绑或禁用', () => {
+test('选项表特化与自定义绑定: 仅特化选项表，支持在设置内指定任意表或禁用', () => {
     const raw = {
         mate: { type: 'chatSheets', version: 2 },
         sheet_opt: {
@@ -234,15 +234,6 @@ test('选项表特殊化与特殊表格自定义映射: 选项表使用可点击
                 ['1', '联系线人', '撤回据点'],
             ],
         },
-        sheet_custom_player: {
-            uid: 'sheet_custom_player',
-            name: '档案卡',
-            orderNo: 2,
-            content: [
-                ['row_id', '姓名', '身份', '近况'],
-                ['1', '沈砚', '法医', '专注'],
-            ],
-        },
     };
     const { tablesByName } = processJsonData(raw);
     const state = {
@@ -253,125 +244,97 @@ test('选项表特殊化与特殊表格自定义映射: 选项表使用可点击
         searchTerm: '',
     };
 
-    // 默认自动识别选项表并启用特殊化渲染（过滤占位文本“暂无”）
+    // 默认自动识别选项表并启用特化渲染（过滤占位文本“暂无”）
     const optHtml = renderTablePanelHtml(tablesByName['选项表'], state, DEFAULT_CONFIG);
-    assert.ok(optHtml.includes('acu-option-table-panel'), '选项表应渲染为骰子前端特殊化选项面板');
+    assert.ok(optHtml.includes('acu-option-table-panel'), '选项表应渲染为骰子前端特化选项面板');
     assert.ok(optHtml.includes('acu-option-table-row'), '选项表每条应渲染为可点击选项行');
     assert.ok(optHtml.includes('推门直入') && optHtml.includes('先隔窗观察'));
     assert.equal(optHtml.includes('暂无</span'), false, '应自动过滤“暂无”占位值');
 
-    // 自定义将“选项表”绑定改为“行动建议”：原选项表还原普通卡片，行动建议启用特殊化渲染
-    const customOptCfg = {
-        ...DEFAULT_CONFIG,
-        specialTables: { ...DEFAULT_CONFIG.specialTables, option: '行动建议' },
-    };
+    // 自定义将选项表特化绑定为“行动建议”：原选项表还原普通卡片，行动建议启用特化渲染
+    const customOptCfg = { ...DEFAULT_CONFIG, optionTable: '行动建议' };
     const revertedHtml = renderTablePanelHtml(tablesByName['选项表'], state, customOptCfg);
     assert.equal(revertedHtml.includes('acu-option-table-panel'), false, '重绑后原选项表应还原为普通卡片视图');
     const customOptHtml = renderTablePanelHtml(tablesByName['行动建议'], state, customOptCfg);
     assert.ok(customOptHtml.includes('acu-option-table-panel') && customOptHtml.includes('联系线人'));
 
-    // 自定义将仪表盘主角槽位绑定为“档案卡”
-    const customDashCfg = {
-        ...DEFAULT_CONFIG,
-        specialTables: { ...DEFAULT_CONFIG.specialTables, player: '档案卡' },
-    };
-    const dashHtml = renderDashboardHtml(tablesByName, { isEmbedded: false, config: customDashCfg });
-    assert.ok(dashHtml.includes('沈砚'), '仪表盘应按特殊表格自定义映射读取“档案卡”作为主角表');
+    // 禁用选项表特化后，所有表均按普通卡片渲染
+    const disabledOptCfg = { ...DEFAULT_CONFIG, optionTable: 'none' };
+    assert.equal(renderTablePanelHtml(tablesByName['选项表'], state, disabledOptCfg).includes('acu-option-table-panel'), false);
 });
 
-test('骰子前端三列仪表盘: 完整映射《人物日记表》时局、主角、当前地点高亮、在场角色排序与备忘', () => {
+test('通用三列卡槽仪表盘: 零模板特化，对任意表名自动按单行/多行排版、支持自定义卡槽与更新高亮', () => {
     const raw = {
         mate: { type: 'chatSheets', version: 2 },
-        sheet_global_data: {
-            uid: 'sheet_global_data',
-            name: '全局数据表',
+        sheet_a: {
+            uid: 'sheet_a',
+            name: '船舰状态',
             orderNo: 0,
             content: [
-                ['row_id', '全局状态', '当前详细地点', '当前次要地区', '当前主要地区', '当前时间', '当前天气'],
-                ['1', '全局状态', '顶楼VIP套房', '中央商务区', '临江市', '2025-11-15 21:35', '入夜微凉晴朗'],
+                ['row_id', '舰名', '护盾', '航向'],
+                ['1', '晨星号', '92%', '猎户座旋臂'],
             ],
         },
-        sheet_world_map: {
-            uid: 'sheet_world_map',
-            name: '世界地图点',
+        sheet_b: {
+            uid: 'sheet_b',
+            name: '船员名册',
             orderNo: 1,
             content: [
-                ['row_id', '详细地点', '次要地区', '地点类型'],
-                ['1', '楼下包子铺', '中央商务区', '餐饮'],
-                ['2', '顶楼VIP套房', '中央商务区', '住所'],
+                ['row_id', '姓名', '职务'],
+                ['1', '林越', '舰长'],
+                ['2', '苏岚', '领航员'],
             ],
         },
-        sheet_protagonist: {
-            uid: 'sheet_protagonist',
-            name: '主角信息表',
+        sheet_c: {
+            uid: 'sheet_c',
+            name: '星区航点',
             orderNo: 2,
             content: [
-                ['row_id', '姓名', '身份', '近况', '所在地点', '随身财物'],
-                ['1', '白辞', '自由调查员', '略感疲惫', '顶楼VIP套房', '现金: 1200元; 门禁卡: 1张'],
+                ['row_id', '航点', '危险度'],
+                ['1', '白矮星港', '低'],
+                ['2', '尘埃带', '高'],
             ],
         },
-        sheet_skills: {
-            uid: 'sheet_skills',
-            name: '才艺技能表',
+        sheet_opt: {
+            uid: 'sheet_opt',
+            name: '选项表',
             orderNo: 3,
             content: [
-                ['row_id', '名称', '分类', '熟练度'],
-                ['1', '察言观色', '社交', '精通'],
-            ],
-        },
-        sheet_core: {
-            uid: 'sheet_core',
-            name: '核心人物表',
-            orderNo: 4,
-            content: [
-                ['row_id', '姓名', '所在地点', '在场状态'],
-                ['1', '林晚', '公司', '不在场'],
-                ['2', '莉莉', '顶楼VIP套房', '在场'],
-            ],
-        },
-        sheet_inv: {
-            uid: 'sheet_inv',
-            name: '物品表',
-            orderNo: 7,
-            content: [
-                ['row_id', '物品名称', '类型'],
-                ['1', '加密U盘', '证物'],
-            ],
-        },
-        sheet_outfit: {
-            uid: 'sheet_outfit',
-            name: '装扮表',
-            orderNo: 8,
-            content: [
-                ['row_id', '装扮名称', '当前状态'],
-                ['1', '深灰风衣', '穿着中'],
-            ],
-        },
-        sheet_memo: {
-            uid: 'sheet_memo',
-            name: '备忘录',
-            orderNo: 9,
-            content: [
-                ['row_id', '备忘标题', '当前状态', '重要程度'],
-                ['1', '买早餐', '已完成', '普通'],
-                ['2', '核对账本', '进行中', '紧急'],
+                ['row_id', '选项一'],
+                ['1', '启动跃迁'],
             ],
         },
     };
-    const { tablesByName } = processJsonData(raw);
-    const html = renderDashboardHtml(tablesByName, { isEmbedded: false });
+    const { tablesByName, orderedNames } = processJsonData(raw);
+    const diffMap = new Set(['sheet_a::cell::1::2', 'sheet_b::row::2']);
+    const html = renderDashboardHtml(tablesByName, {
+        isEmbedded: false,
+        orderedNames,
+        config: DEFAULT_CONFIG,
+        dashConfig: {},
+        diffMap,
+    });
 
-    assert.ok(html.includes('acu-dash-body'), '应渲染骰子前端三列仪表盘主体');
-    assert.ok(html.includes('2025-11-15 21:35'), '顶部时局条应包含当前时间');
-    assert.ok(html.includes('入夜微凉晴朗'), '顶部时局条应包含当前天气');
-    assert.ok(html.includes('白辞'), '左列应显示主角姓名');
-    assert.ok(html.includes('察言观色'), '左列应显示才艺技能');
-    assert.ok(html.includes('acu-location-item acu-dash-clickable acu-dash-preview-trigger current'), '当前地点应高亮');
-    assert.ok(html.includes('acu-current-badge'), '当前地点应带“当前”标记');
-    assert.ok(html.indexOf('莉莉') < html.indexOf('林晚'), '在场角色应排在离场角色之前');
-    assert.ok(html.includes('加密U盘'), '右列应显示物品');
-    assert.ok(html.includes('深灰风衣'), '右列应显示装扮');
-    assert.ok(html.indexOf('核对账本') < html.indexOf('买早餐'), '进行中备忘应排在已完成备忘之前');
+    assert.ok(html.includes('acu-dash-grid'), '应渲染通用三列卡槽网格');
+    assert.ok(html.includes('acu-dash-kv-list'), '单行表“船舰状态”应自动采用卡片展示 (kv)');
+    assert.ok(html.includes('晨星号') && html.includes('92%'), '单行表应展示键值字段');
+    assert.ok(html.includes('acu-dash-capsule-grid'), '多行表应自动采用条目总览 (capsule)');
+    assert.ok(html.includes('林越') && html.includes('苏岚'), '多行表应展示条目胶囊');
+    assert.ok(html.includes('acu-highlight-changed') && html.includes('acu-dash-item-changed'), '仪表盘内应实时同步高亮变更项');
+    assert.equal(html.includes('启动跃迁'), false, '特化的选项表不应重复塞入自动卡槽');
+    assert.ok(html.includes('acu-btn-dash-edit'), '顶栏应提供自定义卡槽编辑按钮');
+
+    // 验证自定义卡槽配置生效
+    const customHtml = renderDashboardHtml(tablesByName, {
+        isEmbedded: false,
+        orderedNames,
+        config: DEFAULT_CONFIG,
+        dashConfig: {
+            slot_1_1: { isEmpty: false, title: '核心航点', tableName: '星区航点', rule: 'capsule', capCol: 1, capCols: 2 },
+        },
+    });
+    assert.ok(customHtml.includes('核心航点') && customHtml.includes('白矮星港'));
+    assert.equal(customHtml.includes('晨星号'), false, '自定义卡槽后应严格按用户自定义渲染');
 });
 
 test('storage 配置迁移: 旧版 embedded 仪表盘自动迁至表格导航栏，非法主题自动回退极夜深空', () => {
@@ -402,7 +365,8 @@ test('storage 配置迁移: 旧版 embedded 仪表盘自动迁至表格导航栏
         assert.equal(cfg.configVersion, CONFIG_VERSION);
         assert.equal(cfg.dashboardPosition, 'panel', '升级迁移后仪表盘应默认归位至表格导航栏');
         assert.equal(cfg.highlightNew, true, '升级迁移后更新高亮应默认启用');
-        assert.equal(cfg.highlightColor, 'theme', '升级迁移后高亮色应默认跟随骰子前端主题色');
+        assert.equal(cfg.highlightColor, 'cyan', '升级迁移后高亮色应默认为独立极夜青色块 (cyan)');
+        assert.equal(cfg.optionTable, 'auto', '选项表特化应默认为自动识别');
         assert.equal(cfg.theme, 'dark', '非法主题应安全回退至极夜深空 dark');
         assert.equal(cfg.fontSize, 15, '用户原有字体大小等配置应完整保留');
     } finally {
@@ -568,8 +532,8 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.equal(/^\s*!important;\s*$/m.test(dbCss), false);
 
     const vars = buildCssVarsObject(DEFAULT_CONFIG);
-    assert.equal(vars['--acu-highlight'], 'var(--acu-hl-diff)', '默认更新高亮色应同步当前主题 --acu-hl-diff');
-    assert.equal(vars['--acu-highlight-bg'], 'var(--acu-hl-diff-bg)', '默认更新高亮底色应同步当前主题 --acu-hl-diff-bg');
+    assert.equal(vars['--acu-highlight'], '#00d2d3', '默认更新高亮色应为骰子前端独立极夜青 (#00d2d3)');
+    assert.equal(vars['--acu-highlight-bg'], 'rgba(0, 210, 211, 0.2)', '默认更新高亮底色应匹配极夜青半透明底');
 
     const mainCss = buildMainStylesText();
     assert.ok(mainCss.includes(`.acu-wrapper.${ROOT_CLASS} button.acu-nav-btn`));
@@ -579,8 +543,9 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.ok(mainCss.includes('--acu-bg-panel: #252525'));
     assert.ok(mainCss.includes('.acu-theme-native'));
     assert.ok(mainCss.includes('.acu-settings-dialog'));
-    assert.ok(mainCss.includes('.acu-dash-body'));
-    assert.ok(mainCss.includes('.acu-option-table-row'), '应包含选项表特殊化样式');
+    assert.ok(mainCss.includes('.acu-dash-grid'));
+    assert.ok(mainCss.includes('.acu-option-table-row'), '应包含选项表特化样式');
+    assert.equal(mainCss.includes('.acu-color-theme-chip'), false, '高亮色区不应存在“默认”按钮样式');
     assert.equal(mainCss.includes('@import url'), false);
 });
 
@@ -631,16 +596,19 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         const html = appended[0].htmlStr;
         assert.ok(html.startsWith('<div class="acu-edit-overlay'), 'HTML 应已 trim，确保 jQuery 单根节点');
         assert.ok(html.includes('acu-settings-dialog'), '应包含骰子风格设置弹窗容器');
-        assert.ok(html.includes('acu-table-manager-list'), '应包含表格与导航管理列表');
-        assert.ok(html.includes(`data-table="${TAB_DASHBOARD}"`), '表格与导航管理列表应包含仪表盘条目');
-        assert.ok(html.includes('acu-action-manager-list'), '应包含底部 5 个快捷操作按钮的顺序管理列表');
+        assert.ok(html.includes('data-group="tables"'), '设置应包含独立的“表格管理”分组');
+        assert.ok(html.includes('data-group="navigation"'), '设置应包含独立的“导航管理”分组');
+        assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
+        assert.ok(html.includes('id="cfg-option-table"'), '表格管理应提供唯一的选项表特化自定义下拉');
+        assert.ok(html.includes('id="acu-table-manager-list"'), '表格管理应包含数据表列表');
+        assert.ok(html.includes('id="acu-nav-order-list"'), '导航管理应包含导航标签排序列表');
+        assert.ok(html.includes(`data-nav-key="${TAB_DASHBOARD}"`), '导航管理的导航标签列表应包含仪表盘');
+        assert.ok(html.includes('id="acu-action-manager-list"'), '导航管理应包含底部 5 个快捷操作按钮的顺序管理列表');
         for (const def of ACTION_BUTTON_DEFS) {
             assert.ok(html.includes(`data-action-id="${def.id}"`), `底部按钮排序列表应包含 ${def.label}`);
         }
-        assert.ok(html.includes('acu-special-tables-list'), '应包含特殊表格自定义映射分组');
-        for (const slot of SPECIAL_TABLE_SLOTS) {
-            assert.ok(html.includes(`data-slot="${slot.key}"`), `特殊表格配置应包含 ${slot.label}`);
-        }
+        assert.equal(html.includes('acu-color-theme-chip'), false, '更新高亮色应仅为独立颜色圆点，不写“默认”标签');
+        assert.ok(html.includes('data-val="cyan"'), '更新高亮色应包含独立的极夜青色块圆点');
         assert.equal(STORAGE_KEYS.TABLE_ORDER, 'acu_fe_nav_order_v1', '导航排序键应独立隔离，不受旧版遗留 acu_table_order 污染');
         assert.equal(html.includes('acu-setting-hint'), false, '设置页不应包含多余说明小字');
         assert.ok(html.includes('>极夜深空<'), '内置主题名应统一为四字纯中文格式');

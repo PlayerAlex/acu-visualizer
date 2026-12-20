@@ -4,7 +4,7 @@
  * - 规范化主题 ID，防止未知旧主题导致样式变量缺失
  */
 
-import { CONFIG_VERSION, DEFAULT_CONFIG, DEFAULT_SPECIAL_TABLES, STORAGE_KEYS, THEME_VARS } from './constants.js';
+import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS, THEME_VARS } from './constants.js';
 import { getHostWindow } from './host.js';
 import { deepClone } from './utils.js';
 
@@ -85,41 +85,43 @@ export function getConfig() {
     const saved = readJson(STORAGE_KEYS.UI_CONFIG, null);
     const base = {
         ...DEFAULT_CONFIG,
-        specialTables: { ...DEFAULT_SPECIAL_TABLES },
         gridColumns: isNarrow ? 4 : DEFAULT_CONFIG.gridColumns,
     };
     if (!saved || typeof saved !== 'object') return base;
 
-    const merged = {
-        ...base,
-        ...saved,
-        specialTables: {
-            ...DEFAULT_SPECIAL_TABLES,
-            ...(saved.specialTables && typeof saved.specialTables === 'object' ? saved.specialTables : {}),
-        },
-    };
+    const merged = { ...base, ...saved };
 
     // 一次性升级迁移：
     // - v2: 将旧版默认嵌入消息的仪表盘迁至表格导航栏
-    // - v3: 将更新高亮默认对齐骰子前端（跟随主题 --acu-hl-diff 且默认开启）
-    // - v4: 补齐可自定义的特殊化表格映射（specialTables）默认值
+    // - v3/v5: 将更新高亮色默认对齐骰子前端极夜青 (#00d2d3) 且默认开启
+    // - v5: 清理旧版模板特化映射，仅保留通用选项表绑定 optionTable
     const savedVer = Number(saved.configVersion) || 0;
     if (savedVer < CONFIG_VERSION) {
         merged.configVersion = CONFIG_VERSION;
         if (savedVer < 2 && merged.dashboardPosition === 'embedded') {
             merged.dashboardPosition = 'panel';
         }
-        if (savedVer < 3) {
-            if (!saved.highlightColor || saved.highlightColor === 'orange') {
-                merged.highlightColor = 'theme';
+        if (savedVer < 5) {
+            if (!saved.highlightColor || saved.highlightColor === 'orange' || saved.highlightColor === 'theme') {
+                merged.highlightColor = 'cyan';
             }
-            if (saved.highlightNew === false || saved.highlightNew === undefined) {
+            if (savedVer < 3 && (saved.highlightNew === false || saved.highlightNew === undefined)) {
                 merged.highlightNew = true;
             }
+            if (!saved.optionTable && saved.specialTables && typeof saved.specialTables.option === 'string') {
+                merged.optionTable = saved.specialTables.option;
+            }
+            delete merged.specialTables;
         }
         writeJson(STORAGE_KEYS.UI_CONFIG, merged);
     }
 
+    if (merged.highlightColor === 'theme') {
+        merged.highlightColor = 'cyan';
+    }
+    if (!merged.optionTable || typeof merged.optionTable !== 'string') {
+        merged.optionTable = 'auto';
+    }
     if (!merged.theme || !THEME_VARS[merged.theme]) {
         merged.theme = DEFAULT_CONFIG.theme;
     }
@@ -130,16 +132,12 @@ export function getConfig() {
 }
 
 export function saveConfig(patch) {
-    const curr = getConfig();
-    const nextSpecial = patch && patch.specialTables && typeof patch.specialTables === 'object'
-        ? { ...DEFAULT_SPECIAL_TABLES, ...(curr.specialTables || {}), ...patch.specialTables }
-        : { ...DEFAULT_SPECIAL_TABLES, ...(curr.specialTables || {}) };
     const merged = {
-        ...curr,
+        ...getConfig(),
         ...(patch || {}),
-        specialTables: nextSpecial,
         configVersion: CONFIG_VERSION,
     };
+    delete merged.specialTables;
     writeJson(STORAGE_KEYS.UI_CONFIG, merged);
     return merged;
 }

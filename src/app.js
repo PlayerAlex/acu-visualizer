@@ -43,6 +43,7 @@ import {
     showAddRowModal,
     showCardEditModal,
     showCellContextMenu,
+    showDashSlotModal,
     showQuickViewModal,
     showSettingsModal,
 } from './modals.js';
@@ -66,6 +67,7 @@ import {
     saveActionOrder,
     saveActiveTabState,
     saveContextSnapshot,
+    saveDashConfig,
     saveReverseOrderTables,
     saveTableHeights,
     saveTableOrder,
@@ -104,6 +106,7 @@ export function createVisualizerApp() {
         diffMap: new Set(),
         isCollapsed: getUiCollapsed(),
         isEditingOrder: false,
+        isDashEditing: false,
         isMultiSelectMode: false,
         isFillBusy: false,
         manualCallPending: false,
@@ -164,6 +167,7 @@ export function createVisualizerApp() {
         state.diffMap.clear();
         state.pendingDeletes.clear();
         state.isMultiSelectMode = false;
+        state.isDashEditing = false;
         state.searchTerm = '';
         state.currentPage = 1;
         state.panelScrollTop = 0;
@@ -304,7 +308,13 @@ export function createVisualizerApp() {
         if (!$area.length || !activeTab) return;
 
         if (activeTab === TAB_DASHBOARD && config.dashboardPosition === 'panel') {
-            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false, config }));
+            $area.html(renderDashboardHtml(state.regularTables, {
+                isEmbedded: false,
+                orderedNames: state.regularOrderedNames,
+                config,
+                isEditing: state.isDashEditing,
+                diffMap: state.diffMap,
+            }));
         } else if (state.regularTables[activeTab]) {
             $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
         }
@@ -360,7 +370,13 @@ export function createVisualizerApp() {
 
             let panelHtml = '';
             if (currentTabName === TAB_DASHBOARD) {
-                panelHtml = renderDashboardHtml(state.regularTables, { isEmbedded: false, config });
+                panelHtml = renderDashboardHtml(state.regularTables, {
+                    isEmbedded: false,
+                    orderedNames: state.regularOrderedNames,
+                    config,
+                    isEditing: state.isDashEditing,
+                    diffMap: state.diffMap,
+                });
             } else if (currentTabName && state.regularTables[currentTabName]) {
                 panelHtml = renderTablePanelHtml(state.regularTables[currentTabName], state, config);
             }
@@ -426,8 +442,14 @@ export function createVisualizerApp() {
             }
 
             if (showDash && config.dashboardPosition === 'embedded') {
-                const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true, config });
-                mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
+                const dashContent = renderDashboardHtml(state.regularTables, {
+                    isEmbedded: true,
+                    orderedNames: state.regularOrderedNames,
+                    config,
+                    isEditing: state.isDashEditing,
+                    diffMap: state.diffMap,
+                });
+                mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, { isEditing: state.isDashEditing });
             } else {
                 $('.acu-embedded-dashboard-container').remove();
             }
@@ -459,6 +481,7 @@ export function createVisualizerApp() {
         $('#acu-data-area').removeClass('visible');
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
         state.isMultiSelectMode = false;
+        state.isDashEditing = false;
         state.pendingDeletes.clear();
         state.searchTerm = '';
         state.currentPage = 1;
@@ -474,6 +497,7 @@ export function createVisualizerApp() {
         const $ = getJQ();
         if (!$) return;
         state.isMultiSelectMode = false;
+        state.isDashEditing = false;
         state.pendingDeletes.clear();
         state.currentPage = 1;
         state.searchTerm = '';
@@ -485,8 +509,15 @@ export function createVisualizerApp() {
         const customH = heights[tableName];
 
         if (tableName === TAB_DASHBOARD) {
-            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false, config }));
+            $area.html(renderDashboardHtml(state.regularTables, {
+                isEmbedded: false,
+                orderedNames: state.regularOrderedNames,
+                config,
+                isEditing: state.isDashEditing,
+                diffMap: state.diffMap,
+            }));
         } else if (state.regularTables[tableName]) {
+            state.isDashEditing = false;
             $area.html(renderTablePanelHtml(state.regularTables[tableName], state, config));
         } else {
             return;
@@ -1075,8 +1106,44 @@ export function createVisualizerApp() {
             showToast('info', '已重置面板为自适应高度');
         });
 
-        // 仪表盘交互：点击标题跳转表格、点击条目打开骰子风预览卡片、内嵌模式折叠
+        // 仪表盘交互：编辑卡槽、重置布局、卡槽标签页切换、跳转表格、条目预览、内嵌模式折叠
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} #acu-btn-dash-edit`, function (e) {
+            e.stopPropagation();
+            state.isDashEditing = !state.isDashEditing;
+            const cfg = getConfig();
+            if (cfg.dashboardPosition === 'embedded') {
+                renderInterface(false);
+            } else {
+                renderActiveTablePanelOnly();
+            }
+        });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} #acu-btn-dash-reset`, function (e) {
+            e.stopPropagation();
+            saveDashConfig({});
+            state.isDashEditing = false;
+            showToast('info', '已恢复仪表盘自动布局');
+            renderInterface(false);
+        });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-slot-setting-btn`, function (e) {
+            e.stopPropagation();
+            const slotId = $(this).attr('data-slot');
+            if (!slotId) return;
+            showDashSlotModal(slotId, state.tablesByName, state.allOrderedNames, {
+                onSaved: () => renderInterface(false),
+            });
+        });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-btn`, function (e) {
+            e.stopPropagation();
+            const targetId = $(this).attr('data-target');
+            if (!targetId) return;
+            const $card = $(this).closest('.acu-dash-slot-card');
+            $card.find('.acu-dash-tab-item, .acu-dash-tab-btn').removeClass('active');
+            $(this).addClass('active').closest('.acu-dash-tab-item').addClass('active');
+            $card.find('.acu-dash-tab-pane').removeClass('active');
+            $card.find(`.acu-dash-tab-pane`).filter((_, el) => el.id === targetId).addClass('active');
+        });
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-ctrl-bar`, function (e) {
+            if ($(e.target).closest('button').length) return;
             e.stopPropagation();
             toggleEmbeddedDashboardCollapse($(this).closest('.acu-embedded-dashboard-container'));
         });
@@ -1091,9 +1158,11 @@ export function createVisualizerApp() {
             e.stopPropagation();
             const tName = $(this).attr('data-tname');
             const rowIdx = Number($(this).attr('data-row'));
+            const colAttr = $(this).attr('data-col');
+            const colIdx = colAttr !== undefined && colAttr !== '' ? Number(colAttr) : undefined;
             const table = tName && state.regularTables[tName];
             const row = table && table.rows[rowIdx];
-            if (table && row) showQuickViewModal(row, table);
+            if (table && row) showQuickViewModal(row, table, colIdx);
         });
 
         // 行动选项面板交互（骰子风 .acu-opt-header + .acu-opt-btn）
@@ -1143,8 +1212,14 @@ export function createVisualizerApp() {
             '--acu-opt-cols': `repeat(${computeOptionGridColumns(optionItems.length)}, minmax(0, 1fr))`,
         }));
         if (config.showDashboard && config.dashboardPosition === 'embedded') {
-            const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true, config });
-            mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
+            const dashContent = renderDashboardHtml(state.regularTables, {
+                isEmbedded: true,
+                orderedNames: state.regularOrderedNames,
+                config,
+                isEditing: state.isDashEditing,
+                diffMap: state.diffMap,
+            });
+            mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, { isEditing: state.isDashEditing });
         }
         if (config.showOptionPanel && optionItems.length > 0 && !state.hideOptionsUntilUpdate) {
             mountEmbeddedOptions(optionItems, themeClass, cssVarsInline, { hidden: false });
