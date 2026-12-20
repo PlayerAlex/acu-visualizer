@@ -711,6 +711,8 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.equal(DEFAULT_CONFIG.diceDisplayCompat, true, '兼容骰子前端显示应默认开启且可在兼容选项内关闭');
     assert.equal(DEFAULT_CONFIG.diceCharPreview, false, '关联角色点击预览为进阶增强子选项，默认关闭');
     assert.equal(mainCss.includes('.acu-color-theme-chip'), false, '高亮色区不应存在“默认”按钮样式');
+    assert.equal(mainCss.includes('.acu-cell-menu-item.is-info'), false, '单元格菜单应保持统一素雅配色，去除多色高亮');
+    assert.equal(mainCss.includes('.acu-cell-menu-item.is-warn'), false, '单元格菜单不应出现橙色锁定项');
     assert.equal(mainCss.includes('@import url'), false);
 });
 

@@ -1890,14 +1890,12 @@ export function buildMainStylesText() {
             font-weight: 500;
             transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
         }
-        .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; }
+        .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; opacity: 0.85; }
         .acu-cell-menu${R} .acu-cell-menu-item:hover { background-color: var(--acu-table-hover); }
         .acu-cell-menu${R} .acu-cell-menu-item.is-disabled { opacity: 0.45; cursor: not-allowed; }
         .acu-cell-menu${R} .acu-cell-menu-item.is-danger { color: var(--acu-error-text, #ff6b6b); }
-        .acu-cell-menu${R} .acu-cell-menu-item.is-accent { color: var(--acu-accent); }
-        .acu-cell-menu${R} .acu-cell-menu-item.is-info { color: #38bdf8; }
-        .acu-cell-menu${R} .acu-cell-menu-item.is-success { color: var(--acu-success-text, #4cd964); }
-        .acu-cell-menu${R} .acu-cell-menu-item.is-warn { color: var(--acu-warning-text, #ffa726); }
+        .acu-cell-menu${R} .acu-cell-menu-item.is-danger:hover { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
+        .acu-cell-menu${R} .acu-cell-menu-item.is-muted { color: var(--acu-text-sub); }
         .acu-cell-menu${R} .acu-cell-menu-sep { height: 1px; background: var(--acu-border); margin: 4px 0; opacity: 0.6; }
 
         /* ========== 遮罩、编辑弹窗、卡片预览与骰子风格设置面板 ========== */

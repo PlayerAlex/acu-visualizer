@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.32 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.33 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.32';
+    const SCRIPT_VERSION = '14.33';
     const CONFIG_VERSION = 5;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -4532,14 +4532,12 @@
                 font-weight: 500;
                 transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
             }
-            .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; }
+            .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; opacity: 0.85; }
             .acu-cell-menu${R} .acu-cell-menu-item:hover { background-color: var(--acu-table-hover); }
             .acu-cell-menu${R} .acu-cell-menu-item.is-disabled { opacity: 0.45; cursor: not-allowed; }
             .acu-cell-menu${R} .acu-cell-menu-item.is-danger { color: var(--acu-error-text, #ff6b6b); }
-            .acu-cell-menu${R} .acu-cell-menu-item.is-accent { color: var(--acu-accent); }
-            .acu-cell-menu${R} .acu-cell-menu-item.is-info { color: #38bdf8; }
-            .acu-cell-menu${R} .acu-cell-menu-item.is-success { color: var(--acu-success-text, #4cd964); }
-            .acu-cell-menu${R} .acu-cell-menu-item.is-warn { color: var(--acu-warning-text, #ffa726); }
+            .acu-cell-menu${R} .acu-cell-menu-item.is-danger:hover { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
+            .acu-cell-menu${R} .acu-cell-menu-item.is-muted { color: var(--acu-text-sub); }
             .acu-cell-menu${R} .acu-cell-menu-sep { height: 1px; background: var(--acu-border); margin: 4px 0; opacity: 0.6; }
 
             /* ========== 遮罩、编辑弹窗、卡片预览与骰子风格设置面板 ========== */
@@ -6805,27 +6803,27 @@
                 <div class="acu-cell-menu-item ${cellLocked ? 'is-disabled' : ''}" id="act-edit">
                     <i class="fa-solid fa-pen"></i><span>${cellLocked ? '已锁定 (不可编辑)' : '编辑内容'}</span>
                 </div>
-                <div class="acu-cell-menu-item is-accent ${rowLocked ? 'is-disabled' : ''}" id="act-edit-card">
+                <div class="acu-cell-menu-item ${rowLocked ? 'is-disabled' : ''}" id="act-edit-card">
                     <i class="fa-solid fa-edit"></i><span>${rowLocked ? '整行已锁定' : '整体编辑'}</span>
                 </div>
-                <div class="acu-cell-menu-item is-info" id="act-insert">
+                <div class="acu-cell-menu-item" id="act-insert">
                     <i class="fa-solid fa-plus"></i><span>新增一行</span>
                 </div>
                 ${supportsLockApi ? `
                     <div class="acu-cell-menu-sep"></div>
-                    <div class="acu-cell-menu-item is-warn" id="act-lock-cell">
+                    <div class="acu-cell-menu-item" id="act-lock-cell">
                         <i class="fa-solid ${cellLocked ? 'fa-unlock' : 'fa-lock'}"></i><span>${cellLocked ? '解锁此格' : '锁定此格'}</span>
                     </div>
-                    <div class="acu-cell-menu-item is-warn" id="act-lock-row">
+                    <div class="acu-cell-menu-item" id="act-lock-row">
                         <i class="fa-solid ${rowLocked ? 'fa-unlock-keyhole' : 'fa-shield-halved'}"></i><span>${rowLocked ? '解锁整行' : '锁定整行'}</span>
                     </div>
                 ` : ''}
                 <div class="acu-cell-menu-sep"></div>
                 ${isPendingDelete
-                    ? '<div class="acu-cell-menu-item is-success" id="act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
+                    ? '<div class="acu-cell-menu-item" id="act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
                     : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '标记删除整行'}</span></div>`
                 }
-                <div class="acu-cell-menu-item" id="act-close">
+                <div class="acu-cell-menu-item is-muted" id="act-close">
                     <i class="fa-solid fa-times"></i><span>关闭菜单</span>
                 </div>
             </div>

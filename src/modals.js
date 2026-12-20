@@ -447,27 +447,27 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
             <div class="acu-cell-menu-item ${cellLocked ? 'is-disabled' : ''}" id="act-edit">
                 <i class="fa-solid fa-pen"></i><span>${cellLocked ? '已锁定 (不可编辑)' : '编辑内容'}</span>
             </div>
-            <div class="acu-cell-menu-item is-accent ${rowLocked ? 'is-disabled' : ''}" id="act-edit-card">
+            <div class="acu-cell-menu-item ${rowLocked ? 'is-disabled' : ''}" id="act-edit-card">
                 <i class="fa-solid fa-edit"></i><span>${rowLocked ? '整行已锁定' : '整体编辑'}</span>
             </div>
-            <div class="acu-cell-menu-item is-info" id="act-insert">
+            <div class="acu-cell-menu-item" id="act-insert">
                 <i class="fa-solid fa-plus"></i><span>新增一行</span>
             </div>
             ${supportsLockApi ? `
                 <div class="acu-cell-menu-sep"></div>
-                <div class="acu-cell-menu-item is-warn" id="act-lock-cell">
+                <div class="acu-cell-menu-item" id="act-lock-cell">
                     <i class="fa-solid ${cellLocked ? 'fa-unlock' : 'fa-lock'}"></i><span>${cellLocked ? '解锁此格' : '锁定此格'}</span>
                 </div>
-                <div class="acu-cell-menu-item is-warn" id="act-lock-row">
+                <div class="acu-cell-menu-item" id="act-lock-row">
                     <i class="fa-solid ${rowLocked ? 'fa-unlock-keyhole' : 'fa-shield-halved'}"></i><span>${rowLocked ? '解锁整行' : '锁定整行'}</span>
                 </div>
             ` : ''}
             <div class="acu-cell-menu-sep"></div>
             ${isPendingDelete
-                ? '<div class="acu-cell-menu-item is-success" id="act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
+                ? '<div class="acu-cell-menu-item" id="act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
                 : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '标记删除整行'}</span></div>`
             }
-            <div class="acu-cell-menu-item" id="act-close">
+            <div class="acu-cell-menu-item is-muted" id="act-close">
                 <i class="fa-solid fa-times"></i><span>关闭菜单</span>
             </div>
         </div>
