@@ -7436,9 +7436,9 @@
             rawAccent = pickConcreteColor(t.v2Accent || t.accent || t.uiColor, isDark ? '#9b8cd9' : '#3b82f6');
         }
 
-        // 标题/提示色与正文严格统一为同一高可读文字色，避免两行文字深浅不一显得割裂
-        const infoColor = text;
-        const jokeAccent = text;
+        // 标题/提示色直接对齐当前数据库面板主题强调色（如玄墨深色 #7FD6CA），与面板内高亮字色 100% 一致
+        const infoColor = rawAccent;
+        const jokeAccent = rawAccent;
 
         const success = softenBubbleAccentColor(pickConcreteColor(t.successText, isDark ? '#8dba9a' : '#2f855a'), isDark, { maxSat: 0.40, minLight: 0.58, maxLight: 0.70 });
         const warning = softenBubbleAccentColor(pickConcreteColor(t.warningText, isDark ? '#c9a35e' : '#b7791f'), isDark, { maxSat: 0.48, minLight: 0.58, maxLight: 0.70 });

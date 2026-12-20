@@ -1055,8 +1055,7 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
         assert.equal(darkColors.background, '#2e3337', '深色气泡应采用比底层面板略微抬升的纯哑光表面色');
         assert.equal(bubbleUpdates[0].borderRadius, 10, '圆角应与当前主题风格匹配');
         assert.ok(dbCss.includes('background-image: none !important'), '应剥离数据库气泡浅色顶部白雾渐变层');
-        assert.equal(darkColors.info, darkColors.text, '气泡标题与正文应采用完全统一的高可读文字色');
-        assert.notEqual(darkColors.info.toLowerCase(), '#7fd6ca', '气泡强调色应避免刺眼荧光青');
+        assert.equal(darkColors.info.toLowerCase(), '#7fd6ca', '气泡标题强调色应与当前数据库面板主题强调色 (#7FD6CA) 完全一致');
         assert.equal(/^#[0-9a-f]{6}$/i.test(darkColors.info), true, '柔化后的气泡强调色应为合法十六进制色值');
         assert.notEqual(softenBubbleAccentColor('#00f3ff', true).toLowerCase(), '#00f3ff');
         for (const [k, v] of Object.entries(darkColors)) {
