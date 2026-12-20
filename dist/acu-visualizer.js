@@ -65,6 +65,7 @@
         collapsePosition: 'center',
         frontendPosition: 'bottom',
         dashboardPosition: 'panel',
+        actionsBottomRight: false,
         dbTheme: 'default',
     };
 
@@ -2538,12 +2539,6 @@
                 box-shadow: 0 1px 4px var(--acu-shadow) !important;
                 transform: none;
             }
-            .acu-wrapper${R} button.acu-nav-btn.acu-nav-dash-btn i {
-                color: var(--acu-accent);
-            }
-            .acu-wrapper${R} button.acu-nav-btn.acu-nav-dash-btn.active i {
-                color: var(--acu-btn-active-text);
-            }
 
             .acu-wrapper${R} button.acu-action-btn {
                 flex: 1 1 0% !important;
@@ -2572,6 +2567,56 @@
                 transform: translateY(-1px);
             }
             .acu-wrapper${R} button.acu-action-btn.acu-btn-busy {
+                color: var(--acu-accent) !important;
+                border-color: var(--acu-accent) !important;
+            }
+
+            /* 骰子前端式：操作按钮紧凑置于导航栏右下角 */
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) {
+                display: grid !important;
+                grid-template-columns: var(--acu-nav-cols, repeat(auto-fill, minmax(112px, 1fr))) !important;
+                gap: 5px !important;
+                align-items: center !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-order-controls {
+                grid-column: 1 / -1 !important;
+                margin-bottom: 2px;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-tabs-area {
+                display: contents !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-separator {
+                display: none !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-actions-area {
+                grid-column: span 2 / -1 !important;
+                justify-self: end !important;
+                align-self: center !important;
+                width: auto !important;
+                justify-content: flex-end !important;
+                gap: 4px !important;
+                padding: 0 !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn {
+                flex: 0 0 32px !important;
+                width: 32px !important;
+                min-width: 32px !important;
+                max-width: 32px !important;
+                height: 32px !important;
+                padding: 0 !important;
+                background: transparent !important;
+                border-color: transparent !important;
+                border-radius: 6px !important;
+                font-size: 14px !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn:hover {
+                background: var(--acu-btn-hover) !important;
+                color: var(--acu-text-main) !important;
+                border-color: var(--acu-border) !important;
+                transform: translateY(-1px);
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn.acu-btn-busy {
+                background: var(--acu-btn-bg) !important;
                 color: var(--acu-accent) !important;
                 border-color: var(--acu-accent) !important;
             }
@@ -2646,11 +2691,14 @@
                 cursor: pointer;
             }
             .acu-wrapper${R} .acu-nav-container.editing-order .acu-nav-btn,
-            .acu-wrapper${R} .acu-nav-container.editing-order .acu-action-btn {
+            .acu-wrapper${R} .acu-nav-container.editing-order .acu-action-btn,
+            .acu-wrapper${R} .acu-nav-container.editing-order.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn {
                 border: 1px dashed var(--acu-warning-text, #ffa726) !important;
+                background: var(--acu-btn-bg) !important;
                 cursor: pointer !important;
             }
-            .acu-wrapper${R} .acu-nav-container.editing-order .acu-sort-selected {
+            .acu-wrapper${R} .acu-nav-container.editing-order .acu-sort-selected,
+            .acu-wrapper${R} .acu-nav-container.editing-order.acu-actions-bottom-right:not(.collapsed) button.acu-action-btn.acu-sort-selected {
                 border: 2px solid var(--acu-error-text, #ff6b6b) !important;
                 box-shadow: 0 0 0 2px var(--acu-error-bg) !important;
             }
@@ -4184,7 +4232,7 @@
                 font-size: 12px;
             }
             .acu-edit-overlay${R} .acu-settings-subhead-first {
-                margin-top: 2px !important;
+                margin-top: 8px !important;
                 padding-top: 0 !important;
                 border-top: none !important;
             }
@@ -4437,6 +4485,10 @@
                 .acu-wrapper${R} button.acu-nav-btn {
                     padding: 4px !important;
                     font-size: 11.5px !important;
+                }
+                .acu-wrapper${R} .acu-nav-container.acu-actions-bottom-right:not(.collapsed) .acu-nav-actions-area {
+                    grid-column: 1 / -1 !important;
+                    justify-self: end !important;
                 }
                 ${R} .acu-dash-grid {
                     grid-template-columns: 1fr !important;
@@ -6621,6 +6673,10 @@
                                 </span>
                             </div>
                             <div class="acu-settings-group-body">
+                                <div class="acu-setting-row">
+                                    <div class="acu-setting-info"><span class="acu-setting-label">操作按钮右下角</span></div>
+                                    ${renderSegmented('cfg-actions-bottom-right', '操作按钮右下角', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
+                                </div>
                                 <div class="acu-settings-subhead acu-settings-subhead-first">
                                     <i class="fa-solid fa-layer-group"></i>
                                     <span>导航标签 (${safeTableNames.length + 1})</span>
@@ -6810,7 +6866,8 @@
                 if (getActiveTabState() === tName && onRender) onRender(false);
             });
 
-        // 导航管理（导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
+        // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
+        bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
         $dialog.find('#acu-nav-order-list')
             .on('click', '.acu-nav-toggle-vis', function () {
                 const navKey = $(this).attr('data-nav-key');
@@ -7244,7 +7301,7 @@
                     <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
                         ${panelHtml}
                     </div>
-                    <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
+                    <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} ${config.actionsBottomRight ? 'acu-actions-bottom-right' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
                         ${orderControlsHtml}
                         <div class="acu-nav-tabs-area">
                             ${navTabBtns}

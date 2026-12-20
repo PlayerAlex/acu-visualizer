@@ -1097,6 +1097,10 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             </span>
                         </div>
                         <div class="acu-settings-group-body">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">操作按钮右下角</span></div>
+                                ${renderSegmented('cfg-actions-bottom-right', '操作按钮右下角', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
+                            </div>
                             <div class="acu-settings-subhead acu-settings-subhead-first">
                                 <i class="fa-solid fa-layer-group"></i>
                                 <span>导航标签 (${safeTableNames.length + 1})</span>
@@ -1286,7 +1290,8 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             if (getActiveTabState() === tName && onRender) onRender(false);
         });
 
-    // 导航管理（导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
+    // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
+    bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
     $dialog.find('#acu-nav-order-list')
         .on('click', '.acu-nav-toggle-vis', function () {
             const navKey = $(this).attr('data-nav-key');

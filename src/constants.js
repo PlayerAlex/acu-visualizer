@@ -60,6 +60,7 @@ export const DEFAULT_CONFIG = {
     collapsePosition: 'center',
     frontendPosition: 'bottom',
     dashboardPosition: 'panel',
+    actionsBottomRight: false,
     dbTheme: 'default',
 };
 

@@ -573,6 +573,10 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.ok(mainCss.includes('.acu-settings-dialog'));
     assert.ok(mainCss.includes('.acu-dash-grid'));
     assert.ok(mainCss.includes('.acu-option-table-row'), '应包含选项表特化样式');
+    assert.equal(mainCss.includes('.acu-nav-dash-btn i'), false, '仪表盘导航按钮图标应与其他表格按钮保持完全一致的美化样式');
+    assert.ok(mainCss.includes('.acu-nav-container.acu-actions-bottom-right:not(.collapsed)'), '应包含骰子前端式右下角操作按钮布局样式');
+    assert.ok(mainCss.includes('grid-column: span 2 / -1 !important'), '右下角模式应使用网格对齐贴靠末行右侧');
+    assert.equal(DEFAULT_CONFIG.actionsBottomRight, false, '操作按钮右下角默认关闭，开启后生效');
     assert.equal(mainCss.includes('.acu-color-theme-chip'), false, '高亮色区不应存在“默认”按钮样式');
     assert.equal(mainCss.includes('@import url'), false);
 });
@@ -629,6 +633,7 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
         assert.ok(html.includes('id="cfg-option-table"'), '表格管理应提供唯一的选项表特化自定义下拉');
         assert.ok(html.includes('id="acu-table-manager-list"'), '表格管理应包含数据表列表');
+        assert.ok(html.includes('id="cfg-actions-bottom-right"'), '导航管理应包含“操作按钮右下角”切换开关');
         assert.ok(html.includes('id="acu-nav-order-list"'), '导航管理应包含导航标签排序列表');
         assert.ok(html.includes(`data-nav-key="${TAB_DASHBOARD}"`), '导航管理的导航标签列表应包含仪表盘');
         assert.ok(html.includes('id="acu-action-manager-list"'), '导航管理应包含底部 5 个快捷操作按钮的顺序管理列表');
