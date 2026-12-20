@@ -483,11 +483,15 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
     });
     assert.ok(corePreviewHtml.includes('acu-char-ref-inline') && corePreviewHtml.includes('data-ref-table="主角信息表"'), '开启点击预览后人际关系中的已建档角色支持点击直览');
 
-    // 3. 主角信息表：列名括号清理 + JSON 双列属性网格 + 数值绿色徽章
-    const protagHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true });
+    // 3. 主角信息表：列名括号清理 + JSON 双列属性网格 + 纯数字默认纯文本（仅开启“数值绿色徽章”进阶优化后才显示绿徽章）
+    const protagHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true, diceNumericBadge: false });
     assert.ok(protagHtml.includes('>外貌特征<') && !protagHtml.includes('给AI看'), '列名括号注释应自动清理');
     assert.ok(protagHtml.includes('acu-multi-attr-container') && protagHtml.includes('>力量<') && protagHtml.includes('>80<'));
-    assert.ok(protagHtml.includes('acu-badge-green') && protagHtml.includes('>25<'));
+    assert.equal(protagHtml.includes('acu-badge-green'), false, '默认纯显示兼容下，纯数字（如年龄 25）不应特化为绿色徽章');
+    assert.ok(protagHtml.includes('>25<'), '纯数字应保持清爽普通文本展示');
+
+    const protagNumericOptHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true, diceNumericBadge: true });
+    assert.ok(protagNumericOptHtml.includes('acu-badge-green') && protagNumericOptHtml.includes('>25<'), '开启进阶优化“数值绿色徽章”后纯数字才渲染为绿色徽章');
 
     // 4. <user> / {{user}} 占位符展示替换与 XSS 防护
     const userCell = renderDiceCellContent({
@@ -541,23 +545,32 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
     assert.equal(multilineRel.hideLabel, true);
     assert.ok(multilineRel.contentHtml.includes('acu-relation-container') && multilineRel.contentHtml.includes('班主任'));
 
-    // 数值兼容：分数、负数、小数、百分比、Lv.N、MVU 范围复合值、空格键值对属性
-    assert.equal(getDiceBadgeStyle('80/100'), 'acu-badge-green');
-    assert.equal(getDiceBadgeStyle('-20'), 'acu-badge-green');
-    assert.equal(getDiceBadgeStyle('92.5%'), 'acu-badge-green');
-    assert.equal(getDiceBadgeStyle('Lv.5'), 'acu-badge-green');
-    assert.equal(getDiceBadgeStyle('3天后出发'), 'acu-badge-neutral');
+    // 数值兼容：默认纯数字不套绿徽章，开启进阶优化“数值绿色徽章”后支持分数、负数、小数、百分比、Lv.N、MVU 范围复合值
+    assert.equal(getDiceBadgeStyle('26', false), '', '默认关闭数值绿色徽章时纯数字不套徽章');
+    assert.equal(getDiceBadgeStyle('80/100', false), '');
+    assert.equal(getDiceBadgeStyle('80/100', true), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('-20', true), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('92.5%', true), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('Lv.5', true), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('3天后出发', true), 'acu-badge-neutral');
 
     assert.deepEqual(parseNumericCompoundValue('85,[0,100] 信赖'), { value: '85', range: '[0,100]', desc: '信赖' });
     assert.deepEqual(parseNumericCompoundValue('80/100,轻伤'), { value: '80/100', range: '', desc: '轻伤' });
     assert.equal(parseNumericCompoundValue('3天后出发'), null);
 
-    const rangeCell = renderDiceCellContent({
+    const rangeCellPlain = renderDiceCellContent({
         rawHeaderName: '好感度',
         cell: '85,[0,100] 信赖',
-        config: { diceDisplayCompat: true },
+        config: { diceDisplayCompat: true, diceNumericBadge: false },
     });
-    assert.ok(rangeCell.contentHtml.includes('acu-num-compound') && rangeCell.contentHtml.includes('acu-badge-green') && rangeCell.contentHtml.includes('[0,100]') && rangeCell.contentHtml.includes('信赖'));
+    assert.equal(rangeCellPlain.contentHtml.includes('acu-badge-green'), false, '未开启进阶优化时复合数值保持普通文本');
+
+    const rangeCellOpt = renderDiceCellContent({
+        rawHeaderName: '好感度',
+        cell: '85,[0,100] 信赖',
+        config: { diceDisplayCompat: true, diceNumericBadge: true },
+    });
+    assert.ok(rangeCellOpt.contentHtml.includes('acu-num-compound') && rangeCellOpt.contentHtml.includes('acu-badge-green') && rangeCellOpt.contentHtml.includes('[0,100]') && rangeCellOpt.contentHtml.includes('信赖'));
 
     assert.deepEqual(parseAttributeString('力量 80; 敏捷 70'), [
         { name: '力量', value: '80' },
@@ -971,6 +984,7 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.equal(DEFAULT_CONFIG.diceNavAligned, false, '兼容骰子前端导航默认采用骰子原版紧凑排布');
     assert.equal(DEFAULT_CONFIG.diceDisplayCompat, true, '兼容骰子前端显示应默认开启且可在兼容选项内关闭');
     assert.equal(DEFAULT_CONFIG.diceCharPreview, false, '关联角色点击预览为进阶增强子选项，默认关闭');
+    assert.equal(DEFAULT_CONFIG.diceNumericBadge, false, '数值绿色徽章为进阶增强子选项，默认关闭');
     assert.equal(mainCss.includes('.acu-color-theme-chip'), false, '高亮色区不应存在“默认”按钮样式');
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-info'), false, '单元格菜单应保持统一素雅配色，去除多色高亮');
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-warn'), false, '单元格菜单不应出现橙色锁定项');
@@ -1098,6 +1112,7 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.ok(html.includes('data-group="maintenance"') && html.includes('id="cfg-clear-local-cache"') && html.includes('id="acu-clear-cache-modal"'), '应包含“清空本地缓存”功能及确认弹窗');
         assert.ok(html.includes('id="cfg-dice-compat"'), '兼容选项应提供“兼容骰子前端显示”切换按钮');
         assert.ok(html.includes('id="row-dice-char-preview"') && html.includes('id="cfg-dice-char-preview"'), '开启兼容骰子前端显示后应展开“关联角色点击预览”子选项');
+        assert.ok(html.includes('id="row-dice-numeric-badge"') && html.includes('id="cfg-dice-numeric-badge"'), '开启兼容骰子前端显示后应展开“数值绿色徽章”进阶子选项');
         assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
         assert.equal(html.includes('id="cfg-option-table"'), false, '旧版表格管理内嵌的单一选项表下拉应迁出至独立的“表格特化”弹窗');
         assert.ok(html.includes('id="acu-table-manager-list"'), '表格管理应包含仪表盘与数据表统一列表');

@@ -116,6 +116,7 @@ export const DEFAULT_CONFIG = {
     diceNavAligned: false,
     diceDisplayCompat: true,
     diceCharPreview: false,
+    diceNumericBadge: false,
     dbTheme: 'sync',
     syncDbPopup: true,
 };

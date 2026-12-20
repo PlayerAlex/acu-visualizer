@@ -1213,6 +1213,10 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                 <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
                                 ${renderSegmented('cfg-dice-char-preview', '关联角色点击预览', enableDisableOpts, config.diceCharPreview ? 'enabled' : 'disabled')}
                             </div>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-numeric-badge" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
+                                <div class="acu-setting-info"><span class="acu-setting-label">数值绿色徽章</span></div>
+                                ${renderSegmented('cfg-dice-numeric-badge', '数值绿色徽章', enableDisableOpts, config.diceNumericBadge ? 'enabled' : 'disabled')}
+                            </div>
                             <div class="acu-setting-row">
                                 <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端导航</span></div>
                                 ${renderSegmented('cfg-actions-bottom-right', '兼容骰子前端导航', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
@@ -1619,13 +1623,14 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             if (onRender) onRender(false);
         });
 
-    // 兼容选项（兼容骰子前端显示 + 关联角色点击预览；兼容骰子前端导航 + 紧凑/对齐排布）
+    // 兼容选项（兼容骰子前端显示 + 关联角色点击预览 / 数值绿色徽章；兼容骰子前端导航 + 紧凑/对齐排布）
     bindSegmented('cfg-dice-compat', val => {
         const enabled = val === 'enabled';
-        $dialog.find('#row-dice-char-preview').prop('hidden', !enabled);
+        $dialog.find('#row-dice-char-preview, #row-dice-numeric-badge').prop('hidden', !enabled);
         updateCfg({ diceDisplayCompat: enabled }, true);
     });
     bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
+    bindSegmented('cfg-dice-numeric-badge', val => updateCfg({ diceNumericBadge: val === 'enabled' }, true));
     bindSegmented('cfg-actions-bottom-right', val => {
         const enabled = val === 'enabled';
         $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);

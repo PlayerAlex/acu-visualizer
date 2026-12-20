@@ -54,6 +54,10 @@ export function isDiceCharPreviewEnabled(config) {
     return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceCharPreview);
 }
 
+export function isDiceNumericBadgeEnabled(config) {
+    return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceNumericBadge);
+}
+
 export function isDiceInvalidValue(value) {
     const lowered = String(value ?? '').trim().toLowerCase();
     if (!lowered) return false;
@@ -212,10 +216,12 @@ export function lookupCharacterRef(charRefIndex, name, selfContext = null) {
     return hit;
 }
 
-export function getDiceBadgeStyle(text) {
+export function getDiceBadgeStyle(text, numericBadgeEnabled = false) {
     const str = String(text ?? '').trim();
     if (!str) return '';
-    if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) return 'acu-badge-green';
+    if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
+        return numericBadgeEnabled ? 'acu-badge-green' : '';
+    }
     if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
     if (STATUS_BADGE_VALUES.has(str)) return 'acu-badge-neutral';
     return '';
@@ -439,6 +445,7 @@ export function renderDiceCellContent({
 }) {
     const diceCompat = isDiceDisplayCompatEnabled(config);
     const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
+    const numericBadgeOn = isDiceNumericBadgeEnabled(config);
     const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
     const headerName = formatDisplayHeader(rawHeader, diceCompat);
     const rawText = normalizeCellValue(cell).trim();
@@ -465,7 +472,7 @@ export function renderDiceCellContent({
 
     const isIdentity = isIdentityHeader(rawHeader) || isIdentityHeader(headerName);
     if (isIdentity) {
-        const badgeStyle = getDiceBadgeStyle(displayStr);
+        const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
         const safe = escapeHtml(displayStr);
         return {
             headerName,
@@ -575,7 +582,7 @@ export function renderDiceCellContent({
         if (parts.length > 1 && parts.every(p => p.length <= 6)) {
             const tagsHtml = parts.map(part => {
                 const refHit = lookupCharacterRef(activeCharRefIndex, part, selfContext);
-                const subStyle = getDiceBadgeStyle(part) || 'acu-badge-neutral';
+                const subStyle = getDiceBadgeStyle(part, numericBadgeOn) || 'acu-badge-neutral';
                 return renderCharacterChipHtml(part, refHit, subStyle, false);
             }).join('');
             return {
@@ -597,27 +604,29 @@ export function renderDiceCellContent({
         }
     }
 
-    // 5. 骰子/MVU 复合数值格式（如 "85,[0,100] 信赖" / "80/100,轻伤"）
-    const numericCompound = parseNumericCompoundValue(displayStr);
-    if (numericCompound) {
-        const parts = [`<span class="acu-badge acu-badge-green">${escapeHtml(numericCompound.value)}</span>`];
-        if (numericCompound.range) {
-            parts.push(`<span class="acu-num-range">${escapeHtml(numericCompound.range)}</span>`);
+    // 5. 骰子/MVU 复合数值格式（仅开启进阶子选项「数值绿色徽章」时启用徽章美化，默认保持纯文本）
+    if (numericBadgeOn) {
+        const numericCompound = parseNumericCompoundValue(displayStr);
+        if (numericCompound) {
+            const parts = [`<span class="acu-badge acu-badge-green">${escapeHtml(numericCompound.value)}</span>`];
+            if (numericCompound.range) {
+                parts.push(`<span class="acu-num-range">${escapeHtml(numericCompound.range)}</span>`);
+            }
+            if (numericCompound.desc) {
+                parts.push(`<span class="acu-num-desc">${escapeHtml(numericCompound.desc)}</span>`);
+            }
+            return {
+                headerName,
+                contentHtml: `<span class="acu-num-compound">${parts.join('')}</span>`,
+                hideLabel: false,
+                shouldRender: true,
+                isRichBlock: false,
+            };
         }
-        if (numericCompound.desc) {
-            parts.push(`<span class="acu-num-desc">${escapeHtml(numericCompound.desc)}</span>`);
-        }
-        return {
-            headerName,
-            contentHtml: `<span class="acu-num-compound">${parts.join('')}</span>`,
-            hideLabel: false,
-            shouldRender: true,
-            isRichBlock: false,
-        };
     }
 
-    // 6. 普通短文本 / 数值 / 状态小徽章
-    const badgeStyle = getDiceBadgeStyle(displayStr);
+    // 6. 普通短文本 / 状态小徽章（纯数值默认按普通文本显示，开启「数值绿色徽章」后切为绿色徽章）
+    const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
     const safeText = escapeHtml(displayStr);
     return {
         headerName,

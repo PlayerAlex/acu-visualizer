@@ -121,6 +121,7 @@
         diceNavAligned: false,
         diceDisplayCompat: true,
         diceCharPreview: false,
+        diceNumericBadge: false,
         dbTheme: 'sync',
         syncDbPopup: true,
     };
@@ -2374,6 +2375,10 @@
         return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceCharPreview);
     }
 
+    function isDiceNumericBadgeEnabled(config) {
+        return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceNumericBadge);
+    }
+
     function isDiceInvalidValue(value) {
         const lowered = String(value ?? '').trim().toLowerCase();
         if (!lowered) return false;
@@ -2532,10 +2537,12 @@
         return hit;
     }
 
-    function getDiceBadgeStyle(text) {
+    function getDiceBadgeStyle(text, numericBadgeEnabled = false) {
         const str = String(text ?? '').trim();
         if (!str) return '';
-        if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) return 'acu-badge-green';
+        if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
+            return numericBadgeEnabled ? 'acu-badge-green' : '';
+        }
         if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
         if (STATUS_BADGE_VALUES.has(str)) return 'acu-badge-neutral';
         return '';
@@ -2759,6 +2766,7 @@
     }) {
         const diceCompat = isDiceDisplayCompatEnabled(config);
         const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
+        const numericBadgeOn = isDiceNumericBadgeEnabled(config);
         const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
         const headerName = formatDisplayHeader(rawHeader, diceCompat);
         const rawText = normalizeCellValue(cell).trim();
@@ -2785,7 +2793,7 @@
 
         const isIdentity = isIdentityHeader(rawHeader) || isIdentityHeader(headerName);
         if (isIdentity) {
-            const badgeStyle = getDiceBadgeStyle(displayStr);
+            const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
             const safe = escapeHtml(displayStr);
             return {
                 headerName,
@@ -2895,7 +2903,7 @@
             if (parts.length > 1 && parts.every(p => p.length <= 6)) {
                 const tagsHtml = parts.map(part => {
                     const refHit = lookupCharacterRef(activeCharRefIndex, part, selfContext);
-                    const subStyle = getDiceBadgeStyle(part) || 'acu-badge-neutral';
+                    const subStyle = getDiceBadgeStyle(part, numericBadgeOn) || 'acu-badge-neutral';
                     return renderCharacterChipHtml(part, refHit, subStyle, false);
                 }).join('');
                 return {
@@ -2917,27 +2925,29 @@
             }
         }
 
-        // 5. 骰子/MVU 复合数值格式（如 "85,[0,100] 信赖" / "80/100,轻伤"）
-        const numericCompound = parseNumericCompoundValue(displayStr);
-        if (numericCompound) {
-            const parts = [`<span class="acu-badge acu-badge-green">${escapeHtml(numericCompound.value)}</span>`];
-            if (numericCompound.range) {
-                parts.push(`<span class="acu-num-range">${escapeHtml(numericCompound.range)}</span>`);
+        // 5. 骰子/MVU 复合数值格式（仅开启进阶子选项「数值绿色徽章」时启用徽章美化，默认保持纯文本）
+        if (numericBadgeOn) {
+            const numericCompound = parseNumericCompoundValue(displayStr);
+            if (numericCompound) {
+                const parts = [`<span class="acu-badge acu-badge-green">${escapeHtml(numericCompound.value)}</span>`];
+                if (numericCompound.range) {
+                    parts.push(`<span class="acu-num-range">${escapeHtml(numericCompound.range)}</span>`);
+                }
+                if (numericCompound.desc) {
+                    parts.push(`<span class="acu-num-desc">${escapeHtml(numericCompound.desc)}</span>`);
+                }
+                return {
+                    headerName,
+                    contentHtml: `<span class="acu-num-compound">${parts.join('')}</span>`,
+                    hideLabel: false,
+                    shouldRender: true,
+                    isRichBlock: false,
+                };
             }
-            if (numericCompound.desc) {
-                parts.push(`<span class="acu-num-desc">${escapeHtml(numericCompound.desc)}</span>`);
-            }
-            return {
-                headerName,
-                contentHtml: `<span class="acu-num-compound">${parts.join('')}</span>`,
-                hideLabel: false,
-                shouldRender: true,
-                isRichBlock: false,
-            };
         }
 
-        // 6. 普通短文本 / 数值 / 状态小徽章
-        const badgeStyle = getDiceBadgeStyle(displayStr);
+        // 6. 普通短文本 / 状态小徽章（纯数值默认按普通文本显示，开启「数值绿色徽章」后切为绿色徽章）
+        const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
         const safeText = escapeHtml(displayStr);
         return {
             headerName,
@@ -2948,7 +2958,7 @@
         };
     }
 
-    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, renderDiceCellContent });
+    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, renderDiceCellContent });
   },
   './specialize.js': function (exports, __require) {
     /**
@@ -9131,6 +9141,10 @@
                                     <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
                                     ${renderSegmented('cfg-dice-char-preview', '关联角色点击预览', enableDisableOpts, config.diceCharPreview ? 'enabled' : 'disabled')}
                                 </div>
+                                <div class="acu-setting-row acu-setting-dependent-row" id="row-dice-numeric-badge" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
+                                    <div class="acu-setting-info"><span class="acu-setting-label">数值绿色徽章</span></div>
+                                    ${renderSegmented('cfg-dice-numeric-badge', '数值绿色徽章', enableDisableOpts, config.diceNumericBadge ? 'enabled' : 'disabled')}
+                                </div>
                                 <div class="acu-setting-row">
                                     <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端导航</span></div>
                                     ${renderSegmented('cfg-actions-bottom-right', '兼容骰子前端导航', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
@@ -9537,13 +9551,14 @@
                 if (onRender) onRender(false);
             });
 
-        // 兼容选项（兼容骰子前端显示 + 关联角色点击预览；兼容骰子前端导航 + 紧凑/对齐排布）
+        // 兼容选项（兼容骰子前端显示 + 关联角色点击预览 / 数值绿色徽章；兼容骰子前端导航 + 紧凑/对齐排布）
         bindSegmented('cfg-dice-compat', val => {
             const enabled = val === 'enabled';
-            $dialog.find('#row-dice-char-preview').prop('hidden', !enabled);
+            $dialog.find('#row-dice-char-preview, #row-dice-numeric-badge').prop('hidden', !enabled);
             updateCfg({ diceDisplayCompat: enabled }, true);
         });
         bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
+        bindSegmented('cfg-dice-numeric-badge', val => updateCfg({ diceNumericBadge: val === 'enabled' }, true));
         bindSegmented('cfg-actions-bottom-right', val => {
             const enabled = val === 'enabled';
             $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);
