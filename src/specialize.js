@@ -17,7 +17,7 @@ import {
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
 } from './diceCompat.js';
-import { isRowFavorited } from './favorites.js';
+import { isRowBookmarked } from './favorites.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
 import {
     clamp,
@@ -836,15 +836,15 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
 }
 
 function renderBookmarkButton(table, row, titleText) {
-    const isFav = isRowFavorited(table.name, row.rowId);
+    const isBookmarked = isRowBookmarked(table.name, row.rowId);
     return `
-        <button type="button" class="acu-bookmark-btn ${isFav ? 'bookmarked' : ''}"
+        <button type="button" class="acu-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}"
                 data-sheet-key="${escapeAttr(table.key)}"
                 data-tname="${escapeAttr(table.name)}"
                 data-rowid="${escapeAttr(row.rowId)}"
                 data-title="${escapeAttr(titleText || '未命名')}"
-                title="${isFav ? '取消书签' : '添加书签'}">
-            <i class="fa-${isFav ? 'solid' : 'regular'} fa-bookmark"></i>
+                title="${isBookmarked ? '取消书签置顶' : '添加书签（置顶到最前）'}">
+            <i class="fa-${isBookmarked ? 'solid' : 'regular'} fa-bookmark"></i>
         </button>
     `;
 }

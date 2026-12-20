@@ -209,7 +209,7 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null, op
     }).join('');
 
     const isFav = isRowFavorited(table.name, row.rowId);
-    const favBtnHtml = `<button type="button" class="acu-card-preview-btn acu-bookmark-btn ${isFav ? 'bookmarked' : ''}" id="qv-bookmark" title="${isFav ? '取消书签' : '添加书签'}"><i class="fa-${isFav ? 'solid' : 'regular'} fa-bookmark"></i></button>`;
+    const favBtnHtml = `<button type="button" class="acu-card-preview-btn acu-fav-star-btn ${isFav ? 'bookmarked' : ''}" id="qv-bookmark" title="${isFav ? '取消收藏' : '收藏此行'}"><i class="fa-${isFav ? 'solid' : 'regular'} fa-star"></i></button>`;
     const backBtnHtml = history.length > 0
         ? '<button type="button" class="acu-card-preview-btn" id="qv-back" title="返回上一张卡片"><i class="fa-solid fa-arrow-left"></i></button>'
         : '';
@@ -255,10 +255,10 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null, op
         });
         $(this)
             .toggleClass('bookmarked', res.favorited)
-            .attr('title', res.favorited ? '取消书签' : '添加书签')
+            .attr('title', res.favorited ? '取消收藏' : '收藏此行')
             .find('i')
-            .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-bookmark`);
-        showToast('info', res.favorited ? '已加入收藏夹' : '已取消书签');
+            .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-star`);
+        showToast('info', res.favorited ? '已加入收藏夹' : '已取消收藏');
         if (onFavoriteChanged) onFavoriteChanged();
     });
     $overlay.find('#qv-back').on('click', () => {
@@ -520,6 +520,10 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
     const api = getDB();
     const supportsLockApi = Boolean(api && typeof api.toggleTableRowLock === 'function');
 
+    const isFav = isRowFavorited(table.name, row.rowId);
+    const titleCol = table.visibleColIndices?.[0] || 1;
+    const rowTitle = normalizeCellValue(row.cells?.[titleCol]).trim() || table.name;
+    const rawCellText = normalizeCellValue(row.cells?.[colIdx]);
     const $backdrop = $('<div class="acu-menu-backdrop"></div>');
     const $menu = $(`
         <div class="acu-cell-menu ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
@@ -530,21 +534,27 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
                 <i class="fa-solid fa-edit"></i><span>${rowLocked ? '整行已锁定' : '整体编辑'}</span>
             </div>
             <div class="acu-cell-menu-item" id="acu-fe-act-insert">
-                <i class="fa-solid fa-plus"></i><span>新增一行</span>
+                <i class="fa-solid fa-plus"></i><span>在表尾新增行</span>
+            </div>
+            <div class="acu-cell-menu-item" id="acu-fe-act-copy">
+                <i class="fa-solid fa-copy"></i><span>复制内容</span>
+            </div>
+            <div class="acu-cell-menu-item" id="acu-fe-act-favorite">
+                <i class="fa-${isFav ? 'solid' : 'regular'} fa-star" ${isFav ? 'style="color:var(--acu-warning-text, #ffa726);"' : ''}></i><span>${isFav ? '取消收藏' : '收藏此行'}</span>
             </div>
             ${supportsLockApi ? `
                 <div class="acu-cell-menu-sep"></div>
                 <div class="acu-cell-menu-item" id="acu-fe-act-lock-cell">
-                    <i class="fa-solid ${cellLocked ? 'fa-unlock' : 'fa-lock'}"></i><span>${cellLocked ? '解锁此格' : '锁定此格'}</span>
+                    <i class="fa-solid ${cellLocked ? 'fa-unlock' : 'fa-lock'}"></i><span>${cellLocked ? '解锁此单元格' : '锁定此单元格'}</span>
                 </div>
                 <div class="acu-cell-menu-item" id="acu-fe-act-lock-row">
-                    <i class="fa-solid ${rowLocked ? 'fa-unlock-keyhole' : 'fa-shield-halved'}"></i><span>${rowLocked ? '解锁整行' : '锁定整行'}</span>
+                    <i class="fa-solid ${rowLocked ? 'fa-unlock-keyhole' : 'fa-lock'}"></i><span>${rowLocked ? '解锁整行' : '锁定整行'}</span>
                 </div>
             ` : ''}
             <div class="acu-cell-menu-sep"></div>
             ${isPendingDelete
                 ? '<div class="acu-cell-menu-item" id="acu-fe-act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
-                : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '标记删除整行'}</span></div>`
+                : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '删除整行'}</span></div>`
             }
             <div class="acu-cell-menu-item is-muted" id="acu-fe-act-close">
                 <i class="fa-solid fa-times"></i><span>关闭菜单</span>
@@ -616,6 +626,51 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
                 await actions.insertNewRow(table, dataObj);
             },
         });
+    });
+
+    $menu.find('#acu-fe-act-copy').on('click', async () => {
+        closeAll();
+        const textToCopy = rawCellText;
+        let copied = false;
+        try {
+            if (hostWin?.navigator?.clipboard?.writeText) {
+                await hostWin.navigator.clipboard.writeText(textToCopy);
+                copied = true;
+            }
+        } catch {
+            // fallback below
+        }
+        if (!copied) {
+            try {
+                const doc = getHostDocument();
+                if (doc && doc.body) {
+                    const ta = doc.createElement('textarea');
+                    ta.value = textToCopy;
+                    ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+                    doc.body.appendChild(ta);
+                    ta.select();
+                    copied = Boolean(doc.execCommand && doc.execCommand('copy'));
+                    ta.remove();
+                }
+            } catch {
+                // ignore
+            }
+        }
+        showToast(copied ? 'success' : 'info', copied ? '已复制内容' : '复制失败，请手动复制');
+    });
+
+    $menu.find('#acu-fe-act-favorite').on('click', () => {
+        closeAll();
+        const res = toggleFavoriteRow({
+            sheetKey: table.key,
+            tableName: table.name,
+            rowId: row.rowId,
+            title: rowTitle,
+        });
+        showToast('info', res.favorited ? `已加入收藏夹「${rowTitle}」` : `已取消收藏「${rowTitle}」`);
+        if (actions && typeof actions.onFavoriteChanged === 'function') {
+            actions.onFavoriteChanged();
+        }
     });
 
     $menu.find('#acu-fe-act-lock-cell').on('click', () => {

@@ -602,12 +602,13 @@ export function buildDatabaseThemeCss(config, extraBubbleSelectors = [], extraDo
         ...(Array.isArray(extraDotSelectors) ? extraDotSelectors.map(s => `html body ${s}`) : []),
     ];
     const bubbleSurface = isDark ? computeDarkBubbleSurface(v2Bg1, '#2b3036') : v2Bg1;
-    const darkBubblePolishCss = isDark && config.syncDbPopup !== false
+    const bubblePreStyleCss = config.syncDbPopup !== false
         ? `
-        /* 消除外层气泡顶边白条与浅色模式下遗留的顶部发灰渐变雾感，统一为通透干净的微抬升哑光卡片 */
+        /* 提前接管外层通知气泡底板/文字/边框色，消除刚进入酒馆时数据库默认样式闪一下的现象 */
         ${bubbleOuterSelectors.join(',\n        ')} {
             background: ${bubbleSurface} !important;
             background-image: none !important;
+            color: ${t.textMain} !important;
             border-color: ${v2Border2} !important;
             box-shadow: 0 10px 28px ${t.shadow} !important;
         }
@@ -646,7 +647,7 @@ export function buildDatabaseThemeCss(config, extraBubbleSelectors = [], extraDo
             --acu-radius-sm: ${radiusSm} !important;
             --acu-shadow: 0 14px 36px ${t.shadow} !important;
         }
-${darkBubblePolishCss}
+${bubblePreStyleCss}
 
         /* 兼容旧版数据库弹窗 (.auto-card-updater-popup / .acu-window) */
         .acu-window {
@@ -877,7 +878,8 @@ export function applyConfigStyles(config) {
         if ($wrapper.length) {
             $wrapper
                 .removeClass('acu-layout-vertical acu-layout-horizontal')
-                .addClass(`acu-layout-${config.layout || 'horizontal'}`);
+                .addClass(`acu-layout-${config.layout || 'horizontal'}`)
+                .toggleClass('acu-hide-horizontal-scrollbar', config.showHorizontalScrollbar === false);
             $wrapper.find('.acu-data-display')
                 .removeClass('acu-layout-vertical acu-layout-horizontal')
                 .addClass(`acu-layout-${config.layout || 'horizontal'}`);
@@ -1738,12 +1740,18 @@ export function buildMainStylesText() {
             border: 1px solid var(--acu-border) !important;
             border-radius: 8px !important;
             height: auto;
-            max-height: min(62vh, calc(100dvh - 255px));
-            overflow: hidden;
+            max-height: min(62vh, calc(var(--acu-panel-avail-h, calc(100dvh - 190px)) - 92px));
+            overflow-y: auto;
+            overflow-x: hidden;
+            overscroll-behavior-y: contain;
             display: flex !important;
             flex-direction: column !important;
             position: relative !important;
             transition: border-color var(--acu-motion-fast) var(--acu-ease-standard), box-shadow var(--acu-motion-fast) var(--acu-ease-standard), transform var(--acu-motion-fast) var(--acu-ease-standard);
+        }
+        .acu-preview-overlay${R} .acu-data-card {
+            max-height: 82dvh !important;
+            overflow: hidden !important;
         }
         .acu-wrapper${R} .acu-layout-vertical .acu-data-card {
             max-height: none !important;
@@ -1835,8 +1843,16 @@ export function buildMainStylesText() {
             opacity: 0.9;
         }
 
-        /* 卡片内容区：List（单列）与 Grid（双列）；保持隐藏纵向滚动条，保留平滑滚轮与触摸滚动 */
-        .acu-wrapper${R} .acu-card-body,
+        /* 卡片内容区：面板卡片整体随标题平滑滚动，预览弹窗保持关闭顶栏常驻 */
+        .acu-wrapper${R} .acu-card-body {
+            padding: 6px 12px 10px !important;
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 0 !important;
+            font-size: var(--acu-font-size, 13px) !important;
+            flex: 0 0 auto !important;
+            overflow: visible !important;
+        }
         .acu-preview-overlay${R} .acu-card-body {
             padding: 6px 12px 10px !important;
             display: flex !important;
@@ -2269,8 +2285,23 @@ export function buildMainStylesText() {
         ${R} .acu-dash-grid,
         ${R} .acu-dash-bento-grid {
             display: block !important;
-            column-width: 300px;
             column-gap: 10px !important;
+        }
+        ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
+            column-count: auto;
+            column-width: 280px;
+        }
+        ${R} .acu-dash-bento-grid.acu-dash-cols-1 {
+            column-count: 1 !important;
+            column-width: auto !important;
+        }
+        ${R} .acu-dash-bento-grid.acu-dash-cols-2 {
+            column-count: 2 !important;
+            column-width: auto !important;
+        }
+        ${R} .acu-dash-bento-grid.acu-dash-cols-3 {
+            column-count: 3 !important;
+            column-width: auto !important;
         }
         ${R} .acu-dash-col {
             display: flex !important;
@@ -2661,7 +2692,7 @@ export function buildMainStylesText() {
             color: var(--acu-text-main);
             text-align: left;
             word-break: break-word;
-            font-size: 12.5px;
+            font-size: calc(var(--acu-font-size, 13px) - 0.5px);
             line-height: 1.45;
         }
         ${R} .acu-dash-kv-val.acu-dash-kv-rich {
@@ -2685,7 +2716,7 @@ export function buildMainStylesText() {
             border: 1px solid var(--acu-border);
             border-radius: 6px;
             color: var(--acu-text-main);
-            font-size: 12px;
+            font-size: calc(var(--acu-font-size, 13px) - 1px);
             font-weight: 500;
             line-height: 1.3;
             min-width: 0;
@@ -5330,7 +5361,20 @@ export function buildMainStylesText() {
             min-height: 72px !important;
         }
 
-        /* 表格特化高级自定义样式（排列、圆角、密度、顶栏装饰、进度条、流式胶囊、字段高亮） */
+        /* 表格特化高级自定义样式（高于 .acu-wrapper .acu-card-grid 权重，确保通栏/网格/横滑/紧凑/舒展/胶囊流 100% 生效） */
+        .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-scroll,
+        .acu-wrapper${R} .acu-layout-vertical .acu-card-grid.acu-spec-arrange-scroll,
+        ${R} .acu-spec-arrange-scroll {
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            overflow-x: auto !important;
+            gap: 12px !important;
+            align-items: flex-start !important;
+            width: 100% !important;
+        }
+        .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-full,
+        .acu-wrapper${R} .acu-layout-vertical .acu-card-grid.acu-spec-arrange-full,
         ${R} .acu-spec-arrange-full {
             display: flex !important;
             flex-direction: column !important;
@@ -5338,12 +5382,15 @@ export function buildMainStylesText() {
             gap: 10px !important;
             width: 100% !important;
         }
+        .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-full > .acu-data-card,
         ${R} .acu-spec-arrange-full > .acu-data-card {
             flex: 0 0 auto !important;
             width: 100% !important;
             max-width: 100% !important;
             max-height: none !important;
         }
+        .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-grid,
+        .acu-wrapper${R} .acu-layout-vertical .acu-card-grid.acu-spec-arrange-grid,
         ${R} .acu-spec-arrange-grid {
             display: grid !important;
             grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--acu-card-width, 260px)), 1fr)) !important;
@@ -5351,23 +5398,32 @@ export function buildMainStylesText() {
             width: 100% !important;
             align-items: start !important;
         }
+        .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-grid > .acu-data-card,
         ${R} .acu-spec-arrange-grid > .acu-data-card {
             width: 100% !important;
             flex: none !important;
         }
+        .acu-wrapper${R} [class*="acu-spec-density-"] .acu-data-card,
         ${R} [class*="acu-spec-density-"] .acu-data-card {
             border-radius: var(--acu-spec-radius, 8px) !important;
-            overflow: hidden;
         }
-        ${R} .acu-spec-density-compact .acu-card-header { padding: 6px 9px !important; }
-        ${R} .acu-spec-density-compact .acu-card-body { padding: 6px 9px !important; gap: 3px !important; }
-        ${R} .acu-spec-density-compact .acu-card-row { padding: 3px 0 !important; }
-        ${R} .acu-spec-density-spacious .acu-card-header { padding: 11px 14px !important; }
+        .acu-wrapper${R} .acu-spec-density-compact .acu-card-header,
+        ${R} .acu-spec-density-compact .acu-card-header { padding: 6px 9px !important; min-height: 34px !important; }
+        .acu-wrapper${R} .acu-spec-density-compact .acu-card-body,
+        ${R} .acu-spec-density-compact .acu-card-body { padding: 5px 9px !important; gap: 3px !important; }
+        .acu-wrapper${R} .acu-spec-density-compact .acu-card-body.view-list .acu-card-row,
+        ${R} .acu-spec-density-compact .acu-card-row { padding: 3px 2px !important; }
+        .acu-wrapper${R} .acu-spec-density-spacious .acu-card-header,
+        ${R} .acu-spec-density-spacious .acu-card-header { padding: 11px 14px !important; min-height: 44px !important; }
+        .acu-wrapper${R} .acu-spec-density-spacious .acu-card-body,
         ${R} .acu-spec-density-spacious .acu-card-body { padding: 12px 14px !important; gap: 8px !important; }
-        ${R} .acu-spec-density-spacious .acu-card-row { padding: 7px 0 !important; }
+        .acu-wrapper${R} .acu-spec-density-spacious .acu-card-body.view-list .acu-card-row,
+        ${R} .acu-spec-density-spacious .acu-card-row { padding: 10px 4px !important; }
+        .acu-wrapper${R} .acu-spec-hdr-top-bar .acu-data-card,
         ${R} .acu-spec-hdr-top-bar .acu-data-card {
             border-top: 3px solid var(--acu-spec-accent, var(--acu-accent)) !important;
         }
+        .acu-wrapper${R} .acu-spec-hdr-tinted .acu-card-header,
         ${R} .acu-spec-hdr-tinted .acu-card-header {
             background: color-mix(in srgb, var(--acu-spec-accent, var(--acu-accent)) 14%, var(--acu-table-head)) !important;
         }
@@ -5414,8 +5470,10 @@ export function buildMainStylesText() {
             background: var(--acu-spec-accent, var(--acu-accent));
             transition: width 200ms var(--acu-ease-standard);
         }
+        .acu-wrapper${R} .acu-card-body.view-chips,
         ${R} .acu-card-body.view-chips {
             display: flex !important;
+            flex-direction: row !important;
             flex-wrap: wrap !important;
             gap: 6px !important;
             align-items: flex-start !important;
@@ -6198,8 +6256,7 @@ export function buildMainStylesText() {
                 padding: 4px !important;
                 font-size: max(11px, calc(var(--acu-nav-font-size, 13px) - 1px)) !important;
             }
-            ${R} .acu-dash-grid,
-            ${R} .acu-dash-bento-grid {
+            ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
                 column-count: 1 !important;
                 column-width: auto !important;
             }

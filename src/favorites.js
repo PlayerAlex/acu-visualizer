@@ -1,7 +1,7 @@
 /**
- * 收藏夹与自定义标签系统（通用、零模板写死）：
- * 1. 支持在任意表格卡片右上角一键收藏/取消收藏，自动关联实时表格数据（表内更新时收藏夹同步展示最新内容）
- * 2. 支持为每条收藏添加/移除自定义标签、按标签与搜索词实时筛选、全局重命名/删除标签
+ * 书签置顶 + 收藏夹与自定义标签系统（通用、零模板写死）：
+ * 1. 书签（fa-bookmark）：独立置顶系统，将选中条目置顶到所属表格最前面（跨端同步，不混入收藏夹）
+ * 2. 收藏夹（★ 收藏此行）：右键/点击单元格菜单收藏到独立收藏夹，支持实时数据同步与自定义标签筛选
  * 3. 与 clearLocalFrontendCache() 联动清理，全量 XSS 转义
  */
 
@@ -17,9 +17,64 @@ import { kvGetItem, kvSetItem } from './kvStore.js';
 import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
 
 let favStoreCache = null;
+let bookmarkSetCache = null;
 
 export function buildFavoriteKey(tableName, rowId) {
     return `${String(tableName || '').trim()}::${String(rowId ?? '').trim()}`;
+}
+
+function readBookmarkSet() {
+    if (bookmarkSetCache) return bookmarkSetCache;
+    let parsed = null;
+    try {
+        const raw = kvGetItem(STORAGE_KEYS.BOOKMARKS);
+        if (raw) parsed = JSON.parse(raw);
+    } catch {
+        parsed = null;
+    }
+    const list = Array.isArray(parsed)
+        ? parsed.map(k => String(k || '').trim()).filter(Boolean)
+        : [];
+    bookmarkSetCache = new Set(list);
+    return bookmarkSetCache;
+}
+
+function writeBookmarkSet(nextSet) {
+    bookmarkSetCache = nextSet;
+    try {
+        kvSetItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify([...nextSet]));
+    } catch (err) {
+        console.warn('[ACU-FE] 保存书签失败:', err);
+    }
+}
+
+export function clearBookmarksCacheForTests() {
+    bookmarkSetCache = null;
+}
+
+export function getBookmarkedKeys() {
+    return [...readBookmarkSet()];
+}
+
+export function isRowBookmarked(tableName, rowId) {
+    const key = buildFavoriteKey(tableName, rowId);
+    return readBookmarkSet().has(key);
+}
+
+export function toggleBookmarkRow(tableName, rowId) {
+    const tName = String(tableName || '').trim();
+    const rId = String(rowId ?? '').trim();
+    if (!tName || !rId) return { bookmarked: false };
+    const key = buildFavoriteKey(tName, rId);
+    const next = new Set(readBookmarkSet());
+    if (next.has(key)) {
+        next.delete(key);
+        writeBookmarkSet(next);
+        return { bookmarked: false, key };
+    }
+    next.add(key);
+    writeBookmarkSet(next);
+    return { bookmarked: true, key };
 }
 
 function readFavStore() {
@@ -300,8 +355,8 @@ export function renderFavoritesPanelHtml(
                                 <i class="fa-solid fa-arrow-up-right-from-square"></i>
                             </button>
                         ` : ''}
-                        <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-tname="${escapeAttr(fav.tableName)}" data-rowid="${escapeAttr(fav.rowId)}" title="取消书签">
-                            <i class="fa-solid fa-bookmark"></i>
+                        <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-tname="${escapeAttr(fav.tableName)}" data-rowid="${escapeAttr(fav.rowId)}" title="取消收藏">
+                            <i class="fa-solid fa-star"></i>
                         </button>
                     </div>
                     <div class="acu-card-body view-list ${table && row ? 'acu-dash-preview-trigger' : ''}" ${table && row ? `data-tname="${escapeAttr(fav.tableName)}" data-row="${row.dataRowIdx}"` : ''}>
@@ -318,8 +373,8 @@ export function renderFavoritesPanelHtml(
         }).join('')
         : `
             <div class="acu-empty-state">
-                <i class="fa-regular fa-bookmark"></i>
-                <span>${items.length === 0 ? '暂无收藏条目，点击任意表格卡片右上角的书签图标即可加入收藏夹' : '没有符合当前标签或搜索条件的收藏'}</span>
+                <i class="fa-regular fa-star"></i>
+                <span>${items.length === 0 ? '暂无收藏条目，点击表格卡片内容选择「收藏此行」即可加入收藏夹' : '没有符合当前标签或搜索条件的收藏'}</span>
             </div>
         `;
 

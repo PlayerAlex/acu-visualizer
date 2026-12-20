@@ -500,12 +500,9 @@ export function renderDiceCellContent({
         const hasValidPair = relations.some(rel => isStructuredRelationPair(rel, isNarrativeCol));
         if (relations.length > 0 && hasValidPair) {
             const relHtml = relations.map((rel, idx) => {
-                const refHit = lookupCharacterRef(activeCharRefIndex, rel.name, selfContext);
-                const nameHtml = renderCharacterChipHtml(rel.name, refHit, 'acu-badge-neutral', true);
+                const nameHtml = `<span class="acu-relation-name">${escapeHtml(rel.name)}</span>`;
                 const relBadge = rel.relation
-                    ? (refHit
-                        ? `<button type="button" class="acu-relation-badge acu-char-ref-link" data-ref-table="${escapeAttr(refHit.tableName)}" data-ref-row="${refHit.dataRowIdx}" data-ref-col="${refHit.titleColIdx}" title="点击查看「${escapeAttr(refHit.displayName)}」档案">${escapeHtml(rel.relation)}</button>`
-                        : `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`)
+                    ? `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`
                     : '';
                 const dividerCls = idx < relations.length - 1 ? 'acu-relation-divider' : '';
                 return `<div class="acu-relation-item ${dividerCls}">${nameHtml}${relBadge}</div>`;
@@ -589,9 +586,8 @@ export function renderDiceCellContent({
             .filter(s => s && !isDiceInvalidValue(s));
         if (parts.length > 1 && parts.every(p => p.length <= 6)) {
             const tagsHtml = parts.map(part => {
-                const refHit = lookupCharacterRef(activeCharRefIndex, part, selfContext);
                 const subStyle = getDiceBadgeStyle(part, numericBadgeOn) || 'acu-badge-neutral';
-                return renderCharacterChipHtml(part, refHit, subStyle, false);
+                return `<span class="acu-badge ${subStyle}">${escapeHtml(part)}</span>`;
             }).join('');
             return {
                 headerName,

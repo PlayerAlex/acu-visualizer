@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.84 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.85 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.84';
+    const SCRIPT_VERSION = '14.85';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -39,6 +39,8 @@
         ICON_PRESETS: 'acu_fe_icon_presets_v1',
         REGEX_PRESETS: 'acu_fe_regex_presets_v1',
         FAVORITES: 'acu_fe_favorites_v1',
+        BOOKMARKS: 'acu_fe_bookmarks_v1',
+        REVIEW_SNAPSHOT: 'acu_fe_review_snapshot_v1',
         CONFIG_PROFILES: 'acu_fe_config_profiles_v1',
         CUSTOM_THEMES: 'acu_fe_custom_themes_v1',
     };
@@ -1589,6 +1591,7 @@
         STORAGE_KEYS.ICON_PRESETS,
         STORAGE_KEYS.REGEX_PRESETS,
         STORAGE_KEYS.FAVORITES,
+        STORAGE_KEYS.BOOKMARKS,
         STORAGE_KEYS.CONFIG_PROFILES,
     ]);
 
@@ -3021,22 +3024,72 @@
     }
 
     /**
-     * 内存级作用域快照：按 (chatId, characterId, groupId, isolationKey) 隔离
+     * 持久化 + 内存级作用域审核基线快照：按 (chatId, characterId, groupId, isolationKey) 隔离
+     * - 写入本机 localStorage（绝不膨胀酒馆 settings.json），刷新页面或脚本重载后审核差异依然完整保留
      */
+    const MAX_PERSISTED_SNAPSHOT_BYTES = 1800000;
+
+    function readPersistedSnapshotMap() {
+        try {
+            const raw = kvGetItem(STORAGE_KEYS.REVIEW_SNAPSHOT);
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch {
+            return {};
+        }
+    }
+
+    function persistSnapshotEntry(contextKey, clonedData) {
+        if (!contextKey || !clonedData) return;
+        try {
+            const store = readPersistedSnapshotMap();
+            delete store[contextKey];
+            store[contextKey] = clonedData;
+            const keys = Object.keys(store);
+            while (keys.length > 3) {
+                const oldest = keys.shift();
+                if (oldest) delete store[oldest];
+            }
+            let serialized = JSON.stringify(store);
+            if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) {
+                // 仅保留当前聊天的快照，避免超出 localStorage 配额
+                const single = { [contextKey]: clonedData };
+                serialized = JSON.stringify(single);
+                if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) return;
+            }
+            kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, serialized);
+        } catch {
+            // localStorage 配额不足时仍保留内存快照
+        }
+    }
+
     function loadContextSnapshot(contextKey) {
-        return snapshotByContext.get(contextKey) || null;
+        if (!contextKey) return null;
+        if (snapshotByContext.has(contextKey)) {
+            return snapshotByContext.get(contextKey) || null;
+        }
+        const persisted = readPersistedSnapshotMap();
+        const hit = persisted && persisted[contextKey];
+        if (hit && typeof hit === 'object') {
+            snapshotByContext.set(contextKey, hit);
+            return hit;
+        }
+        return null;
     }
 
     function saveContextSnapshot(contextKey, rawTableData) {
         if (!contextKey || !rawTableData) return;
+        const cloned = deepClone(rawTableData);
         if (snapshotByContext.has(contextKey)) {
             snapshotByContext.delete(contextKey);
         }
-        snapshotByContext.set(contextKey, deepClone(rawTableData));
+        snapshotByContext.set(contextKey, cloned);
         while (snapshotByContext.size > MAX_SNAPSHOT_CONTEXTS) {
             const oldestKey = snapshotByContext.keys().next().value;
             snapshotByContext.delete(oldestKey);
         }
+        persistSnapshotEntry(contextKey, cloned);
     }
 
     /**
@@ -4073,12 +4126,9 @@
             const hasValidPair = relations.some(rel => isStructuredRelationPair(rel, isNarrativeCol));
             if (relations.length > 0 && hasValidPair) {
                 const relHtml = relations.map((rel, idx) => {
-                    const refHit = lookupCharacterRef(activeCharRefIndex, rel.name, selfContext);
-                    const nameHtml = renderCharacterChipHtml(rel.name, refHit, 'acu-badge-neutral', true);
+                    const nameHtml = `<span class="acu-relation-name">${escapeHtml(rel.name)}</span>`;
                     const relBadge = rel.relation
-                        ? (refHit
-                            ? `<button type="button" class="acu-relation-badge acu-char-ref-link" data-ref-table="${escapeAttr(refHit.tableName)}" data-ref-row="${refHit.dataRowIdx}" data-ref-col="${refHit.titleColIdx}" title="点击查看「${escapeAttr(refHit.displayName)}」档案">${escapeHtml(rel.relation)}</button>`
-                            : `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`)
+                        ? `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`
                         : '';
                     const dividerCls = idx < relations.length - 1 ? 'acu-relation-divider' : '';
                     return `<div class="acu-relation-item ${dividerCls}">${nameHtml}${relBadge}</div>`;
@@ -4162,9 +4212,8 @@
                 .filter(s => s && !isDiceInvalidValue(s));
             if (parts.length > 1 && parts.every(p => p.length <= 6)) {
                 const tagsHtml = parts.map(part => {
-                    const refHit = lookupCharacterRef(activeCharRefIndex, part, selfContext);
                     const subStyle = getDiceBadgeStyle(part, numericBadgeOn) || 'acu-badge-neutral';
-                    return renderCharacterChipHtml(part, refHit, subStyle, false);
+                    return `<span class="acu-badge ${subStyle}">${escapeHtml(part)}</span>`;
                 }).join('');
                 return {
                     headerName,
@@ -4775,9 +4824,9 @@
   },
   './favorites.js': function (exports, __require) {
     /**
-     * 收藏夹与自定义标签系统（通用、零模板写死）：
-     * 1. 支持在任意表格卡片右上角一键收藏/取消收藏，自动关联实时表格数据（表内更新时收藏夹同步展示最新内容）
-     * 2. 支持为每条收藏添加/移除自定义标签、按标签与搜索词实时筛选、全局重命名/删除标签
+     * 书签置顶 + 收藏夹与自定义标签系统（通用、零模板写死）：
+     * 1. 书签（fa-bookmark）：独立置顶系统，将选中条目置顶到所属表格最前面（跨端同步，不混入收藏夹）
+     * 2. 收藏夹（★ 收藏此行）：右键/点击单元格菜单收藏到独立收藏夹，支持实时数据同步与自定义标签筛选
      * 3. 与 clearLocalFrontendCache() 联动清理，全量 XSS 转义
      */
 
@@ -4788,9 +4837,64 @@
     const { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } = __require('./utils.js');
 
     let favStoreCache = null;
+    let bookmarkSetCache = null;
 
     function buildFavoriteKey(tableName, rowId) {
         return `${String(tableName || '').trim()}::${String(rowId ?? '').trim()}`;
+    }
+
+    function readBookmarkSet() {
+        if (bookmarkSetCache) return bookmarkSetCache;
+        let parsed = null;
+        try {
+            const raw = kvGetItem(STORAGE_KEYS.BOOKMARKS);
+            if (raw) parsed = JSON.parse(raw);
+        } catch {
+            parsed = null;
+        }
+        const list = Array.isArray(parsed)
+            ? parsed.map(k => String(k || '').trim()).filter(Boolean)
+            : [];
+        bookmarkSetCache = new Set(list);
+        return bookmarkSetCache;
+    }
+
+    function writeBookmarkSet(nextSet) {
+        bookmarkSetCache = nextSet;
+        try {
+            kvSetItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify([...nextSet]));
+        } catch (err) {
+            console.warn('[ACU-FE] 保存书签失败:', err);
+        }
+    }
+
+    function clearBookmarksCacheForTests() {
+        bookmarkSetCache = null;
+    }
+
+    function getBookmarkedKeys() {
+        return [...readBookmarkSet()];
+    }
+
+    function isRowBookmarked(tableName, rowId) {
+        const key = buildFavoriteKey(tableName, rowId);
+        return readBookmarkSet().has(key);
+    }
+
+    function toggleBookmarkRow(tableName, rowId) {
+        const tName = String(tableName || '').trim();
+        const rId = String(rowId ?? '').trim();
+        if (!tName || !rId) return { bookmarked: false };
+        const key = buildFavoriteKey(tName, rId);
+        const next = new Set(readBookmarkSet());
+        if (next.has(key)) {
+            next.delete(key);
+            writeBookmarkSet(next);
+            return { bookmarked: false, key };
+        }
+        next.add(key);
+        writeBookmarkSet(next);
+        return { bookmarked: true, key };
     }
 
     function readFavStore() {
@@ -5071,8 +5175,8 @@
                                     <i class="fa-solid fa-arrow-up-right-from-square"></i>
                                 </button>
                             ` : ''}
-                            <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-tname="${escapeAttr(fav.tableName)}" data-rowid="${escapeAttr(fav.rowId)}" title="取消书签">
-                                <i class="fa-solid fa-bookmark"></i>
+                            <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-tname="${escapeAttr(fav.tableName)}" data-rowid="${escapeAttr(fav.rowId)}" title="取消收藏">
+                                <i class="fa-solid fa-star"></i>
                             </button>
                         </div>
                         <div class="acu-card-body view-list ${table && row ? 'acu-dash-preview-trigger' : ''}" ${table && row ? `data-tname="${escapeAttr(fav.tableName)}" data-row="${row.dataRowIdx}"` : ''}>
@@ -5089,8 +5193,8 @@
             }).join('')
             : `
                 <div class="acu-empty-state">
-                    <i class="fa-regular fa-bookmark"></i>
-                    <span>${items.length === 0 ? '暂无收藏条目，点击任意表格卡片右上角的书签图标即可加入收藏夹' : '没有符合当前标签或搜索条件的收藏'}</span>
+                    <i class="fa-regular fa-star"></i>
+                    <span>${items.length === 0 ? '暂无收藏条目，点击表格卡片内容选择「收藏此行」即可加入收藏夹' : '没有符合当前标签或搜索条件的收藏'}</span>
                 </div>
             `;
 
@@ -5134,7 +5238,7 @@
         `;
     }
 
-    Object.assign(exports, { buildFavoriteKey, clearFavoritesCacheForTests, getAllFavorites, getAllFavoriteTags, isRowFavorited, toggleFavoriteRow, addTagToFavorite, removeTagFromFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, renameGlobalFavoriteTag, renderFavoritesPanelHtml });
+    Object.assign(exports, { buildFavoriteKey, clearBookmarksCacheForTests, getBookmarkedKeys, isRowBookmarked, toggleBookmarkRow, clearFavoritesCacheForTests, getAllFavorites, getAllFavoriteTags, isRowFavorited, toggleFavoriteRow, addTagToFavorite, removeTagFromFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, renameGlobalFavoriteTag, renderFavoritesPanelHtml });
   },
   './tableRegex.js': function (exports, __require) {
     /**
@@ -5697,7 +5801,7 @@
     const { SPECIALIZATION_DEFS } = __require('./constants.js');
     const { isCellLocked, isRowLocked } = __require('./data.js');
     const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
-    const { isRowFavorited } = __require('./favorites.js');
+    const { isRowBookmarked } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { clamp, escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, normalizeDisplayNewlines, } = __require('./utils.js');
 
@@ -6508,15 +6612,15 @@
     }
 
     function renderBookmarkButton(table, row, titleText) {
-        const isFav = isRowFavorited(table.name, row.rowId);
+        const isBookmarked = isRowBookmarked(table.name, row.rowId);
         return `
-            <button type="button" class="acu-bookmark-btn ${isFav ? 'bookmarked' : ''}"
+            <button type="button" class="acu-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}"
                     data-sheet-key="${escapeAttr(table.key)}"
                     data-tname="${escapeAttr(table.name)}"
                     data-rowid="${escapeAttr(row.rowId)}"
                     data-title="${escapeAttr(titleText || '未命名')}"
-                    title="${isFav ? '取消书签' : '添加书签'}">
-                <i class="fa-${isFav ? 'solid' : 'regular'} fa-bookmark"></i>
+                    title="${isBookmarked ? '取消书签置顶' : '添加书签（置顶到最前）'}">
+                <i class="fa-${isBookmarked ? 'solid' : 'regular'} fa-bookmark"></i>
             </button>
         `;
     }
@@ -7670,12 +7774,13 @@
             ...(Array.isArray(extraDotSelectors) ? extraDotSelectors.map(s => `html body ${s}`) : []),
         ];
         const bubbleSurface = isDark ? computeDarkBubbleSurface(v2Bg1, '#2b3036') : v2Bg1;
-        const darkBubblePolishCss = isDark && config.syncDbPopup !== false
+        const bubblePreStyleCss = config.syncDbPopup !== false
             ? `
-            /* 消除外层气泡顶边白条与浅色模式下遗留的顶部发灰渐变雾感，统一为通透干净的微抬升哑光卡片 */
+            /* 提前接管外层通知气泡底板/文字/边框色，消除刚进入酒馆时数据库默认样式闪一下的现象 */
             ${bubbleOuterSelectors.join(',\n        ')} {
                 background: ${bubbleSurface} !important;
                 background-image: none !important;
+                color: ${t.textMain} !important;
                 border-color: ${v2Border2} !important;
                 box-shadow: 0 10px 28px ${t.shadow} !important;
             }
@@ -7714,7 +7819,7 @@
                 --acu-radius-sm: ${radiusSm} !important;
                 --acu-shadow: 0 14px 36px ${t.shadow} !important;
             }
-    ${darkBubblePolishCss}
+    ${bubblePreStyleCss}
 
             /* 兼容旧版数据库弹窗 (.auto-card-updater-popup / .acu-window) */
             .acu-window {
@@ -7945,7 +8050,8 @@
             if ($wrapper.length) {
                 $wrapper
                     .removeClass('acu-layout-vertical acu-layout-horizontal')
-                    .addClass(`acu-layout-${config.layout || 'horizontal'}`);
+                    .addClass(`acu-layout-${config.layout || 'horizontal'}`)
+                    .toggleClass('acu-hide-horizontal-scrollbar', config.showHorizontalScrollbar === false);
                 $wrapper.find('.acu-data-display')
                     .removeClass('acu-layout-vertical acu-layout-horizontal')
                     .addClass(`acu-layout-${config.layout || 'horizontal'}`);
@@ -8806,12 +8912,18 @@
                 border: 1px solid var(--acu-border) !important;
                 border-radius: 8px !important;
                 height: auto;
-                max-height: min(62vh, calc(100dvh - 255px));
-                overflow: hidden;
+                max-height: min(62vh, calc(var(--acu-panel-avail-h, calc(100dvh - 190px)) - 92px));
+                overflow-y: auto;
+                overflow-x: hidden;
+                overscroll-behavior-y: contain;
                 display: flex !important;
                 flex-direction: column !important;
                 position: relative !important;
                 transition: border-color var(--acu-motion-fast) var(--acu-ease-standard), box-shadow var(--acu-motion-fast) var(--acu-ease-standard), transform var(--acu-motion-fast) var(--acu-ease-standard);
+            }
+            .acu-preview-overlay${R} .acu-data-card {
+                max-height: 82dvh !important;
+                overflow: hidden !important;
             }
             .acu-wrapper${R} .acu-layout-vertical .acu-data-card {
                 max-height: none !important;
@@ -8903,8 +9015,16 @@
                 opacity: 0.9;
             }
 
-            /* 卡片内容区：List（单列）与 Grid（双列）；保持隐藏纵向滚动条，保留平滑滚轮与触摸滚动 */
-            .acu-wrapper${R} .acu-card-body,
+            /* 卡片内容区：面板卡片整体随标题平滑滚动，预览弹窗保持关闭顶栏常驻 */
+            .acu-wrapper${R} .acu-card-body {
+                padding: 6px 12px 10px !important;
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 0 !important;
+                font-size: var(--acu-font-size, 13px) !important;
+                flex: 0 0 auto !important;
+                overflow: visible !important;
+            }
             .acu-preview-overlay${R} .acu-card-body {
                 padding: 6px 12px 10px !important;
                 display: flex !important;
@@ -9337,8 +9457,23 @@
             ${R} .acu-dash-grid,
             ${R} .acu-dash-bento-grid {
                 display: block !important;
-                column-width: 300px;
                 column-gap: 10px !important;
+            }
+            ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
+                column-count: auto;
+                column-width: 280px;
+            }
+            ${R} .acu-dash-bento-grid.acu-dash-cols-1 {
+                column-count: 1 !important;
+                column-width: auto !important;
+            }
+            ${R} .acu-dash-bento-grid.acu-dash-cols-2 {
+                column-count: 2 !important;
+                column-width: auto !important;
+            }
+            ${R} .acu-dash-bento-grid.acu-dash-cols-3 {
+                column-count: 3 !important;
+                column-width: auto !important;
             }
             ${R} .acu-dash-col {
                 display: flex !important;
@@ -9729,7 +9864,7 @@
                 color: var(--acu-text-main);
                 text-align: left;
                 word-break: break-word;
-                font-size: 12.5px;
+                font-size: calc(var(--acu-font-size, 13px) - 0.5px);
                 line-height: 1.45;
             }
             ${R} .acu-dash-kv-val.acu-dash-kv-rich {
@@ -9753,7 +9888,7 @@
                 border: 1px solid var(--acu-border);
                 border-radius: 6px;
                 color: var(--acu-text-main);
-                font-size: 12px;
+                font-size: calc(var(--acu-font-size, 13px) - 1px);
                 font-weight: 500;
                 line-height: 1.3;
                 min-width: 0;
@@ -12398,7 +12533,20 @@
                 min-height: 72px !important;
             }
 
-            /* 表格特化高级自定义样式（排列、圆角、密度、顶栏装饰、进度条、流式胶囊、字段高亮） */
+            /* 表格特化高级自定义样式（高于 .acu-wrapper .acu-card-grid 权重，确保通栏/网格/横滑/紧凑/舒展/胶囊流 100% 生效） */
+            .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-scroll,
+            .acu-wrapper${R} .acu-layout-vertical .acu-card-grid.acu-spec-arrange-scroll,
+            ${R} .acu-spec-arrange-scroll {
+                display: flex !important;
+                flex-direction: row !important;
+                flex-wrap: nowrap !important;
+                overflow-x: auto !important;
+                gap: 12px !important;
+                align-items: flex-start !important;
+                width: 100% !important;
+            }
+            .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-full,
+            .acu-wrapper${R} .acu-layout-vertical .acu-card-grid.acu-spec-arrange-full,
             ${R} .acu-spec-arrange-full {
                 display: flex !important;
                 flex-direction: column !important;
@@ -12406,12 +12554,15 @@
                 gap: 10px !important;
                 width: 100% !important;
             }
+            .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-full > .acu-data-card,
             ${R} .acu-spec-arrange-full > .acu-data-card {
                 flex: 0 0 auto !important;
                 width: 100% !important;
                 max-width: 100% !important;
                 max-height: none !important;
             }
+            .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-grid,
+            .acu-wrapper${R} .acu-layout-vertical .acu-card-grid.acu-spec-arrange-grid,
             ${R} .acu-spec-arrange-grid {
                 display: grid !important;
                 grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--acu-card-width, 260px)), 1fr)) !important;
@@ -12419,23 +12570,32 @@
                 width: 100% !important;
                 align-items: start !important;
             }
+            .acu-wrapper${R} .acu-card-grid.acu-spec-arrange-grid > .acu-data-card,
             ${R} .acu-spec-arrange-grid > .acu-data-card {
                 width: 100% !important;
                 flex: none !important;
             }
+            .acu-wrapper${R} [class*="acu-spec-density-"] .acu-data-card,
             ${R} [class*="acu-spec-density-"] .acu-data-card {
                 border-radius: var(--acu-spec-radius, 8px) !important;
-                overflow: hidden;
             }
-            ${R} .acu-spec-density-compact .acu-card-header { padding: 6px 9px !important; }
-            ${R} .acu-spec-density-compact .acu-card-body { padding: 6px 9px !important; gap: 3px !important; }
-            ${R} .acu-spec-density-compact .acu-card-row { padding: 3px 0 !important; }
-            ${R} .acu-spec-density-spacious .acu-card-header { padding: 11px 14px !important; }
+            .acu-wrapper${R} .acu-spec-density-compact .acu-card-header,
+            ${R} .acu-spec-density-compact .acu-card-header { padding: 6px 9px !important; min-height: 34px !important; }
+            .acu-wrapper${R} .acu-spec-density-compact .acu-card-body,
+            ${R} .acu-spec-density-compact .acu-card-body { padding: 5px 9px !important; gap: 3px !important; }
+            .acu-wrapper${R} .acu-spec-density-compact .acu-card-body.view-list .acu-card-row,
+            ${R} .acu-spec-density-compact .acu-card-row { padding: 3px 2px !important; }
+            .acu-wrapper${R} .acu-spec-density-spacious .acu-card-header,
+            ${R} .acu-spec-density-spacious .acu-card-header { padding: 11px 14px !important; min-height: 44px !important; }
+            .acu-wrapper${R} .acu-spec-density-spacious .acu-card-body,
             ${R} .acu-spec-density-spacious .acu-card-body { padding: 12px 14px !important; gap: 8px !important; }
-            ${R} .acu-spec-density-spacious .acu-card-row { padding: 7px 0 !important; }
+            .acu-wrapper${R} .acu-spec-density-spacious .acu-card-body.view-list .acu-card-row,
+            ${R} .acu-spec-density-spacious .acu-card-row { padding: 10px 4px !important; }
+            .acu-wrapper${R} .acu-spec-hdr-top-bar .acu-data-card,
             ${R} .acu-spec-hdr-top-bar .acu-data-card {
                 border-top: 3px solid var(--acu-spec-accent, var(--acu-accent)) !important;
             }
+            .acu-wrapper${R} .acu-spec-hdr-tinted .acu-card-header,
             ${R} .acu-spec-hdr-tinted .acu-card-header {
                 background: color-mix(in srgb, var(--acu-spec-accent, var(--acu-accent)) 14%, var(--acu-table-head)) !important;
             }
@@ -12482,8 +12642,10 @@
                 background: var(--acu-spec-accent, var(--acu-accent));
                 transition: width 200ms var(--acu-ease-standard);
             }
+            .acu-wrapper${R} .acu-card-body.view-chips,
             ${R} .acu-card-body.view-chips {
                 display: flex !important;
+                flex-direction: row !important;
                 flex-wrap: wrap !important;
                 gap: 6px !important;
                 align-items: flex-start !important;
@@ -13266,8 +13428,7 @@
                     padding: 4px !important;
                     font-size: max(11px, calc(var(--acu-nav-font-size, 13px) - 1px)) !important;
                 }
-                ${R} .acu-dash-grid,
-                ${R} .acu-dash-bento-grid {
+                ${R} .acu-dash-bento-grid.acu-dash-cols-auto {
                     column-count: 1 !important;
                     column-width: auto !important;
                 }
@@ -13620,9 +13781,8 @@
         for (let r = 1; r < content.length; r++) {
             const row = content[r];
             if (!Array.isArray(row)) continue;
-            const rowId = row[0] !== null && row[0] !== undefined && String(row[0]) !== ''
-                ? String(row[0])
-                : `__idx_${r - 1}`;
+            const rawId = normalizeCellValue(row[0]).trim();
+            const rowId = rawId !== '' ? rawId : `__idx_${r - 1}`;
             map.set(rowId, { row, dataRowIdx: r - 1, contentIdx: r });
         }
         return map;
@@ -13630,25 +13790,49 @@
 
     /**
      * 计算详细变更列表（用于「更新审核」面板与导航角标计数）
+     * - 支持 sheetKey 优先、表名回退匹配（兼容数据库重分配 sheet_* 键）
+     * - 支持表头名优先、列索引回退匹配（兼容列序微调）
      */
     function collectDetailedChanges(prevRaw, currRaw) {
         const changes = [];
         if (!prevRaw || !currRaw || typeof currRaw !== 'object') return changes;
 
-        const allSheetKeys = new Set([
-            ...Object.keys(currRaw).filter(k => k.startsWith('sheet_')),
-            ...Object.keys(prevRaw).filter(k => k.startsWith('sheet_')),
-        ]);
+        const prevKeys = Object.keys(prevRaw).filter(k => k.startsWith('sheet_'));
+        const currKeys = Object.keys(currRaw).filter(k => k.startsWith('sheet_'));
 
-        for (const sheetKey of allSheetKeys) {
+        const prevByName = new Map();
+        for (const k of prevKeys) {
+            const nm = String(prevRaw[k]?.name || '').trim();
+            if (nm && !prevByName.has(nm)) prevByName.set(nm, k);
+        }
+
+        const matchedPrevKeys = new Set();
+
+        for (const sheetKey of currKeys) {
             const currSheet = currRaw[sheetKey];
-            const prevSheet = prevRaw[sheetKey];
-            const currContent = Array.isArray(currSheet?.content) ? currSheet.content : null;
+            if (!currSheet || typeof currSheet !== 'object') continue;
+            const tableName = String(currSheet.name || sheetKey);
+            const matchedPrevKey = prevRaw[sheetKey]
+                ? sheetKey
+                : (prevByName.get(tableName) || null);
+            if (matchedPrevKey) matchedPrevKeys.add(matchedPrevKey);
+            const prevSheet = matchedPrevKey ? prevRaw[matchedPrevKey] : null;
+
+            const currContent = Array.isArray(currSheet.content) ? currSheet.content : null;
             const prevContent = Array.isArray(prevSheet?.content) ? prevSheet.content : null;
             if (!currContent && !prevContent) continue;
 
-            const headers = (currContent && currContent[0]) || (prevContent && prevContent[0]) || [];
-            const tableName = String(currSheet?.name || prevSheet?.name || sheetKey);
+            const currHeaders = (currContent && Array.isArray(currContent[0])) ? currContent[0] : [];
+            const prevHeaders = (prevContent && Array.isArray(prevContent[0])) ? prevContent[0] : [];
+            const headers = currHeaders.length > 0 ? currHeaders : prevHeaders;
+
+            const prevHeaderIndexMap = new Map();
+            prevHeaders.forEach((h, idx) => {
+                if (idx > 0 && h !== undefined && h !== null && String(h).trim() !== '') {
+                    prevHeaderIndexMap.set(String(h).trim(), idx);
+                }
+            });
+
             const prevMap = buildRowMapById(prevContent);
             const currMap = buildRowMapById(currContent);
 
@@ -13679,9 +13863,13 @@
                 }
 
                 const prevRow = prevMap.get(rowId).row;
-                const maxCols = Math.max(currRow.length, prevRow.length);
+                const maxCols = Math.max(currRow.length, currHeaders.length);
                 for (let c = 1; c < maxCols; c++) {
-                    const oldVal = normalizeCellValue(prevRow[c]);
+                    const hName = normalizeCellValue(currHeaders[c]).trim();
+                    const prevColIdx = hName && prevHeaderIndexMap.has(hName)
+                        ? prevHeaderIndexMap.get(hName)
+                        : c;
+                    const oldVal = normalizeCellValue(prevRow[prevColIdx]);
                     const newVal = normalizeCellValue(currRow[c]);
                     if (oldVal !== newVal) {
                         changes.push({
@@ -13692,7 +13880,7 @@
                             rowId,
                             dataRowIdx,
                             colIdx: c,
-                            header: normalizeCellValue(headers[c]) || `列${c}`,
+                            header: hName || normalizeCellValue(prevHeaders[prevColIdx]) || `列${c}`,
                             title,
                             oldValue: oldVal,
                             newValue: newVal,
@@ -13707,7 +13895,7 @@
                 const rowObj = {};
                 const fields = [];
                 for (let c = 1; c < prevRow.length; c++) {
-                    const h = normalizeCellValue(headers[c]).trim();
+                    const h = normalizeCellValue(prevHeaders[c] ?? headers[c]).trim();
                     const val = normalizeCellValue(prevRow[c]);
                     if (h) rowObj[h] = val;
                     if (val.trim() && val.trim() !== 'auto_merged') {
@@ -13718,6 +13906,41 @@
                     id: `del::${sheetKey}::${rowId}`,
                     type: 'row_deleted',
                     sheetKey,
+                    tableName,
+                    rowId,
+                    dataRowIdx,
+                    title,
+                    rowObj,
+                    fields,
+                });
+            }
+        }
+
+        // 处理在旧快照中存在、当前整表被删除的表格行
+        for (const prevKey of prevKeys) {
+            if (matchedPrevKeys.has(prevKey)) continue;
+            const prevSheet = prevRaw[prevKey];
+            const prevContent = Array.isArray(prevSheet?.content) ? prevSheet.content : null;
+            if (!prevContent || prevContent.length <= 1) continue;
+            const prevHeaders = Array.isArray(prevContent[0]) ? prevContent[0] : [];
+            const tableName = String(prevSheet?.name || prevKey);
+            const prevMap = buildRowMapById(prevContent);
+            for (const [rowId, { row: prevRow, dataRowIdx }] of prevMap.entries()) {
+                const title = getRowTitleFromArray(prevRow, prevHeaders);
+                const rowObj = {};
+                const fields = [];
+                for (let c = 1; c < prevRow.length; c++) {
+                    const h = normalizeCellValue(prevHeaders[c]).trim();
+                    const val = normalizeCellValue(prevRow[c]);
+                    if (h) rowObj[h] = val;
+                    if (val.trim() && val.trim() !== 'auto_merged') {
+                        fields.push({ colIdx: c, header: h || `列${c}`, value: val });
+                    }
+                }
+                changes.push({
+                    id: `del::${prevKey}::${rowId}`,
+                    type: 'row_deleted',
+                    sheetKey: prevKey,
                     tableName,
                     rowId,
                     dataRowIdx,
@@ -13739,23 +13962,41 @@
         const nextSnap = deepClone(prevRaw);
         const list = Array.isArray(acceptedChanges) ? acceptedChanges : [acceptedChanges].filter(Boolean);
 
+        const findSnapKeyForChange = change => {
+            if (nextSnap[change.sheetKey]) return change.sheetKey;
+            const targetName = String(change.tableName || '').trim();
+            if (!targetName) return change.sheetKey;
+            for (const k of Object.keys(nextSnap)) {
+                if (k.startsWith('sheet_') && String(nextSnap[k]?.name || '').trim() === targetName) {
+                    return k;
+                }
+            }
+            return change.sheetKey;
+        };
+
         for (const c of list) {
             if (!c || !c.sheetKey) continue;
             const currSheet = currRaw[c.sheetKey];
-            if (!nextSnap[c.sheetKey] && currSheet) {
-                nextSnap[c.sheetKey] = deepClone(currSheet);
-                nextSnap[c.sheetKey].content = Array.isArray(currSheet.content) ? [deepClone(currSheet.content[0])] : [];
+            const targetSnapKey = findSnapKeyForChange(c);
+            if (!nextSnap[targetSnapKey] && currSheet) {
+                nextSnap[targetSnapKey] = deepClone(currSheet);
+                nextSnap[targetSnapKey].content = Array.isArray(currSheet.content) ? [deepClone(currSheet.content[0])] : [];
             }
-            const snapSheet = nextSnap[c.sheetKey];
+            const snapSheet = nextSnap[targetSnapKey];
             if (!snapSheet || !Array.isArray(snapSheet.content)) continue;
             const snapMap = buildRowMapById(snapSheet.content);
             const currMap = buildRowMapById(currSheet?.content);
+            const snapHeaders = Array.isArray(snapSheet.content[0]) ? snapSheet.content[0] : [];
 
             if (c.type === 'cell_modified') {
                 const snapEntry = snapMap.get(String(c.rowId));
                 const currEntry = currMap.get(String(c.rowId));
                 if (snapEntry && currEntry && Number.isInteger(c.colIdx)) {
-                    snapEntry.row[c.colIdx] = currEntry.row[c.colIdx];
+                    const headerIdx = c.header
+                        ? snapHeaders.findIndex((h, idx) => idx > 0 && normalizeCellValue(h).trim() === String(c.header).trim())
+                        : -1;
+                    const destCol = headerIdx > 0 ? headerIdx : c.colIdx;
+                    snapEntry.row[destCol] = currEntry.row[c.colIdx];
                 }
             } else if (c.type === 'row_added') {
                 const currEntry = currMap.get(String(c.rowId));
@@ -15510,12 +15751,12 @@
             ];
 
         const colGridStyle = savedCols === 1
-            ? 'column-count: 1;'
+            ? 'column-count: 1; column-width: auto;'
             : (savedCols === 2
-                ? 'column-count: 2;'
+                ? 'column-count: 2; column-width: auto;'
                 : (savedCols === 3
-                    ? 'column-count: 3;'
-                    : 'column-width: 300px;'));
+                    ? 'column-count: 3; column-width: auto;'
+                    : 'column-count: auto; column-width: 280px;'));
         const colModeCls = savedCols > 0 ? `acu-dash-cols-${savedCols}` : 'acu-dash-cols-auto';
         const flatCls = savedCols === 2 ? 'acu-dash-grid-flat' : '';
 
@@ -15714,7 +15955,7 @@
 
     const { isCellLocked, isRowLocked } = __require('./data.js');
     const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
-    const { isRowFavorited } = __require('./favorites.js');
+    const { isRowBookmarked } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { extractOptionEntries } = __require('./optionsPanel.js');
     const { getSpecializationDef, renderSpecializedRowsHtml, resolveTableSpecialization, } = __require('./specialize.js');
@@ -15941,6 +16182,7 @@
         let processedRows = table.rows.map(row => ({
             row,
             hasChange: checkRowChanged(row),
+            isBookmarked: isRowBookmarked(tableName, row.rowId),
         }));
 
         const searchTerm = (state.searchTerm || '').trim().toLowerCase();
@@ -15953,11 +16195,12 @@
         }
 
         const isReversed = getReverseOrderTables().includes(tableName);
-        processedRows.sort((a, b) => (
-            isReversed
+        processedRows.sort((a, b) => {
+            if (a.isBookmarked !== b.isBookmarked) return a.isBookmarked ? -1 : 1;
+            return isReversed
                 ? b.row.dataRowIdx - a.row.dataRowIdx
-                : a.row.dataRowIdx - b.row.dataRowIdx
-        ));
+                : a.row.dataRowIdx - b.row.dataRowIdx;
+        });
 
         const totalCount = table.rows.length;
         const displayTotal = processedRows.length;
@@ -16046,7 +16289,7 @@
                 html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
             }
 
-            for (const { row } of slicedRows) {
+            for (const { row, isBookmarked } of slicedRows) {
                 const realIndex = row.dataRowIdx;
                 const deleteKey = `${table.key}::${row.rowId}`;
                 const isPendingDelete = state.pendingDeletes.has(deleteKey);
@@ -16055,7 +16298,6 @@
                 const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
                 const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
                 const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-                const isBookmarked = isRowFavorited(tableName, row.rowId);
                 const selfContext = { tableName, dataRowIdx: realIndex };
 
                 const bodyCols = table.visibleColIndices.filter(cIdx => {
@@ -16144,7 +16386,7 @@
                                     data-tname="${attrTableName}"
                                     data-rowid="${escapeAttr(row.rowId)}"
                                     data-title="${escapeAttr(rawTitle)}"
-                                    title="${isBookmarked ? '取消书签' : '添加书签'}">
+                                    title="${isBookmarked ? '取消书签置顶' : '添加书签（置顶到最前）'}">
                                 <i class="fa-${isBookmarked ? 'solid' : 'regular'} fa-bookmark"></i>
                             </button>
                             ${state.isMultiSelectMode ? `
@@ -16515,7 +16757,7 @@
         }).join('');
 
         const isFav = isRowFavorited(table.name, row.rowId);
-        const favBtnHtml = `<button type="button" class="acu-card-preview-btn acu-bookmark-btn ${isFav ? 'bookmarked' : ''}" id="qv-bookmark" title="${isFav ? '取消书签' : '添加书签'}"><i class="fa-${isFav ? 'solid' : 'regular'} fa-bookmark"></i></button>`;
+        const favBtnHtml = `<button type="button" class="acu-card-preview-btn acu-fav-star-btn ${isFav ? 'bookmarked' : ''}" id="qv-bookmark" title="${isFav ? '取消收藏' : '收藏此行'}"><i class="fa-${isFav ? 'solid' : 'regular'} fa-star"></i></button>`;
         const backBtnHtml = history.length > 0
             ? '<button type="button" class="acu-card-preview-btn" id="qv-back" title="返回上一张卡片"><i class="fa-solid fa-arrow-left"></i></button>'
             : '';
@@ -16561,10 +16803,10 @@
             });
             $(this)
                 .toggleClass('bookmarked', res.favorited)
-                .attr('title', res.favorited ? '取消书签' : '添加书签')
+                .attr('title', res.favorited ? '取消收藏' : '收藏此行')
                 .find('i')
-                .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-bookmark`);
-            showToast('info', res.favorited ? '已加入收藏夹' : '已取消书签');
+                .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-star`);
+            showToast('info', res.favorited ? '已加入收藏夹' : '已取消收藏');
             if (onFavoriteChanged) onFavoriteChanged();
         });
         $overlay.find('#qv-back').on('click', () => {
@@ -16826,6 +17068,10 @@
         const api = getDB();
         const supportsLockApi = Boolean(api && typeof api.toggleTableRowLock === 'function');
 
+        const isFav = isRowFavorited(table.name, row.rowId);
+        const titleCol = table.visibleColIndices?.[0] || 1;
+        const rowTitle = normalizeCellValue(row.cells?.[titleCol]).trim() || table.name;
+        const rawCellText = normalizeCellValue(row.cells?.[colIdx]);
         const $backdrop = $('<div class="acu-menu-backdrop"></div>');
         const $menu = $(`
             <div class="acu-cell-menu ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
@@ -16836,21 +17082,27 @@
                     <i class="fa-solid fa-edit"></i><span>${rowLocked ? '整行已锁定' : '整体编辑'}</span>
                 </div>
                 <div class="acu-cell-menu-item" id="acu-fe-act-insert">
-                    <i class="fa-solid fa-plus"></i><span>新增一行</span>
+                    <i class="fa-solid fa-plus"></i><span>在表尾新增行</span>
+                </div>
+                <div class="acu-cell-menu-item" id="acu-fe-act-copy">
+                    <i class="fa-solid fa-copy"></i><span>复制内容</span>
+                </div>
+                <div class="acu-cell-menu-item" id="acu-fe-act-favorite">
+                    <i class="fa-${isFav ? 'solid' : 'regular'} fa-star" ${isFav ? 'style="color:var(--acu-warning-text, #ffa726);"' : ''}></i><span>${isFav ? '取消收藏' : '收藏此行'}</span>
                 </div>
                 ${supportsLockApi ? `
                     <div class="acu-cell-menu-sep"></div>
                     <div class="acu-cell-menu-item" id="acu-fe-act-lock-cell">
-                        <i class="fa-solid ${cellLocked ? 'fa-unlock' : 'fa-lock'}"></i><span>${cellLocked ? '解锁此格' : '锁定此格'}</span>
+                        <i class="fa-solid ${cellLocked ? 'fa-unlock' : 'fa-lock'}"></i><span>${cellLocked ? '解锁此单元格' : '锁定此单元格'}</span>
                     </div>
                     <div class="acu-cell-menu-item" id="acu-fe-act-lock-row">
-                        <i class="fa-solid ${rowLocked ? 'fa-unlock-keyhole' : 'fa-shield-halved'}"></i><span>${rowLocked ? '解锁整行' : '锁定整行'}</span>
+                        <i class="fa-solid ${rowLocked ? 'fa-unlock-keyhole' : 'fa-lock'}"></i><span>${rowLocked ? '解锁整行' : '锁定整行'}</span>
                     </div>
                 ` : ''}
                 <div class="acu-cell-menu-sep"></div>
                 ${isPendingDelete
                     ? '<div class="acu-cell-menu-item" id="acu-fe-act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
-                    : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '标记删除整行'}</span></div>`
+                    : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '删除整行'}</span></div>`
                 }
                 <div class="acu-cell-menu-item is-muted" id="acu-fe-act-close">
                     <i class="fa-solid fa-times"></i><span>关闭菜单</span>
@@ -16922,6 +17174,51 @@
                     await actions.insertNewRow(table, dataObj);
                 },
             });
+        });
+
+        $menu.find('#acu-fe-act-copy').on('click', async () => {
+            closeAll();
+            const textToCopy = rawCellText;
+            let copied = false;
+            try {
+                if (hostWin?.navigator?.clipboard?.writeText) {
+                    await hostWin.navigator.clipboard.writeText(textToCopy);
+                    copied = true;
+                }
+            } catch {
+                // fallback below
+            }
+            if (!copied) {
+                try {
+                    const doc = getHostDocument();
+                    if (doc && doc.body) {
+                        const ta = doc.createElement('textarea');
+                        ta.value = textToCopy;
+                        ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+                        doc.body.appendChild(ta);
+                        ta.select();
+                        copied = Boolean(doc.execCommand && doc.execCommand('copy'));
+                        ta.remove();
+                    }
+                } catch {
+                    // ignore
+                }
+            }
+            showToast(copied ? 'success' : 'info', copied ? '已复制内容' : '复制失败，请手动复制');
+        });
+
+        $menu.find('#acu-fe-act-favorite').on('click', () => {
+            closeAll();
+            const res = toggleFavoriteRow({
+                sheetKey: table.key,
+                tableName: table.name,
+                rowId: row.rowId,
+                title: rowTitle,
+            });
+            showToast('info', res.favorited ? `已加入收藏夹「${rowTitle}」` : `已取消收藏「${rowTitle}」`);
+            if (actions && typeof actions.onFavoriteChanged === 'function') {
+                actions.onFavoriteChanged();
+            }
         });
 
         $menu.find('#acu-fe-act-lock-cell').on('click', () => {
@@ -19857,7 +20154,7 @@
     const { computeDiffMap, crudService, isRowDeleteBlockedByLock, processJsonData, readTableDataSnapshot, } = __require('./data.js');
     const { pushDebugLog } = __require('./debugTools.js');
     const { isDiceCharPreviewEnabled } = __require('./diceCompat.js');
-    const { addTagToFavorite, clearFavoritesCacheForTests, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, toggleFavoriteRow, } = __require('./favorites.js');
+    const { addTagToFavorite, clearBookmarksCacheForTests, clearFavoritesCacheForTests, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, toggleBookmarkRow, toggleFavoriteRow, } = __require('./favorites.js');
     const { clearIconPresetCacheForTests, hydrateCustomIconsIn } = __require('./iconPresets.js');
     const { applyActiveRegexPresetToDatabase, clearRegexPresetCacheForTests, isRegexAutoApplyEnabled, } = __require('./tableRegex.js');
     const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
@@ -19866,7 +20163,7 @@
     const { readLiveVariablesSnapshot, renderVariablesPanelHtml, } = __require('./variablesPanel.js');
     const { getSillyTavernSettingsHandle, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
     const { clearStorageCacheForTests, getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveConfig, saveContextSnapshot, saveDashConfig, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
-    const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, injectDatabaseStyles, installMainStyles, uninstallAllStyles, } = __require('./styles.js');
+    const { STYLE_IDS, applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, injectDatabaseStyles, installMainStyles, syncDatabaseNoticeBubble, uninstallAllStyles, } = __require('./styles.js');
     const { resolveSpecializedOptionTables } = __require('./specialize.js');
     const { renderTablePanelHtml } = __require('./tableView.js');
     const { debounce, escapeAttr, escapeHtml, getIconForTableName, rafThrottle, } = __require('./utils.js');
@@ -19900,8 +20197,10 @@
             isComposingDashSearch: false,
             isMultiSelectMode: false,
             isFillBusy: false,
+            fillCycleActive: false,
             manualCallPending: false,
             inFlightWrites: 0,
+            pendingPostWriteRefresh: false,
             pendingDeletes: new Map(), // key: `${sheetKey}::${rowId}` -> { sheetKey, tableName, rowId }
             currentPage: 1,
             searchTerm: '',
@@ -19913,14 +20212,21 @@
         };
 
         let chatObserver = null;
+        let headObserver = null;
         let initPollTimer = null;
+        let initPollTicks = 0;
+        let bootSyncTimers = [];
         let fillWatchTimer = null;
         let fillWatchTicks = 0;
+        let fillSettleTimer = null;
+        let panelBoundsRafId = 0;
         let boundApi = null;
         let eventsBound = false;
         let suppressFloatingExpandClick = false;
         let resizeBoundWin = null;
+        let resizeBoundViewport = null;
         let boundStEvents = null;
+        let boundChatEvents = null;
 
         const isSystemTab = key =>
             key === TAB_DASHBOARD || key === TAB_CHANGES || key === TAB_VARIABLES || key === TAB_FAVORITES;
@@ -20020,8 +20326,37 @@
             fillWatchTicks = 0;
         };
 
+        const scheduleFillCycleSettle = () => {
+            if (fillSettleTimer) clearTimeout(fillSettleTimer);
+            fillSettleTimer = setTimeout(() => {
+                fillSettleTimer = null;
+                if (!state.isFillBusy && !state.manualCallPending && !isFillInProgress()) {
+                    state.fillCycleActive = false;
+                }
+            }, 3000);
+        };
+
+        const captureReviewBaseline = (reason, { force = false } = {}) => {
+            if (state.disposed) return false;
+            syncContextIfChanged();
+            if (!force && state.fillCycleActive) return false;
+            const api = getDB();
+            const preSnapshot = readTableDataSnapshot(api);
+            if (!preSnapshot || !Object.keys(preSnapshot).some(k => k.startsWith('sheet_'))) return false;
+            saveContextSnapshot(state.contextKey, preSnapshot);
+            pushDebugLog('info', `已记录审核基线快照 (${reason})`);
+            return true;
+        };
+
+        const updateChangesNavBadge = () => {
+            const $ = getJQ();
+            if (!$) return;
+            const count = state.changesList.length;
+            $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-changes-btn span`).text(count > 0 ? `审核(${count})` : '审核');
+        };
+
         /**
-         * 巡检数据库填表状态：即使填表因取消/报错未触发 tableUpdateCallback，也能自动复位加载图标
+         * 巡检数据库填表状态：即使填表因取消/报错未触发 tableUpdateCallback，也能自动复位加载图标并同步最新变更
          */
         const ensureFillWatcher = () => {
             if (fillWatchTimer || state.disposed) return;
@@ -20034,9 +20369,15 @@
                 fillWatchTicks++;
                 const stillBusy = state.manualCallPending || isFillInProgress();
                 if (!stillBusy || fillWatchTicks >= 120) {
+                    const wasBusy = state.isFillBusy;
                     state.isFillBusy = false;
                     updateManualBusyVisual();
                     stopFillWatcher();
+                    scheduleFillCycleSettle();
+                    if (wasBusy && !state.isEditingOrder && state.inFlightWrites === 0) {
+                        state.rawData = null;
+                        renderInterface(true);
+                    }
                 }
             }, 1000);
         };
@@ -20145,6 +20486,7 @@
             if (state.disposed) return;
             syncViewportWrapperBounds();
             syncViewportOptionsBounds();
+            syncPanelDirection();
         });
 
         const getAnchorContainer = config => {
@@ -20181,19 +20523,74 @@
             }
         };
 
-        const syncPanelDirection = () => {
+        const computePanelAvailableBounds = () => {
             const $ = getJQ();
             const hostWin = getHostWindow();
-            if (!$) return;
+            const doc = getHostDocument();
+            const vv = hostWin && hostWin.visualViewport;
+            const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+            const vh = (vv && vv.height) || (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 800;
+
+            let topSafeY = vvTop + 10;
+            if (doc && typeof doc.querySelector === 'function') {
+                const topBar = doc.querySelector('#top-bar') || doc.querySelector('#top-settings-holder');
+                if (topBar && typeof topBar.getBoundingClientRect === 'function') {
+                    const tr = topBar.getBoundingClientRect();
+                    if (tr.height > 8 && tr.height < 96 && tr.bottom > topSafeY && tr.bottom < vh * 0.22) {
+                        topSafeY = Math.round(tr.bottom) + 8;
+                    }
+                }
+            }
+
+            const $nav = $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`);
             const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+            const anchorEl = ($nav.length ? $nav[0] : null) || ($wrapper.length ? $wrapper[0] : null);
+            if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') {
+                const fallbackMax = Math.max(180, Math.floor(vh - topSafeY - 120));
+                return { shouldOpenDown: false, maxHeight: fallbackMax, availAbove: fallbackMax, availBelow: fallbackMax };
+            }
+
+            const rect = anchorEl.getBoundingClientRect();
+            const availAbove = Math.max(180, Math.floor(rect.top - 12 - topSafeY));
+            const availBelow = Math.max(180, Math.floor((vvTop + vh) - rect.bottom - 20));
+            const shouldOpenDown = rect.top < Math.min(280, vh * 0.38) && availBelow > availAbove;
+            const maxHeight = Math.max(180, shouldOpenDown ? availBelow : availAbove);
+            return { shouldOpenDown, maxHeight, availAbove, availBelow };
+        };
+
+        const syncPanelDirection = () => {
+            const $ = getJQ();
+            if (!$) return;
             const $area = $('#acu-data-area');
-            if (!$wrapper.length || !$area.length) return;
-            const el = $wrapper[0];
-            if (!el || typeof el.getBoundingClientRect !== 'function') return;
-            const rect = el.getBoundingClientRect();
-            const vh = (hostWin && hostWin.innerHeight) || 800;
-            const shouldOpenDown = rect.top < Math.min(320, vh * 0.42) && (vh - rect.bottom) > rect.top;
-            $area.toggleClass('acu-open-down', shouldOpenDown);
+            if (!$area.length) return;
+            const bounds = computePanelAvailableBounds();
+            $area.toggleClass('acu-open-down', bounds.shouldOpenDown);
+
+            const areaEl = $area[0];
+            if (!areaEl || !areaEl.style) return;
+            areaEl.style.setProperty('max-height', `${bounds.maxHeight}px`, 'important');
+            areaEl.style.setProperty('--acu-panel-avail-h', `${bounds.maxHeight}px`);
+
+            if ($area.hasClass('acu-manual-mode')) {
+                const rawH = parseInt(areaEl.style.height, 10);
+                if (Number.isFinite(rawH) && rawH > bounds.maxHeight) {
+                    areaEl.style.height = `${bounds.maxHeight}px`;
+                }
+            }
+        };
+
+        const schedulePanelBoundsSync = () => {
+            syncPanelDirection();
+            const hostWin = getHostWindow();
+            if (hostWin && typeof hostWin.requestAnimationFrame === 'function') {
+                if (panelBoundsRafId && typeof hostWin.cancelAnimationFrame === 'function') {
+                    hostWin.cancelAnimationFrame(panelBoundsRafId);
+                }
+                panelBoundsRafId = hostWin.requestAnimationFrame(() => {
+                    panelBoundsRafId = 0;
+                    if (!state.disposed) syncPanelDirection();
+                });
+            }
         };
 
         const renderActiveTablePanelOnly = () => {
@@ -20235,6 +20632,8 @@
                 $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
             }
             hydrateCustomIconsIn($area[0]);
+            updateChangesNavBadge();
+            schedulePanelBoundsSync();
         };
 
         const renderInterface = (forceRefresh = false) => {
@@ -20431,7 +20830,7 @@
                 if (state.panelScrollTop > 0) {
                     $('.acu-panel-content').scrollTop(state.panelScrollTop);
                 }
-                if (showPanel) syncPanelDirection();
+                if (showPanel) schedulePanelBoundsSync();
                 hydrateCustomIconsIn($wrapper[0]);
                 state.sortSelectedEl = null;
             } catch (err) {
@@ -20491,11 +20890,13 @@
                 }));
             } else if (tableName === TAB_CHANGES) {
                 state.changesSearchTerm = '';
+                refreshDataState(true);
                 $area.html(renderChangesPanelHtml(state.changesList, {
                     layout: config.layout || 'horizontal',
                     collapsedTables: state.changesCollapsedTables,
                     searchTerm: state.changesSearchTerm,
                 }));
+                updateChangesNavBadge();
             } else if (tableName === TAB_VARIABLES) {
                 state.varSearchTerm = '';
                 state.varSnapshot = readLiveVariablesSnapshot();
@@ -20521,10 +20922,9 @@
                 .toggleClass('acu-manual-mode', Boolean(customH))
                 .css({
                     height: customH ? `${customH}px` : 'auto',
-                    maxHeight: customH ? 'min(86vh, calc(100dvh - 108px))' : 'min(76vh, calc(100dvh - 170px))',
                 })
                 .addClass('visible');
-            syncPanelDirection();
+            schedulePanelBoundsSync();
             hydrateCustomIconsIn($area[0]);
 
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
@@ -20540,7 +20940,26 @@
                 return await fn();
             } finally {
                 state.inFlightWrites = Math.max(0, state.inFlightWrites - 1);
+                if (state.inFlightWrites === 0 && state.pendingPostWriteRefresh && !state.disposed) {
+                    state.pendingPostWriteRefresh = false;
+                    setTimeout(() => {
+                        if (!state.disposed && state.inFlightWrites === 0 && !state.isEditingOrder) {
+                            state.rawData = null;
+                            renderInterface(true);
+                        }
+                    }, 60);
+                }
             }
+        };
+
+        const syncUserOwnChangesIntoBaseline = acceptedChanges => {
+            const prevSnap = loadContextSnapshot(state.contextKey);
+            if (!prevSnap || !state.rawData) {
+                saveContextSnapshot(state.contextKey, state.rawData);
+                return;
+            }
+            const nextSnap = applyAcceptedChangesToSnapshot(prevSnap, state.rawData, acceptedChanges);
+            saveContextSnapshot(state.contextKey, nextSnap);
         };
 
         const crudActions = {
@@ -20562,10 +20981,15 @@
                 }
                 showToast('success', '已保存');
                 state.rawData = null;
-                renderInterface(true);
-                saveContextSnapshot(state.contextKey, state.rawData);
-                state.diffMap.clear();
-                state.changesList = [];
+                refreshDataState(true);
+                syncUserOwnChangesIntoBaseline([{
+                    type: 'cell_modified',
+                    sheetKey: table.key,
+                    tableName: table.name,
+                    rowId: row.rowId,
+                    colIdx,
+                    header: headerName,
+                }]);
                 renderInterface(false);
             },
 
@@ -20586,16 +21010,26 @@
                 if (!res.skipped) {
                     showToast('success', '整行已保存');
                     state.rawData = null;
-                    renderInterface(true);
-                    saveContextSnapshot(state.contextKey, state.rawData);
-                    state.diffMap.clear();
-                    state.changesList = [];
+                    refreshDataState(true);
+                    const editedCells = Object.keys(updateObj || {}).map(headerName => {
+                        const colIdx = table.headers.indexOf(headerName);
+                        return {
+                            type: 'cell_modified',
+                            sheetKey: table.key,
+                            tableName: table.name,
+                            rowId: row.rowId,
+                            colIdx: colIdx > 0 ? colIdx : 1,
+                            header: headerName,
+                        };
+                    });
+                    syncUserOwnChangesIntoBaseline(editedCells);
                     renderInterface(false);
                 }
             },
 
             async insertNewRow(table, dataObj) {
                 const api = getDB();
+                const beforeIds = new Set((table.rows || []).map(r => String(r.rowId)));
                 const res = await runWithWriteGuard(() =>
                     crudService.insertRow(api, {
                         tableName: table.name,
@@ -20608,10 +21042,17 @@
                 }
                 showToast('success', `已在「${table.name}」新增记录`);
                 state.rawData = null;
-                renderInterface(true);
-                saveContextSnapshot(state.contextKey, state.rawData);
-                state.diffMap.clear();
-                state.changesList = [];
+                refreshDataState(true);
+                const updatedTable = state.tablesByKey[table.key] || state.tablesByName[table.name];
+                const addedRows = (updatedTable?.rows || [])
+                    .filter(r => !beforeIds.has(String(r.rowId)))
+                    .map(r => ({
+                        type: 'row_added',
+                        sheetKey: updatedTable.key,
+                        tableName: updatedTable.name,
+                        rowId: r.rowId,
+                    }));
+                if (addedRows.length > 0) syncUserOwnChangesIntoBaseline(addedRows);
                 renderInterface(false);
             },
 
@@ -20649,6 +21090,12 @@
                     }
                 }
                 updateRefreshButtonVisual();
+            },
+
+            onFavoriteChanged() {
+                if (getActiveTabState() === TAB_FAVORITES) {
+                    renderActiveTablePanelOnly();
+                }
             },
 
             refresh(force) {
@@ -20804,6 +21251,7 @@
                         clearIconPresetCacheForTests();
                         clearRegexPresetCacheForTests();
                         clearFavoritesCacheForTests();
+                        clearBookmarksCacheForTests();
                         state.isCollapsed = false;
                         state.isEditingOrder = false;
                         state.isDashEditing = false;
@@ -21011,6 +21459,10 @@
             if (hostWin && typeof hostWin.addEventListener === 'function') {
                 resizeBoundWin = hostWin;
                 hostWin.addEventListener('resize', onViewportResize);
+                if (hostWin.visualViewport && typeof hostWin.visualViewport.addEventListener === 'function') {
+                    resizeBoundViewport = hostWin.visualViewport;
+                    resizeBoundViewport.addEventListener('resize', onViewportResize);
+                }
             }
 
             // 底部动作按钮（全链路 try/catch 防静默失败）
@@ -21037,6 +21489,12 @@
                         await openDatabaseVisualizer();
                         injectDatabaseStyles(getConfig());
                     } else if (id === 'acu-btn-manual-update') {
+                        captureReviewBaseline('manual_update');
+                        state.fillCycleActive = true;
+                        if (fillSettleTimer) {
+                            clearTimeout(fillSettleTimer);
+                            fillSettleTimer = null;
+                        }
                         state.manualCallPending = true;
                         state.isFillBusy = true;
                         updateManualBusyVisual();
@@ -21047,8 +21505,14 @@
                             state.manualCallPending = false;
                             state.isFillBusy = isFillInProgress();
                             updateManualBusyVisual();
-                            if (!state.isFillBusy) stopFillWatcher();
-                            else ensureFillWatcher();
+                            if (!state.isFillBusy) {
+                                stopFillWatcher();
+                                scheduleFillCycleSettle();
+                                state.rawData = null;
+                                renderInterface(true);
+                            } else {
+                                ensureFillWatcher();
+                            }
                         }
                     }
                 } catch (err) {
@@ -21167,8 +21631,9 @@
                 e.stopPropagation();
                 const api = getDB();
                 if (state.pendingDeletes.size > 0) {
+                    const deletedEntries = Array.from(state.pendingDeletes.values());
                     const res = await runWithWriteGuard(() =>
-                        crudService.batchDeleteRows(api, state.pendingDeletes.values())
+                        crudService.batchDeleteRows(api, deletedEntries)
                     );
                     state.pendingDeletes.clear();
                     state.isMultiSelectMode = false;
@@ -21181,23 +21646,23 @@
                         showToast('error', res.message || '删除失败');
                     }
                     state.rawData = null;
-                    renderInterface(true);
-                    saveContextSnapshot(state.contextKey, state.rawData);
-                    state.diffMap.clear();
-                    state.changesList = [];
+                    refreshDataState(true);
+                    syncUserOwnChangesIntoBaseline(deletedEntries.map(item => ({
+                        type: 'row_deleted',
+                        sheetKey: item.sheetKey,
+                        tableName: item.tableName,
+                        rowId: item.rowId,
+                    })));
                     renderInterface(false);
                 } else {
+                    // 刷新仅重读最新数据库快照并重算审核差异，绝不清空当前待审核基线
                     state.rawData = null;
                     refreshDataState(true);
                     if (getActiveTabState() === TAB_VARIABLES) {
                         state.varSnapshot = readLiveVariablesSnapshot();
-                    } else {
-                        saveContextSnapshot(state.contextKey, state.rawData);
-                        state.diffMap.clear();
-                        state.changesList = [];
                     }
                     renderInterface(false);
-                    showToast('info', '数据已刷新');
+                    showToast('info', state.changesList.length > 0 ? `数据已刷新（待审核 ${state.changesList.length} 处）` : '数据已刷新');
                 }
             });
 
@@ -21237,25 +21702,18 @@
                 $cb.prop('checked', !$cb.prop('checked')).trigger('change');
             });
 
-            // 卡片右上角收藏星标切换
+            // 卡片右上角书签置顶切换（独立于收藏夹，置顶该条目到本表最前）
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-bookmark-btn`, function (e) {
                 e.preventDefault();
                 e.stopPropagation();
                 const $btn = $(this);
-                const sheetKey = String($btn.attr('data-sheet-key') || '');
                 const tableName = String($btn.attr('data-tname') || '');
                 const rowId = String($btn.attr('data-rowid') || '');
                 const title = String($btn.attr('data-title') || '未命名');
                 if (!tableName || !rowId) return;
-                const res = toggleFavoriteRow({ sheetKey, tableName, rowId, title });
-                $btn.toggleClass('bookmarked', res.favorited)
-                    .attr('title', res.favorited ? '取消书签' : '添加书签')
-                    .find('i')
-                    .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-bookmark`);
-                showToast('info', res.favorited ? `已加入收藏夹「${title}」` : `已取消书签「${title}」`);
-                if (getActiveTabState() === TAB_FAVORITES) {
-                    renderActiveTablePanelOnly();
-                }
+                const res = toggleBookmarkRow(tableName, rowId);
+                showToast('info', res.bookmarked ? `已书签置顶「${title}」` : `已取消书签置顶「${title}」`);
+                renderActiveTablePanelOnly();
             });
 
             // 收藏夹 & 标签面板交互
@@ -21597,7 +22055,8 @@
                 $panel.addClass('acu-manual-mode');
                 const onMove = moveE => {
                     const delta = moveE.clientY - startY;
-                    const nextH = Math.min(1200, Math.max(180, isOpenDown ? startHeight + delta : startHeight - delta));
+                    const liveMax = computePanelAvailableBounds().maxHeight;
+                    const nextH = Math.min(liveMax, Math.max(180, isOpenDown ? startHeight + delta : startHeight - delta));
                     $panel.css('height', `${nextH}px`);
                 };
                 const onEnd = upE => {
@@ -21630,7 +22089,8 @@
                 saveTableHeights(heights);
                 $('#acu-data-area')
                     .removeClass('acu-manual-mode')
-                    .css({ height: 'auto', maxHeight: 'min(78vh, calc(100dvh - 130px))' });
+                    .css({ height: 'auto' });
+                schedulePanelBoundsSync();
                 showToast('info', '已重置面板为自适应高度');
             });
 
@@ -21697,7 +22157,19 @@
                 if (!cardId) return;
                 const doc = getHostDocument();
                 const targetEl = doc && doc.getElementById(cardId);
-                if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+                if (!targetEl) return;
+                const $scroller = $(this).closest('.acu-dashboard-content');
+                const scrollerEl = $scroller[0];
+                if (scrollerEl && typeof scrollerEl.getBoundingClientRect === 'function' && typeof targetEl.getBoundingClientRect === 'function') {
+                    const sRect = scrollerEl.getBoundingClientRect();
+                    const tRect = targetEl.getBoundingClientRect();
+                    const nextTop = Math.max(0, scrollerEl.scrollTop + (tRect.top - sRect.top) - 8);
+                    if (typeof scrollerEl.scrollTo === 'function') {
+                        scrollerEl.scrollTo({ top: nextTop, behavior: 'smooth' });
+                    } else {
+                        scrollerEl.scrollTop = nextTop;
+                    }
+                } else if (typeof targetEl.scrollIntoView === 'function') {
                     targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }
             });
@@ -21880,8 +22352,15 @@
             if (state.disposed) return;
             state.isFillBusy = state.manualCallPending || isFillInProgress();
             updateManualBusyVisual();
-            if (!state.isFillBusy) stopFillWatcher();
-            if (state.inFlightWrites > 0 || state.isEditingOrder) return;
+            if (!state.isFillBusy) {
+                stopFillWatcher();
+                scheduleFillCycleSettle();
+            }
+            if (state.inFlightWrites > 0) {
+                state.pendingPostWriteRefresh = true;
+                return;
+            }
+            if (state.isEditingOrder) return;
             state.rawData = null;
             renderInterface(true);
             pushDebugLog('info', `收到数据库更新通知（当前待审核 ${state.changesList.length} 处）`);
@@ -21906,15 +22385,49 @@
 
         const handleTableFillStartCallback = () => {
             if (state.disposed) return;
-            syncContextIfChanged();
-            const api = getDB();
-            const preSnapshot = readTableDataSnapshot(api);
-            if (preSnapshot) {
-                saveContextSnapshot(state.contextKey, preSnapshot);
+            // 多分组连续填表时仅在首轮开始时记录基线，绝不在中途覆盖已积累的审核差异
+            captureReviewBaseline('table_fill_start');
+            state.fillCycleActive = true;
+            if (fillSettleTimer) {
+                clearTimeout(fillSettleTimer);
+                fillSettleTimer = null;
             }
             state.isFillBusy = true;
             updateManualBusyVisual();
             ensureFillWatcher();
+        };
+
+        const debouncedLifecycleRefresh = debounce(() => {
+            if (state.disposed || state.isEditingOrder || state.inFlightWrites > 0) return;
+            state.rawData = null;
+            renderInterface(true);
+        }, 320);
+
+        const startHeadStyleObserver = () => {
+            const doc = getHostDocument();
+            if (!doc || !doc.head || typeof MutationObserver === 'undefined') return;
+            if (headObserver) headObserver.disconnect();
+            const ownStyleIdSet = new Set(Object.values(STYLE_IDS));
+            const resyncDbTheme = rafThrottle(() => {
+                if (state.disposed) return;
+                injectDatabaseStyles(getConfig());
+            });
+            headObserver = new MutationObserver(mutations => {
+                let sawForeignStyle = false;
+                for (const m of mutations) {
+                    for (const node of m.addedNodes || []) {
+                        if (node && node.nodeType === 1 && (node.tagName === 'STYLE' || node.tagName === 'LINK')) {
+                            if (!node.id || !ownStyleIdSet.has(node.id)) {
+                                sawForeignStyle = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (sawForeignStyle) break;
+                }
+                if (sawForeignStyle) resyncDbTheme();
+            });
+            headObserver.observe(doc.head, { childList: true, subtree: false });
         };
 
         const dispose = () => {
@@ -21926,12 +22439,24 @@
                 clearTimeout(initPollTimer);
                 initPollTimer = null;
             }
+            for (const tid of bootSyncTimers) clearTimeout(tid);
+            bootSyncTimers = [];
+            if (fillSettleTimer) {
+                clearTimeout(fillSettleTimer);
+                fillSettleTimer = null;
+            }
+            if (panelBoundsRafId) {
+                const hw = getHostWindow();
+                if (hw && typeof hw.cancelAnimationFrame === 'function') hw.cancelAnimationFrame(panelBoundsRafId);
+                panelBoundsRafId = 0;
+            }
             stopFillWatcher();
             debouncedSearchUpdate.cancel();
             debouncedDashSearchUpdate.cancel();
             debouncedChangesSearchUpdate.cancel();
             debouncedVarSearchUpdate.cancel();
             debouncedFavSearchUpdate.cancel();
+            debouncedLifecycleRefresh.cancel();
             onChatChildrenChanged.cancel();
             onViewportResize.cancel();
 
@@ -21939,10 +22464,18 @@
                 resizeBoundWin.removeEventListener('resize', onViewportResize);
                 resizeBoundWin = null;
             }
+            if (resizeBoundViewport && typeof resizeBoundViewport.removeEventListener === 'function') {
+                resizeBoundViewport.removeEventListener('resize', onViewportResize);
+                resizeBoundViewport = null;
+            }
 
             if (chatObserver) {
                 chatObserver.disconnect();
                 chatObserver = null;
+            }
+            if (headObserver) {
+                headObserver.disconnect();
+                headObserver = null;
             }
 
             if (boundStEvents && boundStEvents.eventSource && typeof boundStEvents.eventSource.removeListener === 'function') {
@@ -21954,6 +22487,16 @@
                     // ignore
                 }
                 boundStEvents = null;
+            }
+            if (boundChatEvents && boundChatEvents.eventSource && typeof boundChatEvents.eventSource.removeListener === 'function') {
+                try {
+                    for (const { eventName, handler } of boundChatEvents.bindings) {
+                        boundChatEvents.eventSource.removeListener(eventName, handler);
+                    }
+                } catch {
+                    // ignore
+                }
+                boundChatEvents = null;
             }
 
             if (boundApi) {
@@ -22004,8 +22547,9 @@
             syncLegacyLocalStorageToServer();
             installMainStyles();
             applyConfigStyles(getConfig());
+            startHeadStyleObserver();
 
-            // 监听酒馆服务端设置就绪/同步事件，确保跨端加载 settings.json 后立即热刷新前端配置
+            // 监听酒馆服务端设置就绪/同步事件与聊天生命周期事件，确保跨端同步 + 审核基线零漏捕
             const stHandle = getSillyTavernSettingsHandle();
             if (stHandle && stHandle.eventSource && typeof stHandle.eventSource.on === 'function') {
                 const evTypes = stHandle.eventTypes || {};
@@ -22018,6 +22562,7 @@
                         clearIconPresetCacheForTests();
                         clearRegexPresetCacheForTests();
                         clearFavoritesCacheForTests();
+                        clearBookmarksCacheForTests();
                         syncLegacyLocalStorageToServer();
                         const syncedCfg = getConfig();
                         applyConfigStyles(syncedCfg);
@@ -22033,11 +22578,55 @@
                         // ignore
                     }
                 }
+
+                const onMessageSent = () => {
+                    if (state.disposed) return;
+                    if (!state.isFillBusy && !isFillInProgress()) {
+                        state.fillCycleActive = false;
+                        captureReviewBaseline('message_sent', { force: true });
+                    }
+                };
+                const onChatChanged = () => {
+                    if (state.disposed) return;
+                    state.fillCycleActive = false;
+                    syncContextIfChanged();
+                    debouncedLifecycleRefresh();
+                };
+                const onMessageLifecycle = () => {
+                    if (state.disposed) return;
+                    debouncedLifecycleRefresh();
+                };
+                const chatBindings = [];
+                const bindChatEvent = (evName, handler) => {
+                    if (!evName) return;
+                    try {
+                        stHandle.eventSource.on(evName, handler);
+                        chatBindings.push({ eventName: evName, handler });
+                    } catch {
+                        // ignore
+                    }
+                };
+                bindChatEvent(evTypes.MESSAGE_SENT, onMessageSent);
+                bindChatEvent(evTypes.CHAT_CHANGED, onChatChanged);
+                bindChatEvent(evTypes.MESSAGE_RECEIVED, onMessageLifecycle);
+                bindChatEvent(evTypes.GENERATION_ENDED, onMessageLifecycle);
+                bindChatEvent(evTypes.MESSAGE_SWIPED, onMessageLifecycle);
+                bindChatEvent(evTypes.MESSAGE_DELETED, onMessageLifecycle);
+                bindChatEvent(evTypes.MESSAGE_UPDATED, onMessageLifecycle);
+                if (chatBindings.length > 0) {
+                    boundChatEvents = { eventSource: stHandle.eventSource, bindings: chatBindings };
+                }
             }
 
+            let bootBubbleSynced = false;
             const waitForReady = () => {
                 if (state.disposed) return;
+                initPollTicks++;
                 const api = getDB();
+                if (!bootBubbleSynced && api && api.noticeBubble && typeof api.noticeBubble.updateAppearance === 'function') {
+                    bootBubbleSynced = syncDatabaseNoticeBubble(getConfig());
+                    injectDatabaseStyles(getConfig());
+                }
                 const $ = getJQ();
                 if (api && typeof api.exportTableAsJson === 'function' && $) {
                     injectDatabaseStyles(getConfig());
@@ -22053,8 +22642,15 @@
                     }
                     state.initialized = true;
                     pushDebugLog('info', '可视化前端已挂载并连接数据库 API');
+                    // 兜底补同步：防止数据库 V2 气泡模块在 API 就绪后数百毫秒才懒挂载导致首屏闪一下
+                    for (const delay of [250, 900]) {
+                        bootSyncTimers.push(setTimeout(() => {
+                            if (!state.disposed) injectDatabaseStyles(getConfig());
+                        }, delay));
+                    }
                 } else {
-                    initPollTimer = setTimeout(waitForReady, 800);
+                    const nextDelay = initPollTicks <= 50 ? 80 : 400;
+                    initPollTimer = setTimeout(waitForReady, nextDelay);
                 }
             };
             waitForReady();

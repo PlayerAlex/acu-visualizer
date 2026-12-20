@@ -45,12 +45,14 @@ import { pushDebugLog } from './debugTools.js';
 import { isDiceCharPreviewEnabled } from './diceCompat.js';
 import {
     addTagToFavorite,
+    clearBookmarksCacheForTests,
     clearFavoritesCacheForTests,
     createGlobalFavoriteTag,
     deleteGlobalFavoriteTag,
     getAllFavoriteTags,
     removeTagFromFavorite,
     renderFavoritesPanelHtml,
+    toggleBookmarkRow,
     toggleFavoriteRow,
 } from './favorites.js';
 import { clearIconPresetCacheForTests, hydrateCustomIconsIn } from './iconPresets.js';
@@ -120,11 +122,13 @@ import {
     saveUiCollapsed,
 } from './storage.js';
 import {
+    STYLE_IDS,
     applyConfigStyles,
     buildCssVarsObject,
     cssVarsToInlineStyle,
     injectDatabaseStyles,
     installMainStyles,
+    syncDatabaseNoticeBubble,
     uninstallAllStyles,
 } from './styles.js';
 import { resolveSpecializedOptionTables } from './specialize.js';
@@ -166,8 +170,10 @@ export function createVisualizerApp() {
         isComposingDashSearch: false,
         isMultiSelectMode: false,
         isFillBusy: false,
+        fillCycleActive: false,
         manualCallPending: false,
         inFlightWrites: 0,
+        pendingPostWriteRefresh: false,
         pendingDeletes: new Map(), // key: `${sheetKey}::${rowId}` -> { sheetKey, tableName, rowId }
         currentPage: 1,
         searchTerm: '',
@@ -179,14 +185,21 @@ export function createVisualizerApp() {
     };
 
     let chatObserver = null;
+    let headObserver = null;
     let initPollTimer = null;
+    let initPollTicks = 0;
+    let bootSyncTimers = [];
     let fillWatchTimer = null;
     let fillWatchTicks = 0;
+    let fillSettleTimer = null;
+    let panelBoundsRafId = 0;
     let boundApi = null;
     let eventsBound = false;
     let suppressFloatingExpandClick = false;
     let resizeBoundWin = null;
+    let resizeBoundViewport = null;
     let boundStEvents = null;
+    let boundChatEvents = null;
 
     const isSystemTab = key =>
         key === TAB_DASHBOARD || key === TAB_CHANGES || key === TAB_VARIABLES || key === TAB_FAVORITES;
@@ -286,8 +299,37 @@ export function createVisualizerApp() {
         fillWatchTicks = 0;
     };
 
+    const scheduleFillCycleSettle = () => {
+        if (fillSettleTimer) clearTimeout(fillSettleTimer);
+        fillSettleTimer = setTimeout(() => {
+            fillSettleTimer = null;
+            if (!state.isFillBusy && !state.manualCallPending && !isFillInProgress()) {
+                state.fillCycleActive = false;
+            }
+        }, 3000);
+    };
+
+    const captureReviewBaseline = (reason, { force = false } = {}) => {
+        if (state.disposed) return false;
+        syncContextIfChanged();
+        if (!force && state.fillCycleActive) return false;
+        const api = getDB();
+        const preSnapshot = readTableDataSnapshot(api);
+        if (!preSnapshot || !Object.keys(preSnapshot).some(k => k.startsWith('sheet_'))) return false;
+        saveContextSnapshot(state.contextKey, preSnapshot);
+        pushDebugLog('info', `已记录审核基线快照 (${reason})`);
+        return true;
+    };
+
+    const updateChangesNavBadge = () => {
+        const $ = getJQ();
+        if (!$) return;
+        const count = state.changesList.length;
+        $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-changes-btn span`).text(count > 0 ? `审核(${count})` : '审核');
+    };
+
     /**
-     * 巡检数据库填表状态：即使填表因取消/报错未触发 tableUpdateCallback，也能自动复位加载图标
+     * 巡检数据库填表状态：即使填表因取消/报错未触发 tableUpdateCallback，也能自动复位加载图标并同步最新变更
      */
     const ensureFillWatcher = () => {
         if (fillWatchTimer || state.disposed) return;
@@ -300,9 +342,15 @@ export function createVisualizerApp() {
             fillWatchTicks++;
             const stillBusy = state.manualCallPending || isFillInProgress();
             if (!stillBusy || fillWatchTicks >= 120) {
+                const wasBusy = state.isFillBusy;
                 state.isFillBusy = false;
                 updateManualBusyVisual();
                 stopFillWatcher();
+                scheduleFillCycleSettle();
+                if (wasBusy && !state.isEditingOrder && state.inFlightWrites === 0) {
+                    state.rawData = null;
+                    renderInterface(true);
+                }
             }
         }, 1000);
     };
@@ -411,6 +459,7 @@ export function createVisualizerApp() {
         if (state.disposed) return;
         syncViewportWrapperBounds();
         syncViewportOptionsBounds();
+        syncPanelDirection();
     });
 
     const getAnchorContainer = config => {
@@ -447,19 +496,74 @@ export function createVisualizerApp() {
         }
     };
 
-    const syncPanelDirection = () => {
+    const computePanelAvailableBounds = () => {
         const $ = getJQ();
         const hostWin = getHostWindow();
-        if (!$) return;
+        const doc = getHostDocument();
+        const vv = hostWin && hostWin.visualViewport;
+        const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+        const vh = (vv && vv.height) || (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 800;
+
+        let topSafeY = vvTop + 10;
+        if (doc && typeof doc.querySelector === 'function') {
+            const topBar = doc.querySelector('#top-bar') || doc.querySelector('#top-settings-holder');
+            if (topBar && typeof topBar.getBoundingClientRect === 'function') {
+                const tr = topBar.getBoundingClientRect();
+                if (tr.height > 8 && tr.height < 96 && tr.bottom > topSafeY && tr.bottom < vh * 0.22) {
+                    topSafeY = Math.round(tr.bottom) + 8;
+                }
+            }
+        }
+
+        const $nav = $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`);
         const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+        const anchorEl = ($nav.length ? $nav[0] : null) || ($wrapper.length ? $wrapper[0] : null);
+        if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') {
+            const fallbackMax = Math.max(180, Math.floor(vh - topSafeY - 120));
+            return { shouldOpenDown: false, maxHeight: fallbackMax, availAbove: fallbackMax, availBelow: fallbackMax };
+        }
+
+        const rect = anchorEl.getBoundingClientRect();
+        const availAbove = Math.max(180, Math.floor(rect.top - 12 - topSafeY));
+        const availBelow = Math.max(180, Math.floor((vvTop + vh) - rect.bottom - 20));
+        const shouldOpenDown = rect.top < Math.min(280, vh * 0.38) && availBelow > availAbove;
+        const maxHeight = Math.max(180, shouldOpenDown ? availBelow : availAbove);
+        return { shouldOpenDown, maxHeight, availAbove, availBelow };
+    };
+
+    const syncPanelDirection = () => {
+        const $ = getJQ();
+        if (!$) return;
         const $area = $('#acu-data-area');
-        if (!$wrapper.length || !$area.length) return;
-        const el = $wrapper[0];
-        if (!el || typeof el.getBoundingClientRect !== 'function') return;
-        const rect = el.getBoundingClientRect();
-        const vh = (hostWin && hostWin.innerHeight) || 800;
-        const shouldOpenDown = rect.top < Math.min(320, vh * 0.42) && (vh - rect.bottom) > rect.top;
-        $area.toggleClass('acu-open-down', shouldOpenDown);
+        if (!$area.length) return;
+        const bounds = computePanelAvailableBounds();
+        $area.toggleClass('acu-open-down', bounds.shouldOpenDown);
+
+        const areaEl = $area[0];
+        if (!areaEl || !areaEl.style) return;
+        areaEl.style.setProperty('max-height', `${bounds.maxHeight}px`, 'important');
+        areaEl.style.setProperty('--acu-panel-avail-h', `${bounds.maxHeight}px`);
+
+        if ($area.hasClass('acu-manual-mode')) {
+            const rawH = parseInt(areaEl.style.height, 10);
+            if (Number.isFinite(rawH) && rawH > bounds.maxHeight) {
+                areaEl.style.height = `${bounds.maxHeight}px`;
+            }
+        }
+    };
+
+    const schedulePanelBoundsSync = () => {
+        syncPanelDirection();
+        const hostWin = getHostWindow();
+        if (hostWin && typeof hostWin.requestAnimationFrame === 'function') {
+            if (panelBoundsRafId && typeof hostWin.cancelAnimationFrame === 'function') {
+                hostWin.cancelAnimationFrame(panelBoundsRafId);
+            }
+            panelBoundsRafId = hostWin.requestAnimationFrame(() => {
+                panelBoundsRafId = 0;
+                if (!state.disposed) syncPanelDirection();
+            });
+        }
     };
 
     const renderActiveTablePanelOnly = () => {
@@ -501,6 +605,8 @@ export function createVisualizerApp() {
             $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
         }
         hydrateCustomIconsIn($area[0]);
+        updateChangesNavBadge();
+        schedulePanelBoundsSync();
     };
 
     const renderInterface = (forceRefresh = false) => {
@@ -697,7 +803,7 @@ export function createVisualizerApp() {
             if (state.panelScrollTop > 0) {
                 $('.acu-panel-content').scrollTop(state.panelScrollTop);
             }
-            if (showPanel) syncPanelDirection();
+            if (showPanel) schedulePanelBoundsSync();
             hydrateCustomIconsIn($wrapper[0]);
             state.sortSelectedEl = null;
         } catch (err) {
@@ -757,11 +863,13 @@ export function createVisualizerApp() {
             }));
         } else if (tableName === TAB_CHANGES) {
             state.changesSearchTerm = '';
+            refreshDataState(true);
             $area.html(renderChangesPanelHtml(state.changesList, {
                 layout: config.layout || 'horizontal',
                 collapsedTables: state.changesCollapsedTables,
                 searchTerm: state.changesSearchTerm,
             }));
+            updateChangesNavBadge();
         } else if (tableName === TAB_VARIABLES) {
             state.varSearchTerm = '';
             state.varSnapshot = readLiveVariablesSnapshot();
@@ -787,10 +895,9 @@ export function createVisualizerApp() {
             .toggleClass('acu-manual-mode', Boolean(customH))
             .css({
                 height: customH ? `${customH}px` : 'auto',
-                maxHeight: customH ? 'min(86vh, calc(100dvh - 108px))' : 'min(76vh, calc(100dvh - 170px))',
             })
             .addClass('visible');
-        syncPanelDirection();
+        schedulePanelBoundsSync();
         hydrateCustomIconsIn($area[0]);
 
         $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
@@ -806,7 +913,26 @@ export function createVisualizerApp() {
             return await fn();
         } finally {
             state.inFlightWrites = Math.max(0, state.inFlightWrites - 1);
+            if (state.inFlightWrites === 0 && state.pendingPostWriteRefresh && !state.disposed) {
+                state.pendingPostWriteRefresh = false;
+                setTimeout(() => {
+                    if (!state.disposed && state.inFlightWrites === 0 && !state.isEditingOrder) {
+                        state.rawData = null;
+                        renderInterface(true);
+                    }
+                }, 60);
+            }
         }
+    };
+
+    const syncUserOwnChangesIntoBaseline = acceptedChanges => {
+        const prevSnap = loadContextSnapshot(state.contextKey);
+        if (!prevSnap || !state.rawData) {
+            saveContextSnapshot(state.contextKey, state.rawData);
+            return;
+        }
+        const nextSnap = applyAcceptedChangesToSnapshot(prevSnap, state.rawData, acceptedChanges);
+        saveContextSnapshot(state.contextKey, nextSnap);
     };
 
     const crudActions = {
@@ -828,10 +954,15 @@ export function createVisualizerApp() {
             }
             showToast('success', '已保存');
             state.rawData = null;
-            renderInterface(true);
-            saveContextSnapshot(state.contextKey, state.rawData);
-            state.diffMap.clear();
-            state.changesList = [];
+            refreshDataState(true);
+            syncUserOwnChangesIntoBaseline([{
+                type: 'cell_modified',
+                sheetKey: table.key,
+                tableName: table.name,
+                rowId: row.rowId,
+                colIdx,
+                header: headerName,
+            }]);
             renderInterface(false);
         },
 
@@ -852,16 +983,26 @@ export function createVisualizerApp() {
             if (!res.skipped) {
                 showToast('success', '整行已保存');
                 state.rawData = null;
-                renderInterface(true);
-                saveContextSnapshot(state.contextKey, state.rawData);
-                state.diffMap.clear();
-                state.changesList = [];
+                refreshDataState(true);
+                const editedCells = Object.keys(updateObj || {}).map(headerName => {
+                    const colIdx = table.headers.indexOf(headerName);
+                    return {
+                        type: 'cell_modified',
+                        sheetKey: table.key,
+                        tableName: table.name,
+                        rowId: row.rowId,
+                        colIdx: colIdx > 0 ? colIdx : 1,
+                        header: headerName,
+                    };
+                });
+                syncUserOwnChangesIntoBaseline(editedCells);
                 renderInterface(false);
             }
         },
 
         async insertNewRow(table, dataObj) {
             const api = getDB();
+            const beforeIds = new Set((table.rows || []).map(r => String(r.rowId)));
             const res = await runWithWriteGuard(() =>
                 crudService.insertRow(api, {
                     tableName: table.name,
@@ -874,10 +1015,17 @@ export function createVisualizerApp() {
             }
             showToast('success', `已在「${table.name}」新增记录`);
             state.rawData = null;
-            renderInterface(true);
-            saveContextSnapshot(state.contextKey, state.rawData);
-            state.diffMap.clear();
-            state.changesList = [];
+            refreshDataState(true);
+            const updatedTable = state.tablesByKey[table.key] || state.tablesByName[table.name];
+            const addedRows = (updatedTable?.rows || [])
+                .filter(r => !beforeIds.has(String(r.rowId)))
+                .map(r => ({
+                    type: 'row_added',
+                    sheetKey: updatedTable.key,
+                    tableName: updatedTable.name,
+                    rowId: r.rowId,
+                }));
+            if (addedRows.length > 0) syncUserOwnChangesIntoBaseline(addedRows);
             renderInterface(false);
         },
 
@@ -915,6 +1063,12 @@ export function createVisualizerApp() {
                 }
             }
             updateRefreshButtonVisual();
+        },
+
+        onFavoriteChanged() {
+            if (getActiveTabState() === TAB_FAVORITES) {
+                renderActiveTablePanelOnly();
+            }
         },
 
         refresh(force) {
@@ -1070,6 +1224,7 @@ export function createVisualizerApp() {
                     clearIconPresetCacheForTests();
                     clearRegexPresetCacheForTests();
                     clearFavoritesCacheForTests();
+                    clearBookmarksCacheForTests();
                     state.isCollapsed = false;
                     state.isEditingOrder = false;
                     state.isDashEditing = false;
@@ -1277,6 +1432,10 @@ export function createVisualizerApp() {
         if (hostWin && typeof hostWin.addEventListener === 'function') {
             resizeBoundWin = hostWin;
             hostWin.addEventListener('resize', onViewportResize);
+            if (hostWin.visualViewport && typeof hostWin.visualViewport.addEventListener === 'function') {
+                resizeBoundViewport = hostWin.visualViewport;
+                resizeBoundViewport.addEventListener('resize', onViewportResize);
+            }
         }
 
         // 底部动作按钮（全链路 try/catch 防静默失败）
@@ -1303,6 +1462,12 @@ export function createVisualizerApp() {
                     await openDatabaseVisualizer();
                     injectDatabaseStyles(getConfig());
                 } else if (id === 'acu-btn-manual-update') {
+                    captureReviewBaseline('manual_update');
+                    state.fillCycleActive = true;
+                    if (fillSettleTimer) {
+                        clearTimeout(fillSettleTimer);
+                        fillSettleTimer = null;
+                    }
                     state.manualCallPending = true;
                     state.isFillBusy = true;
                     updateManualBusyVisual();
@@ -1313,8 +1478,14 @@ export function createVisualizerApp() {
                         state.manualCallPending = false;
                         state.isFillBusy = isFillInProgress();
                         updateManualBusyVisual();
-                        if (!state.isFillBusy) stopFillWatcher();
-                        else ensureFillWatcher();
+                        if (!state.isFillBusy) {
+                            stopFillWatcher();
+                            scheduleFillCycleSettle();
+                            state.rawData = null;
+                            renderInterface(true);
+                        } else {
+                            ensureFillWatcher();
+                        }
                     }
                 }
             } catch (err) {
@@ -1433,8 +1604,9 @@ export function createVisualizerApp() {
             e.stopPropagation();
             const api = getDB();
             if (state.pendingDeletes.size > 0) {
+                const deletedEntries = Array.from(state.pendingDeletes.values());
                 const res = await runWithWriteGuard(() =>
-                    crudService.batchDeleteRows(api, state.pendingDeletes.values())
+                    crudService.batchDeleteRows(api, deletedEntries)
                 );
                 state.pendingDeletes.clear();
                 state.isMultiSelectMode = false;
@@ -1447,23 +1619,23 @@ export function createVisualizerApp() {
                     showToast('error', res.message || '删除失败');
                 }
                 state.rawData = null;
-                renderInterface(true);
-                saveContextSnapshot(state.contextKey, state.rawData);
-                state.diffMap.clear();
-                state.changesList = [];
+                refreshDataState(true);
+                syncUserOwnChangesIntoBaseline(deletedEntries.map(item => ({
+                    type: 'row_deleted',
+                    sheetKey: item.sheetKey,
+                    tableName: item.tableName,
+                    rowId: item.rowId,
+                })));
                 renderInterface(false);
             } else {
+                // 刷新仅重读最新数据库快照并重算审核差异，绝不清空当前待审核基线
                 state.rawData = null;
                 refreshDataState(true);
                 if (getActiveTabState() === TAB_VARIABLES) {
                     state.varSnapshot = readLiveVariablesSnapshot();
-                } else {
-                    saveContextSnapshot(state.contextKey, state.rawData);
-                    state.diffMap.clear();
-                    state.changesList = [];
                 }
                 renderInterface(false);
-                showToast('info', '数据已刷新');
+                showToast('info', state.changesList.length > 0 ? `数据已刷新（待审核 ${state.changesList.length} 处）` : '数据已刷新');
             }
         });
 
@@ -1503,25 +1675,18 @@ export function createVisualizerApp() {
             $cb.prop('checked', !$cb.prop('checked')).trigger('change');
         });
 
-        // 卡片右上角收藏星标切换
+        // 卡片右上角书签置顶切换（独立于收藏夹，置顶该条目到本表最前）
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-bookmark-btn`, function (e) {
             e.preventDefault();
             e.stopPropagation();
             const $btn = $(this);
-            const sheetKey = String($btn.attr('data-sheet-key') || '');
             const tableName = String($btn.attr('data-tname') || '');
             const rowId = String($btn.attr('data-rowid') || '');
             const title = String($btn.attr('data-title') || '未命名');
             if (!tableName || !rowId) return;
-            const res = toggleFavoriteRow({ sheetKey, tableName, rowId, title });
-            $btn.toggleClass('bookmarked', res.favorited)
-                .attr('title', res.favorited ? '取消书签' : '添加书签')
-                .find('i')
-                .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-bookmark`);
-            showToast('info', res.favorited ? `已加入收藏夹「${title}」` : `已取消书签「${title}」`);
-            if (getActiveTabState() === TAB_FAVORITES) {
-                renderActiveTablePanelOnly();
-            }
+            const res = toggleBookmarkRow(tableName, rowId);
+            showToast('info', res.bookmarked ? `已书签置顶「${title}」` : `已取消书签置顶「${title}」`);
+            renderActiveTablePanelOnly();
         });
 
         // 收藏夹 & 标签面板交互
@@ -1863,7 +2028,8 @@ export function createVisualizerApp() {
             $panel.addClass('acu-manual-mode');
             const onMove = moveE => {
                 const delta = moveE.clientY - startY;
-                const nextH = Math.min(1200, Math.max(180, isOpenDown ? startHeight + delta : startHeight - delta));
+                const liveMax = computePanelAvailableBounds().maxHeight;
+                const nextH = Math.min(liveMax, Math.max(180, isOpenDown ? startHeight + delta : startHeight - delta));
                 $panel.css('height', `${nextH}px`);
             };
             const onEnd = upE => {
@@ -1896,7 +2062,8 @@ export function createVisualizerApp() {
             saveTableHeights(heights);
             $('#acu-data-area')
                 .removeClass('acu-manual-mode')
-                .css({ height: 'auto', maxHeight: 'min(78vh, calc(100dvh - 130px))' });
+                .css({ height: 'auto' });
+            schedulePanelBoundsSync();
             showToast('info', '已重置面板为自适应高度');
         });
 
@@ -1963,7 +2130,19 @@ export function createVisualizerApp() {
             if (!cardId) return;
             const doc = getHostDocument();
             const targetEl = doc && doc.getElementById(cardId);
-            if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+            if (!targetEl) return;
+            const $scroller = $(this).closest('.acu-dashboard-content');
+            const scrollerEl = $scroller[0];
+            if (scrollerEl && typeof scrollerEl.getBoundingClientRect === 'function' && typeof targetEl.getBoundingClientRect === 'function') {
+                const sRect = scrollerEl.getBoundingClientRect();
+                const tRect = targetEl.getBoundingClientRect();
+                const nextTop = Math.max(0, scrollerEl.scrollTop + (tRect.top - sRect.top) - 8);
+                if (typeof scrollerEl.scrollTo === 'function') {
+                    scrollerEl.scrollTo({ top: nextTop, behavior: 'smooth' });
+                } else {
+                    scrollerEl.scrollTop = nextTop;
+                }
+            } else if (typeof targetEl.scrollIntoView === 'function') {
                 targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
         });
@@ -2146,8 +2325,15 @@ export function createVisualizerApp() {
         if (state.disposed) return;
         state.isFillBusy = state.manualCallPending || isFillInProgress();
         updateManualBusyVisual();
-        if (!state.isFillBusy) stopFillWatcher();
-        if (state.inFlightWrites > 0 || state.isEditingOrder) return;
+        if (!state.isFillBusy) {
+            stopFillWatcher();
+            scheduleFillCycleSettle();
+        }
+        if (state.inFlightWrites > 0) {
+            state.pendingPostWriteRefresh = true;
+            return;
+        }
+        if (state.isEditingOrder) return;
         state.rawData = null;
         renderInterface(true);
         pushDebugLog('info', `收到数据库更新通知（当前待审核 ${state.changesList.length} 处）`);
@@ -2172,15 +2358,49 @@ export function createVisualizerApp() {
 
     const handleTableFillStartCallback = () => {
         if (state.disposed) return;
-        syncContextIfChanged();
-        const api = getDB();
-        const preSnapshot = readTableDataSnapshot(api);
-        if (preSnapshot) {
-            saveContextSnapshot(state.contextKey, preSnapshot);
+        // 多分组连续填表时仅在首轮开始时记录基线，绝不在中途覆盖已积累的审核差异
+        captureReviewBaseline('table_fill_start');
+        state.fillCycleActive = true;
+        if (fillSettleTimer) {
+            clearTimeout(fillSettleTimer);
+            fillSettleTimer = null;
         }
         state.isFillBusy = true;
         updateManualBusyVisual();
         ensureFillWatcher();
+    };
+
+    const debouncedLifecycleRefresh = debounce(() => {
+        if (state.disposed || state.isEditingOrder || state.inFlightWrites > 0) return;
+        state.rawData = null;
+        renderInterface(true);
+    }, 320);
+
+    const startHeadStyleObserver = () => {
+        const doc = getHostDocument();
+        if (!doc || !doc.head || typeof MutationObserver === 'undefined') return;
+        if (headObserver) headObserver.disconnect();
+        const ownStyleIdSet = new Set(Object.values(STYLE_IDS));
+        const resyncDbTheme = rafThrottle(() => {
+            if (state.disposed) return;
+            injectDatabaseStyles(getConfig());
+        });
+        headObserver = new MutationObserver(mutations => {
+            let sawForeignStyle = false;
+            for (const m of mutations) {
+                for (const node of m.addedNodes || []) {
+                    if (node && node.nodeType === 1 && (node.tagName === 'STYLE' || node.tagName === 'LINK')) {
+                        if (!node.id || !ownStyleIdSet.has(node.id)) {
+                            sawForeignStyle = true;
+                            break;
+                        }
+                    }
+                }
+                if (sawForeignStyle) break;
+            }
+            if (sawForeignStyle) resyncDbTheme();
+        });
+        headObserver.observe(doc.head, { childList: true, subtree: false });
     };
 
     const dispose = () => {
@@ -2192,12 +2412,24 @@ export function createVisualizerApp() {
             clearTimeout(initPollTimer);
             initPollTimer = null;
         }
+        for (const tid of bootSyncTimers) clearTimeout(tid);
+        bootSyncTimers = [];
+        if (fillSettleTimer) {
+            clearTimeout(fillSettleTimer);
+            fillSettleTimer = null;
+        }
+        if (panelBoundsRafId) {
+            const hw = getHostWindow();
+            if (hw && typeof hw.cancelAnimationFrame === 'function') hw.cancelAnimationFrame(panelBoundsRafId);
+            panelBoundsRafId = 0;
+        }
         stopFillWatcher();
         debouncedSearchUpdate.cancel();
         debouncedDashSearchUpdate.cancel();
         debouncedChangesSearchUpdate.cancel();
         debouncedVarSearchUpdate.cancel();
         debouncedFavSearchUpdate.cancel();
+        debouncedLifecycleRefresh.cancel();
         onChatChildrenChanged.cancel();
         onViewportResize.cancel();
 
@@ -2205,10 +2437,18 @@ export function createVisualizerApp() {
             resizeBoundWin.removeEventListener('resize', onViewportResize);
             resizeBoundWin = null;
         }
+        if (resizeBoundViewport && typeof resizeBoundViewport.removeEventListener === 'function') {
+            resizeBoundViewport.removeEventListener('resize', onViewportResize);
+            resizeBoundViewport = null;
+        }
 
         if (chatObserver) {
             chatObserver.disconnect();
             chatObserver = null;
+        }
+        if (headObserver) {
+            headObserver.disconnect();
+            headObserver = null;
         }
 
         if (boundStEvents && boundStEvents.eventSource && typeof boundStEvents.eventSource.removeListener === 'function') {
@@ -2220,6 +2460,16 @@ export function createVisualizerApp() {
                 // ignore
             }
             boundStEvents = null;
+        }
+        if (boundChatEvents && boundChatEvents.eventSource && typeof boundChatEvents.eventSource.removeListener === 'function') {
+            try {
+                for (const { eventName, handler } of boundChatEvents.bindings) {
+                    boundChatEvents.eventSource.removeListener(eventName, handler);
+                }
+            } catch {
+                // ignore
+            }
+            boundChatEvents = null;
         }
 
         if (boundApi) {
@@ -2270,8 +2520,9 @@ export function createVisualizerApp() {
         syncLegacyLocalStorageToServer();
         installMainStyles();
         applyConfigStyles(getConfig());
+        startHeadStyleObserver();
 
-        // 监听酒馆服务端设置就绪/同步事件，确保跨端加载 settings.json 后立即热刷新前端配置
+        // 监听酒馆服务端设置就绪/同步事件与聊天生命周期事件，确保跨端同步 + 审核基线零漏捕
         const stHandle = getSillyTavernSettingsHandle();
         if (stHandle && stHandle.eventSource && typeof stHandle.eventSource.on === 'function') {
             const evTypes = stHandle.eventTypes || {};
@@ -2284,6 +2535,7 @@ export function createVisualizerApp() {
                     clearIconPresetCacheForTests();
                     clearRegexPresetCacheForTests();
                     clearFavoritesCacheForTests();
+                    clearBookmarksCacheForTests();
                     syncLegacyLocalStorageToServer();
                     const syncedCfg = getConfig();
                     applyConfigStyles(syncedCfg);
@@ -2299,11 +2551,55 @@ export function createVisualizerApp() {
                     // ignore
                 }
             }
+
+            const onMessageSent = () => {
+                if (state.disposed) return;
+                if (!state.isFillBusy && !isFillInProgress()) {
+                    state.fillCycleActive = false;
+                    captureReviewBaseline('message_sent', { force: true });
+                }
+            };
+            const onChatChanged = () => {
+                if (state.disposed) return;
+                state.fillCycleActive = false;
+                syncContextIfChanged();
+                debouncedLifecycleRefresh();
+            };
+            const onMessageLifecycle = () => {
+                if (state.disposed) return;
+                debouncedLifecycleRefresh();
+            };
+            const chatBindings = [];
+            const bindChatEvent = (evName, handler) => {
+                if (!evName) return;
+                try {
+                    stHandle.eventSource.on(evName, handler);
+                    chatBindings.push({ eventName: evName, handler });
+                } catch {
+                    // ignore
+                }
+            };
+            bindChatEvent(evTypes.MESSAGE_SENT, onMessageSent);
+            bindChatEvent(evTypes.CHAT_CHANGED, onChatChanged);
+            bindChatEvent(evTypes.MESSAGE_RECEIVED, onMessageLifecycle);
+            bindChatEvent(evTypes.GENERATION_ENDED, onMessageLifecycle);
+            bindChatEvent(evTypes.MESSAGE_SWIPED, onMessageLifecycle);
+            bindChatEvent(evTypes.MESSAGE_DELETED, onMessageLifecycle);
+            bindChatEvent(evTypes.MESSAGE_UPDATED, onMessageLifecycle);
+            if (chatBindings.length > 0) {
+                boundChatEvents = { eventSource: stHandle.eventSource, bindings: chatBindings };
+            }
         }
 
+        let bootBubbleSynced = false;
         const waitForReady = () => {
             if (state.disposed) return;
+            initPollTicks++;
             const api = getDB();
+            if (!bootBubbleSynced && api && api.noticeBubble && typeof api.noticeBubble.updateAppearance === 'function') {
+                bootBubbleSynced = syncDatabaseNoticeBubble(getConfig());
+                injectDatabaseStyles(getConfig());
+            }
             const $ = getJQ();
             if (api && typeof api.exportTableAsJson === 'function' && $) {
                 injectDatabaseStyles(getConfig());
@@ -2319,8 +2615,15 @@ export function createVisualizerApp() {
                 }
                 state.initialized = true;
                 pushDebugLog('info', '可视化前端已挂载并连接数据库 API');
+                // 兜底补同步：防止数据库 V2 气泡模块在 API 就绪后数百毫秒才懒挂载导致首屏闪一下
+                for (const delay of [250, 900]) {
+                    bootSyncTimers.push(setTimeout(() => {
+                        if (!state.disposed) injectDatabaseStyles(getConfig());
+                    }, delay));
+                }
             } else {
-                initPollTimer = setTimeout(waitForReady, 800);
+                const nextDelay = initPollTicks <= 50 ? 80 : 400;
+                initPollTimer = setTimeout(waitForReady, nextDelay);
             }
         };
         waitForReady();

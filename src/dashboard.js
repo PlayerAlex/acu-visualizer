@@ -521,12 +521,12 @@ export function renderDashboardHtml(
         ];
 
     const colGridStyle = savedCols === 1
-        ? 'column-count: 1;'
+        ? 'column-count: 1; column-width: auto;'
         : (savedCols === 2
-            ? 'column-count: 2;'
+            ? 'column-count: 2; column-width: auto;'
             : (savedCols === 3
-                ? 'column-count: 3;'
-                : 'column-width: 300px;'));
+                ? 'column-count: 3; column-width: auto;'
+                : 'column-count: auto; column-width: 280px;'));
     const colModeCls = savedCols > 0 ? `acu-dash-cols-${savedCols}` : 'acu-dash-cols-auto';
     const flatCls = savedCols === 2 ? 'acu-dash-grid-flat' : '';
 

@@ -14,7 +14,7 @@ import {
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
 } from './diceCompat.js';
-import { isRowFavorited } from './favorites.js';
+import { isRowBookmarked } from './favorites.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
 import { extractOptionEntries } from './optionsPanel.js';
 import {
@@ -252,6 +252,7 @@ export function renderTablePanelHtml(table, state, config) {
     let processedRows = table.rows.map(row => ({
         row,
         hasChange: checkRowChanged(row),
+        isBookmarked: isRowBookmarked(tableName, row.rowId),
     }));
 
     const searchTerm = (state.searchTerm || '').trim().toLowerCase();
@@ -264,11 +265,12 @@ export function renderTablePanelHtml(table, state, config) {
     }
 
     const isReversed = getReverseOrderTables().includes(tableName);
-    processedRows.sort((a, b) => (
-        isReversed
+    processedRows.sort((a, b) => {
+        if (a.isBookmarked !== b.isBookmarked) return a.isBookmarked ? -1 : 1;
+        return isReversed
             ? b.row.dataRowIdx - a.row.dataRowIdx
-            : a.row.dataRowIdx - b.row.dataRowIdx
-    ));
+            : a.row.dataRowIdx - b.row.dataRowIdx;
+    });
 
     const totalCount = table.rows.length;
     const displayTotal = processedRows.length;
@@ -357,7 +359,7 @@ export function renderTablePanelHtml(table, state, config) {
             html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
         }
 
-        for (const { row } of slicedRows) {
+        for (const { row, isBookmarked } of slicedRows) {
             const realIndex = row.dataRowIdx;
             const deleteKey = `${table.key}::${row.rowId}`;
             const isPendingDelete = state.pendingDeletes.has(deleteKey);
@@ -366,7 +368,6 @@ export function renderTablePanelHtml(table, state, config) {
             const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
             const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
             const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-            const isBookmarked = isRowFavorited(tableName, row.rowId);
             const selfContext = { tableName, dataRowIdx: realIndex };
 
             const bodyCols = table.visibleColIndices.filter(cIdx => {
@@ -455,7 +456,7 @@ export function renderTablePanelHtml(table, state, config) {
                                 data-tname="${attrTableName}"
                                 data-rowid="${escapeAttr(row.rowId)}"
                                 data-title="${escapeAttr(rawTitle)}"
-                                title="${isBookmarked ? '取消书签' : '添加书签'}">
+                                title="${isBookmarked ? '取消书签置顶' : '添加书签（置顶到最前）'}">
                             <i class="fa-${isBookmarked ? 'solid' : 'regular'} fa-bookmark"></i>
                         </button>
                         ${state.isMultiSelectMode ? `

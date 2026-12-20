@@ -38,6 +38,7 @@ import {
 } from '../src/styles.js';
 import {
     EXTENSION_SETTINGS_NAMESPACE,
+    SYNCED_STORAGE_KEY_SET,
     getStorageModeLabel,
     isServerSettingsAvailable,
     kvGetItem,
@@ -80,15 +81,18 @@ import {
 } from '../src/tableRegex.js';
 import {
     addTagToFavorite,
+    clearBookmarksCacheForTests,
     clearFavoritesCacheForTests,
     createGlobalFavoriteTag,
     deleteGlobalFavoriteTag,
     getAllFavoriteTags,
     getAllFavorites,
+    isRowBookmarked,
     isRowFavorited,
     removeTagFromFavorite,
     renameGlobalFavoriteTag,
     renderFavoritesPanelHtml,
+    toggleBookmarkRow,
     toggleFavoriteRow,
 } from '../src/favorites.js';
 import {
@@ -151,8 +155,16 @@ import {
     swapDashboardSlots,
 } from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
+import { createVisualizerApp } from '../src/app.js';
 import { showCellContextMenu, showSettingsModal } from '../src/modals.js';
-import { clearLocalFrontendCache, clearStorageCacheForTests, getConfig, getDashConfig } from '../src/storage.js';
+import {
+    clearLocalFrontendCache,
+    clearStorageCacheForTests,
+    getConfig,
+    getDashConfig,
+    loadContextSnapshot,
+    saveContextSnapshot,
+} from '../src/storage.js';
 import { resetHostCacheForTests } from '../src/host.js';
 import {
     ACTION_BUTTON_DEFS,
@@ -587,7 +599,9 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
         diceDisplayCompat: true,
         diceCharPreview: true,
     });
-    assert.ok(corePreviewHtml.includes('acu-char-ref-inline') && corePreviewHtml.includes('acu-relation-badge acu-char-ref-link') && corePreviewHtml.includes('data-ref-table="主角信息表"'), '开启点击预览后人际关系中的人名与关系胶囊均支持点击直览');
+    assert.equal(corePreviewHtml.includes('acu-char-ref-inline'), false, '人际关系行保持清爽纯展示，不注入突兀跳转链接');
+    assert.equal(corePreviewHtml.includes('acu-relation-badge acu-char-ref-link'), false, '关系说明胶囊不应强行绑定角色跳转');
+    assert.ok(corePreviewHtml.includes('acu-relation-name') && corePreviewHtml.includes('旧友,搭档'));
 
     // 3. 主角信息表：列名括号清理 + JSON 双列属性网格 + 纯数字默认纯文本（开启“数值气泡徽章”后采用统一中性气泡，告别诡异发绿）
     const protagHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true, diceNumericBadge: false });
@@ -2144,6 +2158,265 @@ test('V14.81 新增能力: 选项面板位置、仪表盘删除槽位/清空/拖
         globalThis.window = prevWin;
         resetHostCacheForTests();
         clearStorageCacheForTests();
+        resetKvStoreForTests();
+    }
+});
+
+test('V14.85 深度修复: 书签置顶与收藏夹分离、审核基线持久化与多组填表保护、3列仪表盘与卡片随标题滚动', async () => {
+    const prevWin = globalThis.window;
+    const localMap = new Map();
+    const mockStorage = {
+        getItem: k => (localMap.has(k) ? localMap.get(k) : null),
+        setItem: (k, v) => localMap.set(k, String(v)),
+        removeItem: k => localMap.delete(k),
+    };
+    const appended = [];
+    const clickMap = new Map();
+    const delegatedHandlers = [];
+    const createdStyles = new Map();
+    const mockHead = {
+        lastElementChild: null,
+        appendChild(el) { createdStyles.set(el.id, el); this.lastElementChild = el; return el; },
+    };
+    const mockDoc = {
+        head: mockHead,
+        body: {},
+        getElementById: id => createdStyles.get(id) || null,
+        createElement: tag => ({
+            tagName: tag.toUpperCase(),
+            id: '',
+            textContent: '',
+            style: {},
+            remove() { createdStyles.delete(this.id); },
+        }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+    };
+    const makeStubJq = htmlOrSel => {
+        const str = typeof htmlOrSel === 'string' ? htmlOrSel : '';
+        const obj = {
+            htmlStr: str,
+            length: 1,
+            0: {
+                style: {
+                    setProperty() {},
+                    removeProperty() {},
+                },
+                getBoundingClientRect: () => ({ top: 680, bottom: 760, left: 0, right: 900, width: 900, height: 80 }),
+            },
+            append(...children) { appended.push(...children); return this; },
+            before() { return this; },
+            remove() { return this; },
+            find(sel) {
+                if (typeof sel === 'string' && sel.startsWith('#acu-fe-act-')) {
+                    return {
+                        on(ev, fn) { if (ev === 'click') clickMap.set(sel, fn); return this; },
+                        length: 1,
+                    };
+                }
+                return obj;
+            },
+            on(ev, selOrFn, maybeFn) {
+                if (typeof selOrFn === 'string' && typeof maybeFn === 'function') {
+                    delegatedHandlers.push({ ev, sel: selOrFn, fn: maybeFn });
+                }
+                return this;
+            },
+            off() { return this; },
+            css() { return this; },
+            attr(k, v) { return v !== undefined ? this : ''; },
+            html(v) { return v !== undefined ? this : ''; },
+            text(v) { return v !== undefined ? this : ''; },
+            val(v) { return v !== undefined ? this : ''; },
+            prop(k, v) { return v !== undefined ? this : false; },
+            addClass() { return this; },
+            removeClass() { return this; },
+            toggleClass() { return this; },
+            hasClass() { return false; },
+            not() { return obj; },
+            filter() { return obj; },
+            parent() { return obj; },
+            children() { return { last: () => obj }; },
+            closest() { return obj; },
+            each() { return this; },
+            scrollTop() { return 0; },
+            outerWidth() { return 170; },
+            outerHeight() { return 240; },
+            width() { return 1280; },
+            height() { return 800; },
+        };
+        return obj;
+    };
+    const mockWin = {
+        innerWidth: 1280,
+        innerHeight: 800,
+        document: mockDoc,
+        jQuery: arg => makeStubJq(arg),
+        localStorage: mockStorage,
+        addEventListener() {},
+        removeEventListener() {},
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+    };
+    mockWin.parent = mockWin;
+    mockWin.top = mockWin;
+    globalThis.window = mockWin;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+    clearFavoritesCacheForTests();
+    clearBookmarksCacheForTests();
+    resetKvStoreForTests();
+
+    try {
+        // 1. 书签置顶完全独立于收藏夹（且书签键列入跨端同步白名单）：把 #3 置顶到最前，收藏夹保持为空
+        assert.equal(SYNCED_STORAGE_KEY_SET.has(STORAGE_KEYS.BOOKMARKS), true, '书签置顶键必须参与酒馆服务端跨端同步');
+        const sampleRaw = {
+            sheet_items: {
+                uid: 'sheet_items',
+                name: '物品表',
+                orderNo: 1,
+                content: [
+                    ['row_id', '物品名称', '数量'],
+                    ['r1', '手电筒', '1'],
+                    ['r2', '干粮', '2'],
+                    ['r3', '怀表', '1'],
+                    ['r4', '旧地图', '1'],
+                ],
+            },
+        };
+        const { tablesByName } = processJsonData(sampleRaw, null);
+        const state = {
+            currentPage: 1,
+            searchTerm: '',
+            diffMap: new Set(),
+            pendingDeletes: new Map(),
+            isMultiSelectMode: false,
+            regularTables: tablesByName,
+        };
+
+        const bmRes = toggleBookmarkRow('物品表', 'r3');
+        assert.equal(bmRes.bookmarked, true);
+        assert.equal(isRowBookmarked('物品表', 'r3'), true);
+        assert.equal(getAllFavorites().length, 0, '点击书签只置顶条目，绝不应混入收藏夹');
+
+        const pinnedHtml = renderTablePanelHtml(tablesByName['物品表'], state, DEFAULT_CONFIG);
+        const posR3 = pinnedHtml.indexOf('data-row-id="r3"');
+        const posR1 = pinnedHtml.indexOf('data-row-id="r1"');
+        const posR2 = pinnedHtml.indexOf('data-row-id="r2"');
+        const posR4 = pinnedHtml.indexOf('data-row-id="r4"');
+        assert.ok(posR3 > 0 && posR3 < posR1 && posR1 < posR2 && posR2 < posR4, '加书签的条目 #3 必须置顶排在最前面，其余条目保持 1→2→4 原序');
+
+        toggleBookmarkRow('物品表', 'r3');
+        const restoredHtml = renderTablePanelHtml(tablesByName['物品表'], state, DEFAULT_CONFIG);
+        assert.ok(restoredHtml.indexOf('data-row-id="r1"') < restoredHtml.indexOf('data-row-id="r3"'), '取消书签后应恢复自然顺序');
+
+        // 2. 单元格上下文菜单包含「复制内容」与「★ 收藏此行」，收藏后写入收藏夹且不影响书签
+        showCellContextMenu(
+            { clientX: 80, clientY: 80 },
+            null,
+            {
+                table: tablesByName['物品表'],
+                row: tablesByName['物品表'].rows[1],
+                colIdx: 1,
+                state,
+                actions: { refresh: () => {}, onFavoriteChanged: () => {} },
+            }
+        );
+        const menuNode = appended.find(n => typeof n.htmlStr === 'string' && n.htmlStr.includes('acu-cell-menu'));
+        assert.ok(menuNode && menuNode.htmlStr.includes('id="acu-fe-act-copy"') && menuNode.htmlStr.includes('id="acu-fe-act-favorite"'), '菜单应包含复制内容与收藏此行');
+        assert.equal(typeof clickMap.get('#acu-fe-act-favorite'), 'function');
+        clickMap.get('#acu-fe-act-favorite')();
+        assert.equal(isRowFavorited('物品表', 'r2'), true, '点击「收藏此行」应加入收藏夹');
+        assert.equal(isRowBookmarked('物品表', 'r2'), false, '收藏不应同时触发书签置顶');
+
+        // 3. 审核快照持久化至 localStorage + 表名回退匹配（sheetKey 变化仍精确检出差异）
+        saveContextSnapshot('chat_persist_test', sampleRaw);
+        clearStorageCacheForTests(); // 清空内存 Map 模拟页面刷新/脚本重载
+        const reloadedSnap = loadContextSnapshot('chat_persist_test');
+        assert.ok(reloadedSnap && reloadedSnap.sheet_items, '审核基线快照应持久化在 localStorage 中，重载后不丢失');
+
+        const updatedRenamedKeyRaw = {
+            sheet_items_v2: {
+                uid: 'sheet_items_v2',
+                name: '物品表',
+                orderNo: 1,
+                content: [
+                    ['row_id', '物品名称', '数量'],
+                    ['r1', '手电筒', '3'],
+                    ['r2', '干粮', '2'],
+                    ['r3', '怀表', '1'],
+                    ['r4', '旧地图', '1'],
+                    ['r5', '指南针', '1'],
+                ],
+            },
+        };
+        const persistedChanges = collectDetailedChanges(reloadedSnap, updatedRenamedKeyRaw);
+        assert.equal(persistedChanges.length, 2, 'sheetKey 变化但表名一致时仍应精确检出 1 修改 + 1 新增');
+        assert.ok(persistedChanges.some(c => c.type === 'cell_modified' && c.oldValue === '1' && c.newValue === '3'));
+        assert.ok(persistedChanges.some(c => c.type === 'row_added' && c.title === '指南针'));
+
+        // 4. 仪表盘 3 列模式清除 column-width 限制 + 卡片整体随标题滚动 + 特化排列高权重 CSS
+        setDashboardColumnMode(3);
+        const dash3Html = renderDashboardHtml(tablesByName, {
+            isEmbedded: false,
+            orderedNames: ['物品表'],
+            config: DEFAULT_CONFIG,
+            isEditing: true,
+        });
+        assert.ok(dash3Html.includes('acu-dash-cols-3') && dash3Html.includes('column-count: 3; column-width: auto;'), '3列模式必须显式重置 column-width: auto 避免被默认列宽卡死在 2 列');
+        const mainCss = buildMainStylesText();
+        assert.ok(mainCss.includes('.acu-dash-bento-grid.acu-dash-cols-3') && mainCss.includes('column-count: 3 !important;'));
+        assert.ok(mainCss.includes('overflow-y: auto;\n            overflow-x: hidden;') && mainCss.includes('overflow: visible !important;'), '数据卡片应整体纵向滚动使标题随正文一并滚走');
+        assert.ok(mainCss.includes('.acu-card-grid.acu-spec-arrange-scroll') && mainCss.includes('flex-direction: row !important;'), '特化横滑/通栏/网格/胶囊流规则权重应覆盖默认容器');
+
+        // 5. E2E 多组连续填表 + 点击刷新绝不清空审核列表
+        let currentDb = JSON.parse(JSON.stringify(sampleRaw));
+        let fillStartCb = null;
+        let updateCb = null;
+        let fillingFlag = false;
+        mockWin.AutoCardUpdaterAPI = {
+            exportTableAsJson: () => JSON.parse(JSON.stringify(currentDb)),
+            getTableHistoryContext: () => ({ chatId: 'c_review', characterId: 'ch1', groupId: '', isolationKey: 'iso1' }),
+            isTableFillInProgress: () => fillingFlag,
+            registerTableFillStartCallback: fn => { fillStartCb = fn; },
+            unregisterTableFillStartCallback: () => { fillStartCb = null; },
+            registerTableUpdateCallback: fn => { updateCb = fn; },
+            unregisterTableUpdateCallback: () => { updateCb = null; },
+        };
+        resetHostCacheForTests();
+        const app = createVisualizerApp();
+        app.mount();
+        assert.equal(typeof fillStartCb, 'function');
+        assert.equal(typeof updateCb, 'function');
+
+        // Group 1 开始填表并修改 r1
+        fillingFlag = true;
+        fillStartCb();
+        currentDb.sheet_items.content[1][2] = '9';
+        updateCb(currentDb);
+
+        // Group 2 紧接开始填表并新增 r5（不应覆盖 Group 1 前的基线！）
+        fillStartCb();
+        currentDb.sheet_items.content.push(['r5', '铜钥匙', '1']);
+        fillingFlag = false;
+        updateCb(currentDb);
+
+        assert.equal(app.state.changesList.length, 2, '多组连续填表后审核必须同时保留第一组修改与第二组新增');
+
+        // 点击刷新按钮绝不可抹除待审核变更列表
+        const refreshHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('#acu-btn-refresh'));
+        assert.ok(refreshHandler, '应注册 #acu-btn-refresh 委托点击处理器');
+        await refreshHandler.fn.call({}, { stopPropagation() {} });
+        assert.equal(app.state.changesList.length, 2, '点击刷新按钮绝不可清空待审核变更列表');
+        app.dispose();
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        clearFavoritesCacheForTests();
+        clearBookmarksCacheForTests();
         resetKvStoreForTests();
     }
 });

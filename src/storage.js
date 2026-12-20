@@ -276,22 +276,72 @@ export function setDbBubbleSynced(synced) {
 }
 
 /**
- * 内存级作用域快照：按 (chatId, characterId, groupId, isolationKey) 隔离
+ * 持久化 + 内存级作用域审核基线快照：按 (chatId, characterId, groupId, isolationKey) 隔离
+ * - 写入本机 localStorage（绝不膨胀酒馆 settings.json），刷新页面或脚本重载后审核差异依然完整保留
  */
+const MAX_PERSISTED_SNAPSHOT_BYTES = 1800000;
+
+function readPersistedSnapshotMap() {
+    try {
+        const raw = kvGetItem(STORAGE_KEYS.REVIEW_SNAPSHOT);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function persistSnapshotEntry(contextKey, clonedData) {
+    if (!contextKey || !clonedData) return;
+    try {
+        const store = readPersistedSnapshotMap();
+        delete store[contextKey];
+        store[contextKey] = clonedData;
+        const keys = Object.keys(store);
+        while (keys.length > 3) {
+            const oldest = keys.shift();
+            if (oldest) delete store[oldest];
+        }
+        let serialized = JSON.stringify(store);
+        if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) {
+            // 仅保留当前聊天的快照，避免超出 localStorage 配额
+            const single = { [contextKey]: clonedData };
+            serialized = JSON.stringify(single);
+            if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) return;
+        }
+        kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, serialized);
+    } catch {
+        // localStorage 配额不足时仍保留内存快照
+    }
+}
+
 export function loadContextSnapshot(contextKey) {
-    return snapshotByContext.get(contextKey) || null;
+    if (!contextKey) return null;
+    if (snapshotByContext.has(contextKey)) {
+        return snapshotByContext.get(contextKey) || null;
+    }
+    const persisted = readPersistedSnapshotMap();
+    const hit = persisted && persisted[contextKey];
+    if (hit && typeof hit === 'object') {
+        snapshotByContext.set(contextKey, hit);
+        return hit;
+    }
+    return null;
 }
 
 export function saveContextSnapshot(contextKey, rawTableData) {
     if (!contextKey || !rawTableData) return;
+    const cloned = deepClone(rawTableData);
     if (snapshotByContext.has(contextKey)) {
         snapshotByContext.delete(contextKey);
     }
-    snapshotByContext.set(contextKey, deepClone(rawTableData));
+    snapshotByContext.set(contextKey, cloned);
     while (snapshotByContext.size > MAX_SNAPSHOT_CONTEXTS) {
         const oldestKey = snapshotByContext.keys().next().value;
         snapshotByContext.delete(oldestKey);
     }
+    persistSnapshotEntry(contextKey, cloned);
 }
 
 /**

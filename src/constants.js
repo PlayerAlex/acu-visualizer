@@ -3,7 +3,7 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.84';
+export const SCRIPT_VERSION = '14.85';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const EVENT_NS = '.acu_fe';
@@ -34,6 +34,8 @@ export const STORAGE_KEYS = {
     ICON_PRESETS: 'acu_fe_icon_presets_v1',
     REGEX_PRESETS: 'acu_fe_regex_presets_v1',
     FAVORITES: 'acu_fe_favorites_v1',
+    BOOKMARKS: 'acu_fe_bookmarks_v1',
+    REVIEW_SNAPSHOT: 'acu_fe_review_snapshot_v1',
     CONFIG_PROFILES: 'acu_fe_config_profiles_v1',
     CUSTOM_THEMES: 'acu_fe_custom_themes_v1',
 };

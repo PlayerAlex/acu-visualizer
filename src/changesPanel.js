@@ -36,9 +36,8 @@ function buildRowMapById(content) {
     for (let r = 1; r < content.length; r++) {
         const row = content[r];
         if (!Array.isArray(row)) continue;
-        const rowId = row[0] !== null && row[0] !== undefined && String(row[0]) !== ''
-            ? String(row[0])
-            : `__idx_${r - 1}`;
+        const rawId = normalizeCellValue(row[0]).trim();
+        const rowId = rawId !== '' ? rawId : `__idx_${r - 1}`;
         map.set(rowId, { row, dataRowIdx: r - 1, contentIdx: r });
     }
     return map;
@@ -46,25 +45,49 @@ function buildRowMapById(content) {
 
 /**
  * 计算详细变更列表（用于「更新审核」面板与导航角标计数）
+ * - 支持 sheetKey 优先、表名回退匹配（兼容数据库重分配 sheet_* 键）
+ * - 支持表头名优先、列索引回退匹配（兼容列序微调）
  */
 export function collectDetailedChanges(prevRaw, currRaw) {
     const changes = [];
     if (!prevRaw || !currRaw || typeof currRaw !== 'object') return changes;
 
-    const allSheetKeys = new Set([
-        ...Object.keys(currRaw).filter(k => k.startsWith('sheet_')),
-        ...Object.keys(prevRaw).filter(k => k.startsWith('sheet_')),
-    ]);
+    const prevKeys = Object.keys(prevRaw).filter(k => k.startsWith('sheet_'));
+    const currKeys = Object.keys(currRaw).filter(k => k.startsWith('sheet_'));
 
-    for (const sheetKey of allSheetKeys) {
+    const prevByName = new Map();
+    for (const k of prevKeys) {
+        const nm = String(prevRaw[k]?.name || '').trim();
+        if (nm && !prevByName.has(nm)) prevByName.set(nm, k);
+    }
+
+    const matchedPrevKeys = new Set();
+
+    for (const sheetKey of currKeys) {
         const currSheet = currRaw[sheetKey];
-        const prevSheet = prevRaw[sheetKey];
-        const currContent = Array.isArray(currSheet?.content) ? currSheet.content : null;
+        if (!currSheet || typeof currSheet !== 'object') continue;
+        const tableName = String(currSheet.name || sheetKey);
+        const matchedPrevKey = prevRaw[sheetKey]
+            ? sheetKey
+            : (prevByName.get(tableName) || null);
+        if (matchedPrevKey) matchedPrevKeys.add(matchedPrevKey);
+        const prevSheet = matchedPrevKey ? prevRaw[matchedPrevKey] : null;
+
+        const currContent = Array.isArray(currSheet.content) ? currSheet.content : null;
         const prevContent = Array.isArray(prevSheet?.content) ? prevSheet.content : null;
         if (!currContent && !prevContent) continue;
 
-        const headers = (currContent && currContent[0]) || (prevContent && prevContent[0]) || [];
-        const tableName = String(currSheet?.name || prevSheet?.name || sheetKey);
+        const currHeaders = (currContent && Array.isArray(currContent[0])) ? currContent[0] : [];
+        const prevHeaders = (prevContent && Array.isArray(prevContent[0])) ? prevContent[0] : [];
+        const headers = currHeaders.length > 0 ? currHeaders : prevHeaders;
+
+        const prevHeaderIndexMap = new Map();
+        prevHeaders.forEach((h, idx) => {
+            if (idx > 0 && h !== undefined && h !== null && String(h).trim() !== '') {
+                prevHeaderIndexMap.set(String(h).trim(), idx);
+            }
+        });
+
         const prevMap = buildRowMapById(prevContent);
         const currMap = buildRowMapById(currContent);
 
@@ -95,9 +118,13 @@ export function collectDetailedChanges(prevRaw, currRaw) {
             }
 
             const prevRow = prevMap.get(rowId).row;
-            const maxCols = Math.max(currRow.length, prevRow.length);
+            const maxCols = Math.max(currRow.length, currHeaders.length);
             for (let c = 1; c < maxCols; c++) {
-                const oldVal = normalizeCellValue(prevRow[c]);
+                const hName = normalizeCellValue(currHeaders[c]).trim();
+                const prevColIdx = hName && prevHeaderIndexMap.has(hName)
+                    ? prevHeaderIndexMap.get(hName)
+                    : c;
+                const oldVal = normalizeCellValue(prevRow[prevColIdx]);
                 const newVal = normalizeCellValue(currRow[c]);
                 if (oldVal !== newVal) {
                     changes.push({
@@ -108,7 +135,7 @@ export function collectDetailedChanges(prevRaw, currRaw) {
                         rowId,
                         dataRowIdx,
                         colIdx: c,
-                        header: normalizeCellValue(headers[c]) || `列${c}`,
+                        header: hName || normalizeCellValue(prevHeaders[prevColIdx]) || `列${c}`,
                         title,
                         oldValue: oldVal,
                         newValue: newVal,
@@ -123,7 +150,7 @@ export function collectDetailedChanges(prevRaw, currRaw) {
             const rowObj = {};
             const fields = [];
             for (let c = 1; c < prevRow.length; c++) {
-                const h = normalizeCellValue(headers[c]).trim();
+                const h = normalizeCellValue(prevHeaders[c] ?? headers[c]).trim();
                 const val = normalizeCellValue(prevRow[c]);
                 if (h) rowObj[h] = val;
                 if (val.trim() && val.trim() !== 'auto_merged') {
@@ -134,6 +161,41 @@ export function collectDetailedChanges(prevRaw, currRaw) {
                 id: `del::${sheetKey}::${rowId}`,
                 type: 'row_deleted',
                 sheetKey,
+                tableName,
+                rowId,
+                dataRowIdx,
+                title,
+                rowObj,
+                fields,
+            });
+        }
+    }
+
+    // 处理在旧快照中存在、当前整表被删除的表格行
+    for (const prevKey of prevKeys) {
+        if (matchedPrevKeys.has(prevKey)) continue;
+        const prevSheet = prevRaw[prevKey];
+        const prevContent = Array.isArray(prevSheet?.content) ? prevSheet.content : null;
+        if (!prevContent || prevContent.length <= 1) continue;
+        const prevHeaders = Array.isArray(prevContent[0]) ? prevContent[0] : [];
+        const tableName = String(prevSheet?.name || prevKey);
+        const prevMap = buildRowMapById(prevContent);
+        for (const [rowId, { row: prevRow, dataRowIdx }] of prevMap.entries()) {
+            const title = getRowTitleFromArray(prevRow, prevHeaders);
+            const rowObj = {};
+            const fields = [];
+            for (let c = 1; c < prevRow.length; c++) {
+                const h = normalizeCellValue(prevHeaders[c]).trim();
+                const val = normalizeCellValue(prevRow[c]);
+                if (h) rowObj[h] = val;
+                if (val.trim() && val.trim() !== 'auto_merged') {
+                    fields.push({ colIdx: c, header: h || `列${c}`, value: val });
+                }
+            }
+            changes.push({
+                id: `del::${prevKey}::${rowId}`,
+                type: 'row_deleted',
+                sheetKey: prevKey,
                 tableName,
                 rowId,
                 dataRowIdx,
@@ -155,23 +217,41 @@ export function applyAcceptedChangesToSnapshot(prevRaw, currRaw, acceptedChanges
     const nextSnap = deepClone(prevRaw);
     const list = Array.isArray(acceptedChanges) ? acceptedChanges : [acceptedChanges].filter(Boolean);
 
+    const findSnapKeyForChange = change => {
+        if (nextSnap[change.sheetKey]) return change.sheetKey;
+        const targetName = String(change.tableName || '').trim();
+        if (!targetName) return change.sheetKey;
+        for (const k of Object.keys(nextSnap)) {
+            if (k.startsWith('sheet_') && String(nextSnap[k]?.name || '').trim() === targetName) {
+                return k;
+            }
+        }
+        return change.sheetKey;
+    };
+
     for (const c of list) {
         if (!c || !c.sheetKey) continue;
         const currSheet = currRaw[c.sheetKey];
-        if (!nextSnap[c.sheetKey] && currSheet) {
-            nextSnap[c.sheetKey] = deepClone(currSheet);
-            nextSnap[c.sheetKey].content = Array.isArray(currSheet.content) ? [deepClone(currSheet.content[0])] : [];
+        const targetSnapKey = findSnapKeyForChange(c);
+        if (!nextSnap[targetSnapKey] && currSheet) {
+            nextSnap[targetSnapKey] = deepClone(currSheet);
+            nextSnap[targetSnapKey].content = Array.isArray(currSheet.content) ? [deepClone(currSheet.content[0])] : [];
         }
-        const snapSheet = nextSnap[c.sheetKey];
+        const snapSheet = nextSnap[targetSnapKey];
         if (!snapSheet || !Array.isArray(snapSheet.content)) continue;
         const snapMap = buildRowMapById(snapSheet.content);
         const currMap = buildRowMapById(currSheet?.content);
+        const snapHeaders = Array.isArray(snapSheet.content[0]) ? snapSheet.content[0] : [];
 
         if (c.type === 'cell_modified') {
             const snapEntry = snapMap.get(String(c.rowId));
             const currEntry = currMap.get(String(c.rowId));
             if (snapEntry && currEntry && Number.isInteger(c.colIdx)) {
-                snapEntry.row[c.colIdx] = currEntry.row[c.colIdx];
+                const headerIdx = c.header
+                    ? snapHeaders.findIndex((h, idx) => idx > 0 && normalizeCellValue(h).trim() === String(c.header).trim())
+                    : -1;
+                const destCol = headerIdx > 0 ? headerIdx : c.colIdx;
+                snapEntry.row[destCol] = currEntry.row[c.colIdx];
             }
         } else if (c.type === 'row_added') {
             const currEntry = currMap.get(String(c.rowId));
