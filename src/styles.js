@@ -2044,6 +2044,38 @@ export function buildMainStylesText() {
             max-height: var(--acu-text-max-height, none);
             overflow-y: var(--acu-text-overflow, visible);
         }
+        /* 列表视图中值为气泡/标签/复合数值的行：改用 Flex 垂直居中对齐，彻底消除 float:left 标签置顶导致气泡文字下沉 3px 的错位 */
+        .acu-wrapper${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-badge, > .acu-card-value > .acu-num-compound),
+        .acu-preview-overlay${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-badge, > .acu-card-value > .acu-num-compound) {
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            gap: 10px !important;
+        }
+        .acu-wrapper${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-tag-container),
+        .acu-preview-overlay${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-tag-container) {
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: baseline !important;
+            gap: 10px !important;
+        }
+        .acu-wrapper${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-badge, > .acu-card-value > .acu-tag-container, > .acu-card-value > .acu-num-compound) > .acu-card-label,
+        .acu-preview-overlay${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-badge, > .acu-card-value > .acu-tag-container, > .acu-card-value > .acu-num-compound) > .acu-card-label {
+            float: none !important;
+            clear: none !important;
+            margin-right: 0 !important;
+            flex: 0 0 auto !important;
+            line-height: 1.38 !important;
+        }
+        .acu-wrapper${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-badge, > .acu-card-value > .acu-tag-container, > .acu-card-value > .acu-num-compound) > .acu-card-value,
+        .acu-preview-overlay${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-badge, > .acu-card-value > .acu-tag-container, > .acu-card-value > .acu-num-compound) > .acu-card-value {
+            display: flex !important;
+            align-items: center !important;
+            flex-wrap: wrap !important;
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            line-height: 1.38 !important;
+        }
 
         .acu-wrapper${R} .acu-card-body.view-grid,
         .acu-preview-overlay${R} .acu-card-body.view-grid {
