@@ -12,6 +12,8 @@ import {
     kvGetItem,
     kvRemoveItem,
     kvSetItem,
+    registerCacheInvalidator,
+    registerKeyWriteListener,
     resetKvStoreForTests,
 } from './kvStore.js';
 import { deepClone } from './utils.js';
@@ -19,6 +21,40 @@ import { deepClone } from './utils.js';
 const memCache = new Map();
 const snapshotByContext = new Map();
 const MAX_SNAPSHOT_CONTEXTS = 8;
+let snapshotRevision = 0;
+
+// 订阅 kvStore 键级写入通知：任意模块直接写 kvSetItem / kvRemoveItem 时同步刷新 memCache，彻底杜绝缓存脑裂
+registerKeyWriteListener((key, value) => {
+    if (value === null || value === undefined) {
+        memCache.delete(key);
+        if (key === STORAGE_KEYS.REVIEW_SNAPSHOT) {
+            snapshotByContext.clear();
+            snapshotRevision++;
+        }
+    } else {
+        memCache.set(key, String(value));
+    }
+});
+
+registerCacheInvalidator('storage', ({ keepSnapshots = false } = {}) => {
+    memCache.clear();
+    if (!keepSnapshots) {
+        snapshotByContext.clear();
+        snapshotRevision++;
+    }
+});
+
+export function getSnapshotRevision() {
+    return snapshotRevision;
+}
+
+export function getStorageCacheStats() {
+    return {
+        memCacheKeys: memCache.size,
+        snapshotContexts: snapshotByContext.size,
+        snapshotRevision,
+    };
+}
 
 function readRaw(key) {
     if (memCache.has(key)) return memCache.get(key);
@@ -66,6 +102,7 @@ function writeJson(key, value) {
 export function clearStorageCacheForTests() {
     memCache.clear();
     snapshotByContext.clear();
+    snapshotRevision++;
     resetKvStoreForTests();
 }
 
@@ -341,7 +378,25 @@ export function saveContextSnapshot(contextKey, rawTableData) {
         const oldestKey = snapshotByContext.keys().next().value;
         snapshotByContext.delete(oldestKey);
     }
+    snapshotRevision++;
     persistSnapshotEntry(contextKey, cloned);
+}
+
+export function clearContextSnapshot(contextKey) {
+    if (!contextKey) return;
+    if (snapshotByContext.delete(contextKey)) {
+        snapshotRevision++;
+    }
+    try {
+        const store = readPersistedSnapshotMap();
+        if (Object.prototype.hasOwnProperty.call(store, contextKey)) {
+            delete store[contextKey];
+            kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(store));
+            snapshotRevision++;
+        }
+    } catch {
+        // ignore
+    }
 }
 
 /**
@@ -351,5 +406,6 @@ export function clearLocalFrontendCache() {
     const res = kvClearAllFrontendKeys();
     memCache.clear();
     snapshotByContext.clear();
+    snapshotRevision++;
     return res;
 }

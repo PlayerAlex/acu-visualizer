@@ -258,7 +258,6 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null, op
             .attr('title', res.favorited ? '取消收藏' : '收藏此行')
             .find('i')
             .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-star`);
-        showToast('info', res.favorited ? '已加入收藏夹' : '已取消收藏');
         if (onFavoriteChanged) onFavoriteChanged();
     });
     $overlay.find('#qv-back').on('click', () => {
@@ -678,7 +677,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         const ok = crudService.toggleCellLock(api, table.key, row.dataRowIdx, colIdx);
         if (ok) {
             showToast('info', cellLocked ? '已解锁单元格' : '已锁定单元格');
-            actions.refresh(false);
+            actions.refresh(true);
         }
     });
 
@@ -687,7 +686,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         const ok = crudService.toggleRowLock(api, table.key, row.dataRowIdx);
         if (ok) {
             showToast('info', rowLocked ? '已解锁整行' : '已锁定整行');
-            actions.refresh(false);
+            actions.refresh(true);
         }
     });
 
@@ -1964,8 +1963,8 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             <option value="default" ${overrideVal === 'default' ? 'selected' : ''}>默认卡片</option>
                             ${allDefs.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.isCustom ? `[自定义] ${def.name}` : def.name)}</option>`).join('')}
                         </select>
-                        <button type="button" class="acu-setting-action-btn acu-spec-quick-customize-btn" data-table="${escapeAttr(tName)}" data-edit-spec="${escapeAttr(editTargetId)}" style="height:28px; min-width:auto; padding:0 10px;" title="针对「${escapeAttr(tName)}」可视化定制外观">
-                            <i class="fa-solid fa-wand-magic-sparkles"></i> 自定义
+                        <button type="button" class="acu-setting-action-btn acu-spec-quick-customize-btn" data-table="${escapeAttr(tName)}" data-edit-spec="${escapeAttr(editTargetId)}" title="针对「${escapeAttr(tName)}」可视化定制外观">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i><span>自定义</span>
                         </button>
                     </div>
                 </div>
@@ -2345,20 +2344,20 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                         <!-- 4. 表格特化（按表快速一键美化置顶 + 精简模板管理） -->
                         <section class="acu-settings-panel" data-settings-panel="specialize" ${initialTab === 'specialize' ? '' : 'hidden'}>
                             <div class="acu-set-section">
-                                <div class="acu-set-section-title">
-                                    <span>按表快速美化 (${safeTableNames.length})</span>
+                                <div class="acu-set-section-title acu-spec-section-header">
+                                    <span class="acu-spec-section-heading">按表快速美化 (${safeTableNames.length})</span>
                                     <div class="acu-spec-section-actions">
-                                        <button type="button" class="acu-setting-action-btn" id="btn-add-custom-spec" style="height:26px; min-width:auto; padding:0 10px;">
-                                            <i class="fa-solid fa-plus"></i> 新建模板
+                                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn is-primary" id="btn-add-custom-spec">
+                                            <i class="fa-solid fa-plus"></i><span>新建模板</span>
                                         </button>
-                                        <button type="button" class="acu-setting-action-btn" id="btn-import-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导入特化方案 JSON">
-                                            <i class="fa-solid fa-file-import"></i>
+                                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-import-specs" title="导入特化方案 JSON">
+                                            <i class="fa-solid fa-file-import"></i><span>导入方案</span>
                                         </button>
-                                        <button type="button" class="acu-setting-action-btn" id="btn-export-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导出特化方案 JSON">
-                                            <i class="fa-solid fa-file-export"></i>
+                                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-export-specs" title="导出特化方案 JSON">
+                                            <i class="fa-solid fa-file-export"></i><span>导出方案</span>
                                         </button>
-                                        <button type="button" class="acu-setting-action-btn" id="btn-reset-specializations" style="height:26px; min-width:auto; padding:0 10px;">
-                                            <i class="fa-solid fa-rotate-left"></i> 恢复默认
+                                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-reset-specializations">
+                                            <i class="fa-solid fa-rotate-left"></i><span>恢复默认</span>
                                         </button>
                                     </div>
                                 </div>
@@ -2774,7 +2773,11 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         showRegexPresetManagerModal(safeTableNames, { onApplyRegex });
     });
     $dialog.find('#cfg-open-debug-console').on('click', () => {
-        showDebugConsoleModal(tablesByName);
+        showDebugConsoleModal(tablesByName, {
+            onRefreshCaches: () => {
+                if (onRender) onRender(true);
+            },
+        });
     });
     $dialog.find('#cfg-open-config-backup').on('click', () => {
         showConfigBackupModal({

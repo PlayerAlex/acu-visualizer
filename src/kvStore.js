@@ -31,6 +31,69 @@ export const SYNCED_STORAGE_KEY_SET = new Set([
 ]);
 
 let migratedExtRefs = new WeakSet();
+const cacheInvalidators = new Map();
+const keyWriteListeners = new Set();
+let batchDepth = 0;
+let batchDirtyHandle = null;
+
+/**
+ * 注册模块级内存缓存失效回调（统一由 invalidateAllCaches / kvClearAllFrontendKeys 协调清理，杜绝漏清与缓存脑裂）
+ */
+export function registerCacheInvalidator(name, fn) {
+    if (!name || typeof fn !== 'function') return;
+    cacheInvalidators.set(String(name), fn);
+}
+
+/**
+ * 订阅键级写入/删除通知（用于 storage.memCache 等底层缓存与 kvStore 保持强一致）
+ */
+export function registerKeyWriteListener(fn) {
+    if (typeof fn !== 'function') return () => {};
+    keyWriteListeners.add(fn);
+    return () => keyWriteListeners.delete(fn);
+}
+
+function notifyKeyWrite(key, value) {
+    for (const listener of keyWriteListeners) {
+        try {
+            listener(key, value);
+        } catch {
+            // ignore
+        }
+    }
+}
+
+/**
+ * 一键清空全部已注册模块的运行期内存缓存（不删除持久化配置）
+ */
+export function invalidateAllCaches(options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
+    for (const fn of cacheInvalidators.values()) {
+        try {
+            fn(opts);
+        } catch {
+            // ignore
+        }
+    }
+}
+
+/**
+ * 批量写入事务：将多次 kvSetItem / kvRemoveItem 合并为单次 saveSettingsDebounced 落盘
+ */
+export function runKvBatch(fn) {
+    if (typeof fn !== 'function') return undefined;
+    batchDepth++;
+    try {
+        return fn();
+    } finally {
+        batchDepth = Math.max(0, batchDepth - 1);
+        if (batchDepth === 0 && batchDirtyHandle) {
+            const handle = batchDirtyHandle;
+            batchDirtyHandle = null;
+            triggerServerSave(handle, true);
+        }
+    }
+}
 
 function getLocalStorageSafe() {
     try {
@@ -100,8 +163,12 @@ export function getStorageModeLabel() {
         : '浏览器本地缓存 (localStorage)';
 }
 
-function triggerServerSave(handle) {
+function triggerServerSave(handle, forceFlush = false) {
     if (!handle || typeof handle.saveSettingsDebounced !== 'function') return;
+    if (!forceFlush && batchDepth > 0) {
+        batchDirtyHandle = handle;
+        return;
+    }
     try {
         handle.saveSettingsDebounced();
     } catch (err) {
@@ -245,9 +312,27 @@ export function kvSetItem(key, value) {
         try {
             local.setItem(key, str);
         } catch (err) {
-            console.warn(`[ACU-FE] localStorage 写入失败 (${key}):`, err);
+            // 本机 localStorage 配额满时自动淘汰可重建的本地审核快照并重试一次，确保核心配置写入不丢
+            let recovered = false;
+            if (key !== STORAGE_KEYS.REVIEW_SNAPSHOT) {
+                try {
+                    if (local.getItem(STORAGE_KEYS.REVIEW_SNAPSHOT) !== null) {
+                        local.removeItem(STORAGE_KEYS.REVIEW_SNAPSHOT);
+                        notifyKeyWrite(STORAGE_KEYS.REVIEW_SNAPSHOT, null);
+                        local.setItem(key, str);
+                        recovered = true;
+                        console.warn(`[ACU-FE] localStorage 配额不足，已自动释放审核快照缓存并重试保存 (${key})`);
+                    }
+                } catch {
+                    recovered = false;
+                }
+            }
+            if (!recovered) {
+                console.warn(`[ACU-FE] localStorage 写入失败 (${key}):`, err);
+            }
         }
     }
+    notifyKeyWrite(key, str);
 }
 
 export function kvRemoveItem(key) {
@@ -273,6 +358,59 @@ export function kvRemoveItem(key) {
             // ignore
         }
     }
+    notifyKeyWrite(key, null);
+}
+
+/**
+ * 汇总存储层与缓存健康遥测（用于 Debug 控制台排查跨端同步与配额占用）
+ */
+export function getStorageTelemetry() {
+    const handle = getSillyTavernSettingsHandle();
+    const serverAvailable = Boolean(handle);
+    let serverKeyCount = 0;
+    let serverBytes = 0;
+    if (handle) {
+        const box = handle.extensionSettings?.[EXTENSION_SETTINGS_NAMESPACE];
+        if (box && box.store && typeof box.store === 'object') {
+            for (const [k, v] of Object.entries(box.store)) {
+                serverKeyCount++;
+                serverBytes += String(k).length + String(v ?? '').length;
+            }
+        }
+    }
+
+    let localKeyCount = 0;
+    let localBytes = 0;
+    let snapshotBytes = 0;
+    const local = getLocalStorageSafe();
+    if (local) {
+        for (const key of Object.values(STORAGE_KEYS)) {
+            try {
+                const raw = local.getItem(key);
+                if (typeof raw === 'string') {
+                    localKeyCount++;
+                    const size = key.length + raw.length;
+                    localBytes += size;
+                    if (key === STORAGE_KEYS.REVIEW_SNAPSHOT) {
+                        snapshotBytes = raw.length;
+                    }
+                }
+            } catch {
+                // ignore
+            }
+        }
+    }
+
+    return {
+        mode: getStorageModeLabel(),
+        serverAvailable,
+        serverKeyCount,
+        serverBytes,
+        localKeyCount,
+        localBytes,
+        snapshotBytes,
+        registeredCaches: [...cacheInvalidators.keys()],
+    };
 }
 
 /**
@@ -297,7 +435,7 @@ export function kvClearAllFrontendKeys() {
             store: {},
         };
         migratedExtRefs.add(handle.extensionSettings);
-        triggerServerSave(handle);
+        triggerServerSave(handle, true);
     }
 
     const local = getLocalStorageSafe();
@@ -314,9 +452,12 @@ export function kvClearAllFrontendKeys() {
         }
     }
 
+    invalidateAllCaches({ keepSnapshots: false });
     return { removedKeys: removedSet.size };
 }
 
 export function resetKvStoreForTests() {
     migratedExtRefs = new WeakSet();
+    batchDepth = 0;
+    batchDirtyHandle = null;
 }

@@ -8,7 +8,7 @@
 
 import { STORAGE_KEYS } from './constants.js';
 import { crudService, isCellLocked } from './data.js';
-import { kvGetItem, kvSetItem } from './kvStore.js';
+import { kvGetItem, kvSetItem, registerCacheInvalidator } from './kvStore.js';
 import { deepClone, normalizeCellValue } from './utils.js';
 
 export const REGEX_PRESET_VERSION = '1.8.4';
@@ -77,6 +77,10 @@ function genId(prefix) {
 export function clearRegexPresetCacheForTests() {
     regexStoreCache = null;
 }
+
+registerCacheInvalidator('tableRegex', () => {
+    regexStoreCache = null;
+});
 
 /**
  * 解析标准 /pattern/flags 或纯 pattern 字符串
@@ -483,7 +487,7 @@ export function applyRegexRulesToText(value, tableName, columnName, rulesOverrid
 }
 
 /**
- * 对当前数据库全部表格安全应用激活预设的启用规则（严格尊重 2.2+ 表锁与增量 updateCell，零 importTableAsJson）
+ * 对当前数据库全部表格安全应用激活预设的启用规则（严格尊重 2.2+ 表锁与增量 updateCell，多单元格自动启用静默批写 + 批末单次刷新世界书）
  */
 export async function applyActiveRegexPresetToDatabase(api, tablesByName, rulesOverride = null) {
     if (!api || !tablesByName || typeof tablesByName !== 'object') {
@@ -496,9 +500,8 @@ export async function applyActiveRegexPresetToDatabase(api, tablesByName, rulesO
         return { updated: 0, skippedLocked: 0, errors: 0 };
     }
 
-    let updated = 0;
+    const pendingEdits = [];
     let skippedLocked = 0;
-    let errors = 0;
 
     for (const table of Object.values(tablesByName)) {
         if (!table || !Array.isArray(table.rows) || table.rows.length === 0) continue;
@@ -515,7 +518,7 @@ export async function applyActiveRegexPresetToDatabase(api, tablesByName, rulesO
                     skippedLocked++;
                     continue;
                 }
-                const res = await crudService.updateCell(api, {
+                pendingEdits.push({
                     table,
                     tableName: table.name,
                     dataRowIdx: row.dataRowIdx,
@@ -523,10 +526,29 @@ export async function applyActiveRegexPresetToDatabase(api, tablesByName, rulesO
                     headerName,
                     newValue: transformed.value,
                 });
-                if (res.ok) updated++;
-                else errors++;
             }
         }
+    }
+
+    if (pendingEdits.length === 0) {
+        return { updated: 0, skippedLocked, errors: 0 };
+    }
+
+    const isBatch = pendingEdits.length > 1;
+    let updated = 0;
+    let errors = 0;
+
+    for (const edit of pendingEdits) {
+        const res = await crudService.updateCell(api, {
+            ...edit,
+            silent: isBatch,
+        });
+        if (res.ok) updated++;
+        else errors++;
+    }
+
+    if (isBatch && updated > 0) {
+        await crudService.refreshWorldbook(api);
     }
 
     return { updated, skippedLocked, errors };

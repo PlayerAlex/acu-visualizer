@@ -19,11 +19,61 @@ export function readTableDataSnapshot(api) {
     }
 }
 
+const ddlColumnCache = new Map();
+const MAX_DDL_CACHE_ENTRIES = 64;
+
 /**
- * 解析 DDL 中的物理列名列表（顺序与 content[0] 对齐）以支持 hiddenPhysicalColumns
+ * 读取指定历史楼层的只读表格快照（适配 AlbusKen/shujuku exportTableSnapshotsAtMessages）
+ */
+export async function readHistoricalTableSnapshot(api, messageIndex) {
+    if (!api || typeof api.exportTableSnapshotsAtMessages !== 'function') return null;
+    if (!Number.isInteger(messageIndex) || messageIndex < 0) return null;
+
+    const extractSheetMap = payload => {
+        if (!payload || typeof payload !== 'object') return null;
+        const hasSheet = obj => obj && typeof obj === 'object' && Object.keys(obj).some(k => k.startsWith('sheet_'));
+        if (hasSheet(payload)) return payload;
+        const candidates = [
+            payload[messageIndex],
+            payload[String(messageIndex)],
+            payload.snapshots?.[messageIndex],
+            payload.snapshots?.[String(messageIndex)],
+            payload.byMessageIndex?.[messageIndex],
+            payload.byMessageIndex?.[String(messageIndex)],
+            Array.isArray(payload) ? payload[0] : null,
+            Array.isArray(payload.items) ? payload.items[0] : null,
+        ];
+        for (const cand of candidates) {
+            if (!cand || typeof cand !== 'object') continue;
+            if (hasSheet(cand)) return cand;
+            if (hasSheet(cand.data)) return cand.data;
+            if (hasSheet(cand.snapshot)) return cand.snapshot;
+            if (hasSheet(cand.tables)) return cand.tables;
+        }
+        return null;
+    };
+
+    try {
+        const res = await api.exportTableSnapshotsAtMessages([messageIndex], { yieldBudgetMs: 8 });
+        const extracted = extractSheetMap(res);
+        return extracted ? deepClone(extracted) : null;
+    } catch {
+        try {
+            const res = await api.exportTableSnapshotsAtMessages([messageIndex]);
+            const extracted = extractSheetMap(res);
+            return extracted ? deepClone(extracted) : null;
+        } catch {
+            return null;
+        }
+    }
+}
+
+/**
+ * 解析 DDL 中的物理列名列表（顺序与 content[0] 对齐）以支持 hiddenPhysicalColumns，内置有界缓存避免重复正则扫描
  */
 function parseDdlColumnNames(ddl) {
     if (typeof ddl !== 'string' || !ddl.trim()) return [];
+    if (ddlColumnCache.has(ddl)) return ddlColumnCache.get(ddl);
     const match = ddl.match(/CREATE\s+TABLE[^(]*\(([\s\S]*)\)/i);
     if (!match) return [];
     const body = match[1];
@@ -39,6 +89,11 @@ function parseDdlColumnNames(ddl) {
             cols.push(colMatch[1]);
         }
     }
+    if (ddlColumnCache.size >= MAX_DDL_CACHE_ENTRIES) {
+        const oldest = ddlColumnCache.keys().next().value;
+        ddlColumnCache.delete(oldest);
+    }
+    ddlColumnCache.set(ddl, cols);
     return cols;
 }
 
@@ -338,12 +393,28 @@ export function computeDiffMap(prevRaw, currentRaw) {
 
 /**
  * 2.2+ 安全 CRUD 服务：
- * - 全量适配 SQLite + V2 增量存储帧，绝不误退回破坏性的 importTableAsJson 全量覆盖
+ * - 全量适配 AlbusKen/shujuku SQLite + V2 增量存储帧，绝不误退回破坏性的 importTableAsJson 全量覆盖
  * - 使用 awaitFrontendReadback: false 消除 800ms 人工卡顿
- * - 批量删除使用 skipNotify + skipRefresh，最后统一 refreshDataAndWorldbook 一次
+ * - 批量写入（批量删除、表格正则、批量审核还原）统一使用 skipNotify + skipRefresh + skipChatSave，批末单次 refreshDataAndWorldbook
  */
 export const crudService = {
-    async updateCell(api, { table, tableName, dataRowIdx, contentColIdx, headerName, newValue }) {
+    async refreshWorldbook(api) {
+        if (!api || typeof api.refreshDataAndWorldbook !== 'function') return false;
+        try {
+            await api.refreshDataAndWorldbook({ awaitFrontendReadback: false });
+            return true;
+        } catch {
+            try {
+                await api.refreshDataAndWorldbook();
+                return true;
+            } catch (err) {
+                console.warn('[ACU-FE] refreshDataAndWorldbook 失败:', err);
+                return false;
+            }
+        }
+    },
+
+    async updateCell(api, { table, tableName, dataRowIdx, contentColIdx, headerName, newValue, silent = false }) {
         if (!api || typeof api.updateCell !== 'function') {
             return { ok: false, reason: 'api_unavailable', message: '数据库 updateCell 接口不可用' };
         }
@@ -352,14 +423,20 @@ export const crudService = {
         }
 
         const colIdentifier = headerName || contentColIdx;
+        const payload = {
+            tableName,
+            rowIndex: dataRowIdx + 1,
+            colIdentifier,
+            value: newValue,
+            awaitFrontendReadback: false,
+        };
+        if (silent) {
+            payload.skipNotify = true;
+            payload.skipRefresh = true;
+            payload.skipChatSave = true;
+        }
         try {
-            const ok = await api.updateCell({
-                tableName,
-                rowIndex: dataRowIdx + 1,
-                colIdentifier,
-                value: newValue,
-                awaitFrontendReadback: false,
-            });
+            const ok = await api.updateCell(payload);
             if (ok === false) {
                 return { ok: false, reason: 'rejected', message: '保存失败：可能被表锁拦截或未找到目标行' };
             }
@@ -370,7 +447,7 @@ export const crudService = {
         }
     },
 
-    async updateRow(api, { table, tableName, dataRowIdx, updateObj }) {
+    async updateRow(api, { table, tableName, dataRowIdx, updateObj, silent = false }) {
         if (!api || typeof api.updateRow !== 'function') {
             return { ok: false, reason: 'api_unavailable', message: '数据库 updateRow 接口不可用' };
         }
@@ -389,13 +466,19 @@ export const crudService = {
             }
         }
 
+        const payload = {
+            tableName,
+            rowIndex: dataRowIdx + 1,
+            data: updateObj,
+            awaitFrontendReadback: false,
+        };
+        if (silent) {
+            payload.skipNotify = true;
+            payload.skipRefresh = true;
+            payload.skipChatSave = true;
+        }
         try {
-            const ok = await api.updateRow({
-                tableName,
-                rowIndex: dataRowIdx + 1,
-                data: updateObj,
-                awaitFrontendReadback: false,
-            });
+            const ok = await api.updateRow(payload);
             if (ok === false) {
                 return { ok: false, reason: 'rejected', message: '整行保存失败：可能被表锁或 SQLite 约束拦截' };
             }
@@ -406,16 +489,22 @@ export const crudService = {
         }
     },
 
-    async insertRow(api, { tableName, dataObj }) {
+    async insertRow(api, { tableName, dataObj, silent = false }) {
         if (!api || typeof api.insertRow !== 'function') {
             return { ok: false, reason: 'api_unavailable', message: '数据库 insertRow 接口不可用' };
         }
+        const payload = {
+            tableName,
+            data: dataObj || {},
+            awaitFrontendReadback: false,
+        };
+        if (silent) {
+            payload.skipNotify = true;
+            payload.skipRefresh = true;
+            payload.skipChatSave = true;
+        }
         try {
-            const newRowIndex = await api.insertRow({
-                tableName,
-                data: dataObj || {},
-                awaitFrontendReadback: false,
-            });
+            const newRowIndex = await api.insertRow(payload);
             if (typeof newRowIndex !== 'number' || newRowIndex < 1) {
                 return { ok: false, reason: 'rejected', message: '新增行失败：请检查必填列或唯一约束' };
             }
@@ -430,7 +519,7 @@ export const crudService = {
      * 基于稳定 (sheetKey, rowId) 的批量删除：
      * 每次删除前重读最新快照定位实时行号，按倒序静默删除并批末统一刷新世界书
      */
-    async batchDeleteRows(api, pendingDeleteEntries) {
+    async batchDeleteRows(api, pendingDeleteEntries, { skipFinalRefresh = false } = {}) {
         if (!api || typeof api.deleteRow !== 'function') {
             return { ok: false, deleted: 0, skippedLocked: 0, failed: 0, message: '数据库 deleteRow 接口不可用' };
         }
@@ -472,6 +561,7 @@ export const crudService = {
                         rowIndex: apiRowIndex,
                         skipNotify: true,
                         skipRefresh: true,
+                        skipChatSave: true,
                         awaitFrontendReadback: false,
                     });
                     if (ok !== false) deleted++;
@@ -483,12 +573,8 @@ export const crudService = {
             }
         }
 
-        if (deleted > 0 && typeof api.refreshDataAndWorldbook === 'function') {
-            try {
-                await api.refreshDataAndWorldbook();
-            } catch (err) {
-                console.warn('[ACU-FE] 批量删除后 refreshDataAndWorldbook 失败:', err);
-            }
+        if (deleted > 0 && !skipFinalRefresh) {
+            await crudService.refreshWorldbook(api);
         }
 
         return {

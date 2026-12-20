@@ -47,6 +47,7 @@ export function collectAccessibleWindows() {
 
 /**
  * 优先定位承载 SillyTavern 主 DOM (#chat / #send_form) 的宿主窗口，否则取最外层可访问窗口
+ * 注意：仅在命中真实宿主特征（DOM / AutoCardUpdaterAPI / SillyTavern）后才锁定缓存，避免脚本早于宿主加载时误锁空窗口
  */
 export function resolveHost(forceRefresh = false) {
     if (!forceRefresh && cachedHost) return cachedHost;
@@ -56,17 +57,20 @@ export function resolveHost(forceRefresh = false) {
 
     const wins = collectAccessibleWindows();
     if (wins.length === 0) {
-        cachedHost = { window, document: window.document };
-        return cachedHost;
+        return { window, document: window.document };
     }
 
     let picked = wins[wins.length - 1];
+    let confirmed = false;
     for (let i = wins.length - 1; i >= 0; i--) {
         const w = wins[i];
         try {
             const doc = w.document;
-            if (doc && doc.body && (doc.querySelector('#chat, #send_form, #send_textarea') || w.AutoCardUpdaterAPI)) {
+            const hasDomAnchor = Boolean(doc && doc.body && doc.querySelector('#chat, #send_form, #send_textarea'));
+            const hasRuntimeAnchor = Boolean(w.AutoCardUpdaterAPI || w.AutoCardUpdaterV2API || w.SillyTavern);
+            if (hasDomAnchor || hasRuntimeAnchor) {
                 picked = w;
+                confirmed = true;
                 break;
             }
         } catch {
@@ -74,8 +78,11 @@ export function resolveHost(forceRefresh = false) {
         }
     }
 
-    cachedHost = { window: picked, document: picked.document };
-    return cachedHost;
+    const result = { window: picked, document: picked.document };
+    if (confirmed) {
+        cachedHost = result;
+    }
+    return result;
 }
 
 export function resetHostCacheForTests() {
@@ -163,7 +170,7 @@ export function showToast(type, message, title = '') {
 }
 
 /**
- * 获取当前聊天 + 角色 + 隔离槽身份键（2.2+ getTableHistoryContext）
+ * 获取当前聊天 + 角色 + 隔离槽身份键（优先 2.2+ getTableHistoryContext，缺省回退 SillyTavern.getContext 防跨聊天串用）
  */
 export function getHistoryContextKey() {
     const api = getDB();
@@ -171,13 +178,104 @@ export function getHistoryContextKey() {
         if (api && typeof api.getTableHistoryContext === 'function') {
             const ctx = api.getTableHistoryContext();
             if (ctx && typeof ctx === 'object') {
-                return `${ctx.chatId ?? ''}::${ctx.characterId ?? ''}::${ctx.groupId ?? ''}::${ctx.isolationKey ?? ''}`;
+                const key = `${ctx.chatId ?? ''}::${ctx.characterId ?? ''}::${ctx.groupId ?? ''}::${ctx.isolationKey ?? ''}`;
+                if (key !== '::::::') return key;
             }
         }
     } catch {
         // ignore
     }
+    for (const w of collectAccessibleWindows()) {
+        try {
+            const st = w.SillyTavern;
+            if (st && typeof st.getContext === 'function') {
+                const ctx = st.getContext();
+                if (ctx && typeof ctx === 'object') {
+                    const chatId = ctx.chatId ?? '';
+                    const charId = ctx.characterId ?? '';
+                    const groupId = ctx.groupId ?? '';
+                    if (chatId !== '' || charId !== '' || groupId !== '') {
+                        return `st::${chatId}::${charId}::${groupId}`;
+                    }
+                }
+            }
+        } catch {
+            // ignore
+        }
+    }
     return 'default';
+}
+
+/**
+ * 只读探测当前聊天的楼层索引信息（配合 2.2+ exportTableSnapshotsAtMessages 恢复首屏审核基线）
+ */
+export function getLatestHistoryFloorForBaseline() {
+    for (const w of collectAccessibleWindows()) {
+        try {
+            const st = w.SillyTavern;
+            const ctx = st && typeof st.getContext === 'function' ? st.getContext() : null;
+            const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
+            if (!chat || chat.length < 2) continue;
+            const lastIndex = chat.length - 1;
+            // 优先定位最新一条 AI 回复之前的一层；若末尾不是 AI 回复则取前一层
+            let targetAiIdx = lastIndex;
+            while (targetAiIdx > 0 && chat[targetAiIdx]?.is_user) {
+                targetAiIdx--;
+            }
+            const prevIndex = targetAiIdx > 0 ? targetAiIdx - 1 : lastIndex - 1;
+            if (prevIndex >= 0) {
+                return { totalMessages: chat.length, lastIndex, prevIndex };
+            }
+        } catch {
+            // ignore
+        }
+    }
+    return null;
+}
+
+/**
+ * 探测当前宿主 龙血玄黄·数据库（AlbusKen/shujuku）开放的完整接口能力矩阵
+ */
+export function inspectDatabaseCapabilities() {
+    const api = getDB();
+    const v2 = getDBv2();
+    const hasApi = Boolean(api && typeof api === 'object');
+    const hasV2Api = Boolean(v2 && typeof v2 === 'object');
+    const apiVersion = String(
+        (hasV2Api && (v2.version || v2.apiVersion))
+        || (hasApi && (api.version || api.apiVersion))
+        || ''
+    ).trim();
+
+    return {
+        hasApi,
+        hasV2Api,
+        apiVersion,
+        canExportJson: Boolean(hasApi && typeof api.exportTableAsJson === 'function'),
+        canCrud: Boolean(
+            hasApi
+            && typeof api.updateCell === 'function'
+            && typeof api.updateRow === 'function'
+            && typeof api.insertRow === 'function'
+            && typeof api.deleteRow === 'function'
+        ),
+        canRefreshWorldbook: Boolean(hasApi && typeof api.refreshDataAndWorldbook === 'function'),
+        canLocks: Boolean(
+            hasApi
+            && typeof api.getTableLockState === 'function'
+            && typeof api.toggleTableRowLock === 'function'
+            && typeof api.toggleTableCellLock === 'function'
+        ),
+        canHistoryContext: Boolean(hasApi && typeof api.getTableHistoryContext === 'function'),
+        canHistorySnapshots: Boolean(hasApi && typeof api.exportTableSnapshotsAtMessages === 'function'),
+        canCallbacks: Boolean(
+            hasApi
+            && typeof api.registerTableUpdateCallback === 'function'
+            && typeof api.registerTableFillStartCallback === 'function'
+        ),
+        canNoticeBubble: Boolean(hasApi && api.noticeBubble && typeof api.noticeBubble.updateAppearance === 'function'),
+        canTemplate: Boolean(hasApi && typeof api.getTableTemplate === 'function'),
+    };
 }
 
 export function isFillInProgress() {
@@ -277,7 +375,7 @@ export async function openDatabaseVisualizer() {
 
 const MANUAL_UPDATE_METHODS = ['manualUpdate', 'runManualUpdate', 'startManualUpdate', 'triggerManualUpdate'];
 
-export async function triggerManualUpdate() {
+export async function triggerManualUpdate({ confirm = false } = {}) {
     if (isFillInProgress()) {
         showToast('info', '数据库正在填表更新中，请稍候');
         return false;
@@ -289,7 +387,8 @@ export async function triggerManualUpdate() {
             for (const m of MANUAL_UPDATE_METHODS) {
                 if (typeof api[m] !== 'function') continue;
                 try {
-                    return await api[m].call(api);
+                    // 对齐 AlbusKen/shujuku manualUpdate(options?: { confirm?: boolean }) 规范，默认免二次弹窗直达执行
+                    return await api[m].call(api, { confirm: Boolean(confirm) });
                 } catch (err) {
                     console.error(`[ACU-FE] ${m} 失败:`, err);
                     showToast('error', '手动更新调用异常');

@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.85 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.86 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.85';
+    const SCRIPT_VERSION = '14.86';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -1283,6 +1283,7 @@
 
     /**
      * 优先定位承载 SillyTavern 主 DOM (#chat / #send_form) 的宿主窗口，否则取最外层可访问窗口
+     * 注意：仅在命中真实宿主特征（DOM / AutoCardUpdaterAPI / SillyTavern）后才锁定缓存，避免脚本早于宿主加载时误锁空窗口
      */
     function resolveHost(forceRefresh = false) {
         if (!forceRefresh && cachedHost) return cachedHost;
@@ -1292,17 +1293,20 @@
 
         const wins = collectAccessibleWindows();
         if (wins.length === 0) {
-            cachedHost = { window, document: window.document };
-            return cachedHost;
+            return { window, document: window.document };
         }
 
         let picked = wins[wins.length - 1];
+        let confirmed = false;
         for (let i = wins.length - 1; i >= 0; i--) {
             const w = wins[i];
             try {
                 const doc = w.document;
-                if (doc && doc.body && (doc.querySelector('#chat, #send_form, #send_textarea') || w.AutoCardUpdaterAPI)) {
+                const hasDomAnchor = Boolean(doc && doc.body && doc.querySelector('#chat, #send_form, #send_textarea'));
+                const hasRuntimeAnchor = Boolean(w.AutoCardUpdaterAPI || w.AutoCardUpdaterV2API || w.SillyTavern);
+                if (hasDomAnchor || hasRuntimeAnchor) {
                     picked = w;
+                    confirmed = true;
                     break;
                 }
             } catch {
@@ -1310,8 +1314,11 @@
             }
         }
 
-        cachedHost = { window: picked, document: picked.document };
-        return cachedHost;
+        const result = { window: picked, document: picked.document };
+        if (confirmed) {
+            cachedHost = result;
+        }
+        return result;
     }
 
     function resetHostCacheForTests() {
@@ -1399,7 +1406,7 @@
     }
 
     /**
-     * 获取当前聊天 + 角色 + 隔离槽身份键（2.2+ getTableHistoryContext）
+     * 获取当前聊天 + 角色 + 隔离槽身份键（优先 2.2+ getTableHistoryContext，缺省回退 SillyTavern.getContext 防跨聊天串用）
      */
     function getHistoryContextKey() {
         const api = getDB();
@@ -1407,13 +1414,104 @@
             if (api && typeof api.getTableHistoryContext === 'function') {
                 const ctx = api.getTableHistoryContext();
                 if (ctx && typeof ctx === 'object') {
-                    return `${ctx.chatId ?? ''}::${ctx.characterId ?? ''}::${ctx.groupId ?? ''}::${ctx.isolationKey ?? ''}`;
+                    const key = `${ctx.chatId ?? ''}::${ctx.characterId ?? ''}::${ctx.groupId ?? ''}::${ctx.isolationKey ?? ''}`;
+                    if (key !== '::::::') return key;
                 }
             }
         } catch {
             // ignore
         }
+        for (const w of collectAccessibleWindows()) {
+            try {
+                const st = w.SillyTavern;
+                if (st && typeof st.getContext === 'function') {
+                    const ctx = st.getContext();
+                    if (ctx && typeof ctx === 'object') {
+                        const chatId = ctx.chatId ?? '';
+                        const charId = ctx.characterId ?? '';
+                        const groupId = ctx.groupId ?? '';
+                        if (chatId !== '' || charId !== '' || groupId !== '') {
+                            return `st::${chatId}::${charId}::${groupId}`;
+                        }
+                    }
+                }
+            } catch {
+                // ignore
+            }
+        }
         return 'default';
+    }
+
+    /**
+     * 只读探测当前聊天的楼层索引信息（配合 2.2+ exportTableSnapshotsAtMessages 恢复首屏审核基线）
+     */
+    function getLatestHistoryFloorForBaseline() {
+        for (const w of collectAccessibleWindows()) {
+            try {
+                const st = w.SillyTavern;
+                const ctx = st && typeof st.getContext === 'function' ? st.getContext() : null;
+                const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
+                if (!chat || chat.length < 2) continue;
+                const lastIndex = chat.length - 1;
+                // 优先定位最新一条 AI 回复之前的一层；若末尾不是 AI 回复则取前一层
+                let targetAiIdx = lastIndex;
+                while (targetAiIdx > 0 && chat[targetAiIdx]?.is_user) {
+                    targetAiIdx--;
+                }
+                const prevIndex = targetAiIdx > 0 ? targetAiIdx - 1 : lastIndex - 1;
+                if (prevIndex >= 0) {
+                    return { totalMessages: chat.length, lastIndex, prevIndex };
+                }
+            } catch {
+                // ignore
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 探测当前宿主 龙血玄黄·数据库（AlbusKen/shujuku）开放的完整接口能力矩阵
+     */
+    function inspectDatabaseCapabilities() {
+        const api = getDB();
+        const v2 = getDBv2();
+        const hasApi = Boolean(api && typeof api === 'object');
+        const hasV2Api = Boolean(v2 && typeof v2 === 'object');
+        const apiVersion = String(
+            (hasV2Api && (v2.version || v2.apiVersion))
+            || (hasApi && (api.version || api.apiVersion))
+            || ''
+        ).trim();
+
+        return {
+            hasApi,
+            hasV2Api,
+            apiVersion,
+            canExportJson: Boolean(hasApi && typeof api.exportTableAsJson === 'function'),
+            canCrud: Boolean(
+                hasApi
+                && typeof api.updateCell === 'function'
+                && typeof api.updateRow === 'function'
+                && typeof api.insertRow === 'function'
+                && typeof api.deleteRow === 'function'
+            ),
+            canRefreshWorldbook: Boolean(hasApi && typeof api.refreshDataAndWorldbook === 'function'),
+            canLocks: Boolean(
+                hasApi
+                && typeof api.getTableLockState === 'function'
+                && typeof api.toggleTableRowLock === 'function'
+                && typeof api.toggleTableCellLock === 'function'
+            ),
+            canHistoryContext: Boolean(hasApi && typeof api.getTableHistoryContext === 'function'),
+            canHistorySnapshots: Boolean(hasApi && typeof api.exportTableSnapshotsAtMessages === 'function'),
+            canCallbacks: Boolean(
+                hasApi
+                && typeof api.registerTableUpdateCallback === 'function'
+                && typeof api.registerTableFillStartCallback === 'function'
+            ),
+            canNoticeBubble: Boolean(hasApi && api.noticeBubble && typeof api.noticeBubble.updateAppearance === 'function'),
+            canTemplate: Boolean(hasApi && typeof api.getTableTemplate === 'function'),
+        };
     }
 
     function isFillInProgress() {
@@ -1513,7 +1611,7 @@
 
     const MANUAL_UPDATE_METHODS = ['manualUpdate', 'runManualUpdate', 'startManualUpdate', 'triggerManualUpdate'];
 
-    async function triggerManualUpdate() {
+    async function triggerManualUpdate({ confirm = false } = {}) {
         if (isFillInProgress()) {
             showToast('info', '数据库正在填表更新中，请稍候');
             return false;
@@ -1525,7 +1623,8 @@
                 for (const m of MANUAL_UPDATE_METHODS) {
                     if (typeof api[m] !== 'function') continue;
                     try {
-                        return await api[m].call(api);
+                        // 对齐 AlbusKen/shujuku manualUpdate(options?: { confirm?: boolean }) 规范，默认免二次弹窗直达执行
+                        return await api[m].call(api, { confirm: Boolean(confirm) });
                     } catch (err) {
                         console.error(`[ACU-FE] ${m} 失败:`, err);
                         showToast('error', '手动更新调用异常');
@@ -1560,7 +1659,7 @@
         return true;
     }
 
-    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
+    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, getLatestHistoryFloorForBaseline, inspectDatabaseCapabilities, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
   },
   './kvStore.js': function (exports, __require) {
     /**
@@ -1596,6 +1695,69 @@
     ]);
 
     let migratedExtRefs = new WeakSet();
+    const cacheInvalidators = new Map();
+    const keyWriteListeners = new Set();
+    let batchDepth = 0;
+    let batchDirtyHandle = null;
+
+    /**
+     * 注册模块级内存缓存失效回调（统一由 invalidateAllCaches / kvClearAllFrontendKeys 协调清理，杜绝漏清与缓存脑裂）
+     */
+    function registerCacheInvalidator(name, fn) {
+        if (!name || typeof fn !== 'function') return;
+        cacheInvalidators.set(String(name), fn);
+    }
+
+    /**
+     * 订阅键级写入/删除通知（用于 storage.memCache 等底层缓存与 kvStore 保持强一致）
+     */
+    function registerKeyWriteListener(fn) {
+        if (typeof fn !== 'function') return () => {};
+        keyWriteListeners.add(fn);
+        return () => keyWriteListeners.delete(fn);
+    }
+
+    function notifyKeyWrite(key, value) {
+        for (const listener of keyWriteListeners) {
+            try {
+                listener(key, value);
+            } catch {
+                // ignore
+            }
+        }
+    }
+
+    /**
+     * 一键清空全部已注册模块的运行期内存缓存（不删除持久化配置）
+     */
+    function invalidateAllCaches(options = {}) {
+        const opts = options && typeof options === 'object' ? options : {};
+        for (const fn of cacheInvalidators.values()) {
+            try {
+                fn(opts);
+            } catch {
+                // ignore
+            }
+        }
+    }
+
+    /**
+     * 批量写入事务：将多次 kvSetItem / kvRemoveItem 合并为单次 saveSettingsDebounced 落盘
+     */
+    function runKvBatch(fn) {
+        if (typeof fn !== 'function') return undefined;
+        batchDepth++;
+        try {
+            return fn();
+        } finally {
+            batchDepth = Math.max(0, batchDepth - 1);
+            if (batchDepth === 0 && batchDirtyHandle) {
+                const handle = batchDirtyHandle;
+                batchDirtyHandle = null;
+                triggerServerSave(handle, true);
+            }
+        }
+    }
 
     function getLocalStorageSafe() {
         try {
@@ -1665,8 +1827,12 @@
             : '浏览器本地缓存 (localStorage)';
     }
 
-    function triggerServerSave(handle) {
+    function triggerServerSave(handle, forceFlush = false) {
         if (!handle || typeof handle.saveSettingsDebounced !== 'function') return;
+        if (!forceFlush && batchDepth > 0) {
+            batchDirtyHandle = handle;
+            return;
+        }
         try {
             handle.saveSettingsDebounced();
         } catch (err) {
@@ -1810,9 +1976,27 @@
             try {
                 local.setItem(key, str);
             } catch (err) {
-                console.warn(`[ACU-FE] localStorage 写入失败 (${key}):`, err);
+                // 本机 localStorage 配额满时自动淘汰可重建的本地审核快照并重试一次，确保核心配置写入不丢
+                let recovered = false;
+                if (key !== STORAGE_KEYS.REVIEW_SNAPSHOT) {
+                    try {
+                        if (local.getItem(STORAGE_KEYS.REVIEW_SNAPSHOT) !== null) {
+                            local.removeItem(STORAGE_KEYS.REVIEW_SNAPSHOT);
+                            notifyKeyWrite(STORAGE_KEYS.REVIEW_SNAPSHOT, null);
+                            local.setItem(key, str);
+                            recovered = true;
+                            console.warn(`[ACU-FE] localStorage 配额不足，已自动释放审核快照缓存并重试保存 (${key})`);
+                        }
+                    } catch {
+                        recovered = false;
+                    }
+                }
+                if (!recovered) {
+                    console.warn(`[ACU-FE] localStorage 写入失败 (${key}):`, err);
+                }
             }
         }
+        notifyKeyWrite(key, str);
     }
 
     function kvRemoveItem(key) {
@@ -1838,6 +2022,59 @@
                 // ignore
             }
         }
+        notifyKeyWrite(key, null);
+    }
+
+    /**
+     * 汇总存储层与缓存健康遥测（用于 Debug 控制台排查跨端同步与配额占用）
+     */
+    function getStorageTelemetry() {
+        const handle = getSillyTavernSettingsHandle();
+        const serverAvailable = Boolean(handle);
+        let serverKeyCount = 0;
+        let serverBytes = 0;
+        if (handle) {
+            const box = handle.extensionSettings?.[EXTENSION_SETTINGS_NAMESPACE];
+            if (box && box.store && typeof box.store === 'object') {
+                for (const [k, v] of Object.entries(box.store)) {
+                    serverKeyCount++;
+                    serverBytes += String(k).length + String(v ?? '').length;
+                }
+            }
+        }
+
+        let localKeyCount = 0;
+        let localBytes = 0;
+        let snapshotBytes = 0;
+        const local = getLocalStorageSafe();
+        if (local) {
+            for (const key of Object.values(STORAGE_KEYS)) {
+                try {
+                    const raw = local.getItem(key);
+                    if (typeof raw === 'string') {
+                        localKeyCount++;
+                        const size = key.length + raw.length;
+                        localBytes += size;
+                        if (key === STORAGE_KEYS.REVIEW_SNAPSHOT) {
+                            snapshotBytes = raw.length;
+                        }
+                    }
+                } catch {
+                    // ignore
+                }
+            }
+        }
+
+        return {
+            mode: getStorageModeLabel(),
+            serverAvailable,
+            serverKeyCount,
+            serverBytes,
+            localKeyCount,
+            localBytes,
+            snapshotBytes,
+            registeredCaches: [...cacheInvalidators.keys()],
+        };
     }
 
     /**
@@ -1862,7 +2099,7 @@
                 store: {},
             };
             migratedExtRefs.add(handle.extensionSettings);
-            triggerServerSave(handle);
+            triggerServerSave(handle, true);
         }
 
         const local = getLocalStorageSafe();
@@ -1879,14 +2116,17 @@
             }
         }
 
+        invalidateAllCaches({ keepSnapshots: false });
         return { removedKeys: removedSet.size };
     }
 
     function resetKvStoreForTests() {
         migratedExtRefs = new WeakSet();
+        batchDepth = 0;
+        batchDirtyHandle = null;
     }
 
-    Object.assign(exports, { EXTENSION_SETTINGS_NAMESPACE, SYNCED_STORAGE_KEY_SET, getSillyTavernSettingsHandle, isServerSettingsAvailable, getStorageModeLabel, syncLegacyLocalStorageToServer, kvGetItem, kvSetItem, kvRemoveItem, kvClearAllFrontendKeys, resetKvStoreForTests });
+    Object.assign(exports, { EXTENSION_SETTINGS_NAMESPACE, SYNCED_STORAGE_KEY_SET, registerCacheInvalidator, registerKeyWriteListener, invalidateAllCaches, runKvBatch, getSillyTavernSettingsHandle, isServerSettingsAvailable, getStorageModeLabel, syncLegacyLocalStorageToServer, kvGetItem, kvSetItem, kvRemoveItem, getStorageTelemetry, kvClearAllFrontendKeys, resetKvStoreForTests });
   },
   './customThemes.js': function (exports, __require) {
     /**
@@ -1898,7 +2138,7 @@
 
     const { ROOT_CLASS, STORAGE_KEYS, THEMES, THEME_VARS } = __require('./constants.js');
     const { getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
-    const { kvGetItem, kvSetItem } = __require('./kvStore.js');
+    const { kvGetItem, kvSetItem, registerCacheInvalidator } = __require('./kvStore.js');
     const { clamp, deepClone, escapeAttr, escapeHtml } = __require('./utils.js');
 
     const CUSTOM_THEME_ID_PREFIX = 'custom_';
@@ -1912,6 +2152,10 @@
     function clearCustomThemesCacheForTests() {
         customThemesCache = null;
     }
+
+    registerCacheInvalidator('customThemes', () => {
+        customThemesCache = null;
+    });
 
     function normalizeHexColor(raw, fallback = '#252525') {
         const s = String(raw || '').trim();
@@ -2761,12 +3005,46 @@
     const { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } = __require('./constants.js');
     const { isValidThemeId } = __require('./customThemes.js');
     const { getHostWindow } = __require('./host.js');
-    const { kvClearAllFrontendKeys, kvGetItem, kvRemoveItem, kvSetItem, resetKvStoreForTests, } = __require('./kvStore.js');
+    const { kvClearAllFrontendKeys, kvGetItem, kvRemoveItem, kvSetItem, registerCacheInvalidator, registerKeyWriteListener, resetKvStoreForTests, } = __require('./kvStore.js');
     const { deepClone } = __require('./utils.js');
 
     const memCache = new Map();
     const snapshotByContext = new Map();
     const MAX_SNAPSHOT_CONTEXTS = 8;
+    let snapshotRevision = 0;
+
+    // 订阅 kvStore 键级写入通知：任意模块直接写 kvSetItem / kvRemoveItem 时同步刷新 memCache，彻底杜绝缓存脑裂
+    registerKeyWriteListener((key, value) => {
+        if (value === null || value === undefined) {
+            memCache.delete(key);
+            if (key === STORAGE_KEYS.REVIEW_SNAPSHOT) {
+                snapshotByContext.clear();
+                snapshotRevision++;
+            }
+        } else {
+            memCache.set(key, String(value));
+        }
+    });
+
+    registerCacheInvalidator('storage', ({ keepSnapshots = false } = {}) => {
+        memCache.clear();
+        if (!keepSnapshots) {
+            snapshotByContext.clear();
+            snapshotRevision++;
+        }
+    });
+
+    function getSnapshotRevision() {
+        return snapshotRevision;
+    }
+
+    function getStorageCacheStats() {
+        return {
+            memCacheKeys: memCache.size,
+            snapshotContexts: snapshotByContext.size,
+            snapshotRevision,
+        };
+    }
 
     function readRaw(key) {
         if (memCache.has(key)) return memCache.get(key);
@@ -2814,6 +3092,7 @@
     function clearStorageCacheForTests() {
         memCache.clear();
         snapshotByContext.clear();
+        snapshotRevision++;
         resetKvStoreForTests();
     }
 
@@ -3089,7 +3368,25 @@
             const oldestKey = snapshotByContext.keys().next().value;
             snapshotByContext.delete(oldestKey);
         }
+        snapshotRevision++;
         persistSnapshotEntry(contextKey, cloned);
+    }
+
+    function clearContextSnapshot(contextKey) {
+        if (!contextKey) return;
+        if (snapshotByContext.delete(contextKey)) {
+            snapshotRevision++;
+        }
+        try {
+            const store = readPersistedSnapshotMap();
+            if (Object.prototype.hasOwnProperty.call(store, contextKey)) {
+                delete store[contextKey];
+                kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(store));
+                snapshotRevision++;
+            }
+        } catch {
+            // ignore
+        }
     }
 
     /**
@@ -3099,10 +3396,11 @@
         const res = kvClearAllFrontendKeys();
         memCache.clear();
         snapshotByContext.clear();
+        snapshotRevision++;
         return res;
     }
 
-    Object.assign(exports, { clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsExpandedGroups, saveSettingsExpandedGroups, getSettingsActiveTab, saveSettingsActiveTab, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, getDbBubbleSynced, setDbBubbleSynced, loadContextSnapshot, saveContextSnapshot, clearLocalFrontendCache });
+    Object.assign(exports, { getSnapshotRevision, getStorageCacheStats, clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsExpandedGroups, saveSettingsExpandedGroups, getSettingsActiveTab, saveSettingsActiveTab, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, getDbBubbleSynced, setDbBubbleSynced, loadContextSnapshot, saveContextSnapshot, clearContextSnapshot, clearLocalFrontendCache });
   },
   './data.js': function (exports, __require) {
     /**
@@ -3126,11 +3424,61 @@
         }
     }
 
+    const ddlColumnCache = new Map();
+    const MAX_DDL_CACHE_ENTRIES = 64;
+
     /**
-     * 解析 DDL 中的物理列名列表（顺序与 content[0] 对齐）以支持 hiddenPhysicalColumns
+     * 读取指定历史楼层的只读表格快照（适配 AlbusKen/shujuku exportTableSnapshotsAtMessages）
+     */
+    async function readHistoricalTableSnapshot(api, messageIndex) {
+        if (!api || typeof api.exportTableSnapshotsAtMessages !== 'function') return null;
+        if (!Number.isInteger(messageIndex) || messageIndex < 0) return null;
+
+        const extractSheetMap = payload => {
+            if (!payload || typeof payload !== 'object') return null;
+            const hasSheet = obj => obj && typeof obj === 'object' && Object.keys(obj).some(k => k.startsWith('sheet_'));
+            if (hasSheet(payload)) return payload;
+            const candidates = [
+                payload[messageIndex],
+                payload[String(messageIndex)],
+                payload.snapshots?.[messageIndex],
+                payload.snapshots?.[String(messageIndex)],
+                payload.byMessageIndex?.[messageIndex],
+                payload.byMessageIndex?.[String(messageIndex)],
+                Array.isArray(payload) ? payload[0] : null,
+                Array.isArray(payload.items) ? payload.items[0] : null,
+            ];
+            for (const cand of candidates) {
+                if (!cand || typeof cand !== 'object') continue;
+                if (hasSheet(cand)) return cand;
+                if (hasSheet(cand.data)) return cand.data;
+                if (hasSheet(cand.snapshot)) return cand.snapshot;
+                if (hasSheet(cand.tables)) return cand.tables;
+            }
+            return null;
+        };
+
+        try {
+            const res = await api.exportTableSnapshotsAtMessages([messageIndex], { yieldBudgetMs: 8 });
+            const extracted = extractSheetMap(res);
+            return extracted ? deepClone(extracted) : null;
+        } catch {
+            try {
+                const res = await api.exportTableSnapshotsAtMessages([messageIndex]);
+                const extracted = extractSheetMap(res);
+                return extracted ? deepClone(extracted) : null;
+            } catch {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * 解析 DDL 中的物理列名列表（顺序与 content[0] 对齐）以支持 hiddenPhysicalColumns，内置有界缓存避免重复正则扫描
      */
     function parseDdlColumnNames(ddl) {
         if (typeof ddl !== 'string' || !ddl.trim()) return [];
+        if (ddlColumnCache.has(ddl)) return ddlColumnCache.get(ddl);
         const match = ddl.match(/CREATE\s+TABLE[^(]*\(([\s\S]*)\)/i);
         if (!match) return [];
         const body = match[1];
@@ -3146,6 +3494,11 @@
                 cols.push(colMatch[1]);
             }
         }
+        if (ddlColumnCache.size >= MAX_DDL_CACHE_ENTRIES) {
+            const oldest = ddlColumnCache.keys().next().value;
+            ddlColumnCache.delete(oldest);
+        }
+        ddlColumnCache.set(ddl, cols);
         return cols;
     }
 
@@ -3445,12 +3798,28 @@
 
     /**
      * 2.2+ 安全 CRUD 服务：
-     * - 全量适配 SQLite + V2 增量存储帧，绝不误退回破坏性的 importTableAsJson 全量覆盖
+     * - 全量适配 AlbusKen/shujuku SQLite + V2 增量存储帧，绝不误退回破坏性的 importTableAsJson 全量覆盖
      * - 使用 awaitFrontendReadback: false 消除 800ms 人工卡顿
-     * - 批量删除使用 skipNotify + skipRefresh，最后统一 refreshDataAndWorldbook 一次
+     * - 批量写入（批量删除、表格正则、批量审核还原）统一使用 skipNotify + skipRefresh + skipChatSave，批末单次 refreshDataAndWorldbook
      */
     const crudService = {
-        async updateCell(api, { table, tableName, dataRowIdx, contentColIdx, headerName, newValue }) {
+        async refreshWorldbook(api) {
+            if (!api || typeof api.refreshDataAndWorldbook !== 'function') return false;
+            try {
+                await api.refreshDataAndWorldbook({ awaitFrontendReadback: false });
+                return true;
+            } catch {
+                try {
+                    await api.refreshDataAndWorldbook();
+                    return true;
+                } catch (err) {
+                    console.warn('[ACU-FE] refreshDataAndWorldbook 失败:', err);
+                    return false;
+                }
+            }
+        },
+
+        async updateCell(api, { table, tableName, dataRowIdx, contentColIdx, headerName, newValue, silent = false }) {
             if (!api || typeof api.updateCell !== 'function') {
                 return { ok: false, reason: 'api_unavailable', message: '数据库 updateCell 接口不可用' };
             }
@@ -3459,14 +3828,20 @@
             }
 
             const colIdentifier = headerName || contentColIdx;
+            const payload = {
+                tableName,
+                rowIndex: dataRowIdx + 1,
+                colIdentifier,
+                value: newValue,
+                awaitFrontendReadback: false,
+            };
+            if (silent) {
+                payload.skipNotify = true;
+                payload.skipRefresh = true;
+                payload.skipChatSave = true;
+            }
             try {
-                const ok = await api.updateCell({
-                    tableName,
-                    rowIndex: dataRowIdx + 1,
-                    colIdentifier,
-                    value: newValue,
-                    awaitFrontendReadback: false,
-                });
+                const ok = await api.updateCell(payload);
                 if (ok === false) {
                     return { ok: false, reason: 'rejected', message: '保存失败：可能被表锁拦截或未找到目标行' };
                 }
@@ -3477,7 +3852,7 @@
             }
         },
 
-        async updateRow(api, { table, tableName, dataRowIdx, updateObj }) {
+        async updateRow(api, { table, tableName, dataRowIdx, updateObj, silent = false }) {
             if (!api || typeof api.updateRow !== 'function') {
                 return { ok: false, reason: 'api_unavailable', message: '数据库 updateRow 接口不可用' };
             }
@@ -3496,13 +3871,19 @@
                 }
             }
 
+            const payload = {
+                tableName,
+                rowIndex: dataRowIdx + 1,
+                data: updateObj,
+                awaitFrontendReadback: false,
+            };
+            if (silent) {
+                payload.skipNotify = true;
+                payload.skipRefresh = true;
+                payload.skipChatSave = true;
+            }
             try {
-                const ok = await api.updateRow({
-                    tableName,
-                    rowIndex: dataRowIdx + 1,
-                    data: updateObj,
-                    awaitFrontendReadback: false,
-                });
+                const ok = await api.updateRow(payload);
                 if (ok === false) {
                     return { ok: false, reason: 'rejected', message: '整行保存失败：可能被表锁或 SQLite 约束拦截' };
                 }
@@ -3513,16 +3894,22 @@
             }
         },
 
-        async insertRow(api, { tableName, dataObj }) {
+        async insertRow(api, { tableName, dataObj, silent = false }) {
             if (!api || typeof api.insertRow !== 'function') {
                 return { ok: false, reason: 'api_unavailable', message: '数据库 insertRow 接口不可用' };
             }
+            const payload = {
+                tableName,
+                data: dataObj || {},
+                awaitFrontendReadback: false,
+            };
+            if (silent) {
+                payload.skipNotify = true;
+                payload.skipRefresh = true;
+                payload.skipChatSave = true;
+            }
             try {
-                const newRowIndex = await api.insertRow({
-                    tableName,
-                    data: dataObj || {},
-                    awaitFrontendReadback: false,
-                });
+                const newRowIndex = await api.insertRow(payload);
                 if (typeof newRowIndex !== 'number' || newRowIndex < 1) {
                     return { ok: false, reason: 'rejected', message: '新增行失败：请检查必填列或唯一约束' };
                 }
@@ -3537,7 +3924,7 @@
          * 基于稳定 (sheetKey, rowId) 的批量删除：
          * 每次删除前重读最新快照定位实时行号，按倒序静默删除并批末统一刷新世界书
          */
-        async batchDeleteRows(api, pendingDeleteEntries) {
+        async batchDeleteRows(api, pendingDeleteEntries, { skipFinalRefresh = false } = {}) {
             if (!api || typeof api.deleteRow !== 'function') {
                 return { ok: false, deleted: 0, skippedLocked: 0, failed: 0, message: '数据库 deleteRow 接口不可用' };
             }
@@ -3579,6 +3966,7 @@
                             rowIndex: apiRowIndex,
                             skipNotify: true,
                             skipRefresh: true,
+                            skipChatSave: true,
                             awaitFrontendReadback: false,
                         });
                         if (ok !== false) deleted++;
@@ -3590,12 +3978,8 @@
                 }
             }
 
-            if (deleted > 0 && typeof api.refreshDataAndWorldbook === 'function') {
-                try {
-                    await api.refreshDataAndWorldbook();
-                } catch (err) {
-                    console.warn('[ACU-FE] 批量删除后 refreshDataAndWorldbook 失败:', err);
-                }
+            if (deleted > 0 && !skipFinalRefresh) {
+                await crudService.refreshWorldbook(api);
             }
 
             return {
@@ -3627,7 +4011,7 @@
         },
     };
 
-    Object.assign(exports, { crudService, readTableDataSnapshot, computeHiddenColIndices, readSheetLockState, isRowLocked, isColLocked, isCellLocked, isRowDeleteBlockedByLock, processJsonData, computeDiffMap });
+    Object.assign(exports, { crudService, readTableDataSnapshot, readHistoricalTableSnapshot, computeHiddenColIndices, readSheetLockState, isRowLocked, isColLocked, isCellLocked, isRowDeleteBlockedByLock, processJsonData, computeDiffMap });
   },
   './diceCompat.js': function (exports, __require) {
     /**
@@ -4280,7 +4664,7 @@
 
     const { STORAGE_KEYS } = __require('./constants.js');
     const { getHostWindow } = __require('./host.js');
-    const { kvGetItem, kvSetItem } = __require('./kvStore.js');
+    const { kvGetItem, kvSetItem, registerCacheInvalidator } = __require('./kvStore.js');
     const { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } = __require('./utils.js');
 
     const ICON_PACK_SCHEMA_VERSION = 1;
@@ -4288,11 +4672,21 @@
     const ALLOWED_LOCAL_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
     const IDB_NAME = 'acu_fe_icon_assets_v1';
     const IDB_STORE = 'icons';
+    const MAX_LOCAL_ICON_CACHE_ENTRIES = 120;
 
     const localAssetUrlCache = new Map(); // localKey -> dataUrl
     const failedUrlSet = new Set();
     const failedLocalKeySet = new Set();
     let storeCache = null;
+
+    function setBoundedLocalAssetCache(key, val) {
+        if (localAssetUrlCache.has(key)) localAssetUrlCache.delete(key);
+        localAssetUrlCache.set(key, val);
+        while (localAssetUrlCache.size > MAX_LOCAL_ICON_CACHE_ENTRIES) {
+            const oldest = localAssetUrlCache.keys().next().value;
+            localAssetUrlCache.delete(oldest);
+        }
+    }
 
     function getIdbBackend() {
         try {
@@ -4336,7 +4730,7 @@
         const key = String(localKey || '').trim();
         const val = String(dataUrl || '').trim();
         if (!key || !val) return false;
-        localAssetUrlCache.set(key, val);
+        setBoundedLocalAssetCache(key, val);
         failedLocalKeySet.delete(key);
         try {
             const db = await openIconDb();
@@ -4368,7 +4762,7 @@
                 req.onerror = () => reject(req.error || new Error('读取本地图标失败'));
             });
             db.close();
-            if (val) localAssetUrlCache.set(key, val);
+            if (val) setBoundedLocalAssetCache(key, val);
             return val || '';
         } catch {
             return '';
@@ -4401,6 +4795,12 @@
         failedUrlSet.clear();
         failedLocalKeySet.clear();
     }
+
+    registerCacheInvalidator('iconPresets', () => {
+        storeCache = null;
+        failedUrlSet.clear();
+        failedLocalKeySet.clear();
+    });
 
     function buildIconEntryKey(tableName, itemName) {
         return `${String(tableName || '').trim().toLowerCase()}::${String(itemName || '').trim().toLowerCase()}`;
@@ -4833,7 +5233,7 @@
     const { STORAGE_KEYS, TAB_FAVORITES } = __require('./constants.js');
     const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
-    const { kvGetItem, kvSetItem } = __require('./kvStore.js');
+    const { kvGetItem, kvSetItem, registerCacheInvalidator } = __require('./kvStore.js');
     const { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } = __require('./utils.js');
 
     let favStoreCache = null;
@@ -4871,6 +5271,10 @@
     function clearBookmarksCacheForTests() {
         bookmarkSetCache = null;
     }
+
+    registerCacheInvalidator('bookmarks', () => {
+        bookmarkSetCache = null;
+    });
 
     function getBookmarkedKeys() {
         return [...readBookmarkSet()];
@@ -4942,6 +5346,10 @@
     function clearFavoritesCacheForTests() {
         favStoreCache = null;
     }
+
+    registerCacheInvalidator('favorites', () => {
+        favStoreCache = null;
+    });
 
     function getAllFavorites() {
         return readFavStore().items;
@@ -5251,7 +5659,7 @@
 
     const { STORAGE_KEYS } = __require('./constants.js');
     const { crudService, isCellLocked } = __require('./data.js');
-    const { kvGetItem, kvSetItem } = __require('./kvStore.js');
+    const { kvGetItem, kvSetItem, registerCacheInvalidator } = __require('./kvStore.js');
     const { deepClone, normalizeCellValue } = __require('./utils.js');
 
     const REGEX_PRESET_VERSION = '1.8.4';
@@ -5320,6 +5728,10 @@
     function clearRegexPresetCacheForTests() {
         regexStoreCache = null;
     }
+
+    registerCacheInvalidator('tableRegex', () => {
+        regexStoreCache = null;
+    });
 
     /**
      * 解析标准 /pattern/flags 或纯 pattern 字符串
@@ -5726,7 +6138,7 @@
     }
 
     /**
-     * 对当前数据库全部表格安全应用激活预设的启用规则（严格尊重 2.2+ 表锁与增量 updateCell，零 importTableAsJson）
+     * 对当前数据库全部表格安全应用激活预设的启用规则（严格尊重 2.2+ 表锁与增量 updateCell，多单元格自动启用静默批写 + 批末单次刷新世界书）
      */
     async function applyActiveRegexPresetToDatabase(api, tablesByName, rulesOverride = null) {
         if (!api || !tablesByName || typeof tablesByName !== 'object') {
@@ -5739,9 +6151,8 @@
             return { updated: 0, skippedLocked: 0, errors: 0 };
         }
 
-        let updated = 0;
+        const pendingEdits = [];
         let skippedLocked = 0;
-        let errors = 0;
 
         for (const table of Object.values(tablesByName)) {
             if (!table || !Array.isArray(table.rows) || table.rows.length === 0) continue;
@@ -5758,7 +6169,7 @@
                         skippedLocked++;
                         continue;
                     }
-                    const res = await crudService.updateCell(api, {
+                    pendingEdits.push({
                         table,
                         tableName: table.name,
                         dataRowIdx: row.dataRowIdx,
@@ -5766,10 +6177,29 @@
                         headerName,
                         newValue: transformed.value,
                     });
-                    if (res.ok) updated++;
-                    else errors++;
                 }
             }
+        }
+
+        if (pendingEdits.length === 0) {
+            return { updated: 0, skippedLocked, errors: 0 };
+        }
+
+        const isBatch = pendingEdits.length > 1;
+        let updated = 0;
+        let errors = 0;
+
+        for (const edit of pendingEdits) {
+            const res = await crudService.updateCell(api, {
+                ...edit,
+                silent: isBatch,
+            });
+            if (res.ok) updated++;
+            else errors++;
+        }
+
+        if (isBatch && updated > 0) {
+            await crudService.refreshWorldbook(api);
         }
 
         return { updated, skippedLocked, errors };
@@ -8129,6 +8559,12 @@
                 z-index: 1000 !important;
                 contain: none;
             }
+            .acu-wrapper${R}.acu-floating-expanded {
+                z-index: 31015 !important;
+            }
+            .acu-wrapper${R}.acu-floating-expanded .acu-nav-container {
+                box-shadow: 0 10px 30px var(--acu-shadow), 0 0 0 1px color-mix(in srgb, var(--acu-accent) 42%, var(--acu-border)) !important;
+            }
             .acu-wrapper${R}.acu-floating-collapsed {
                 position: fixed !important;
                 width: 48px !important;
@@ -8136,6 +8572,26 @@
                 margin: 0 !important;
                 z-index: 31020 !important;
                 contain: none;
+            }
+            @keyframes acuNavExpandPop {
+                0% {
+                    opacity: 0.35;
+                    transform: translateY(10px) scale(0.97);
+                    box-shadow: 0 0 0 2px var(--acu-accent), 0 12px 30px var(--acu-shadow);
+                }
+                55% {
+                    opacity: 1;
+                    transform: translateY(0) scale(1);
+                    box-shadow: 0 0 0 2px color-mix(in srgb, var(--acu-accent) 68%, transparent), 0 8px 24px var(--acu-shadow);
+                }
+                100% {
+                    opacity: 1;
+                    transform: translateY(0) scale(1);
+                    box-shadow: 0 4px 16px var(--acu-shadow);
+                }
+            }
+            .acu-wrapper${R} .acu-nav-container.acu-just-expanded {
+                animation: acuNavExpandPop 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
             }
 
             /* ========== 导航栏与按钮网格（强隔离 SillyTavern 全局 button 样式） ========== */
@@ -8428,29 +8884,61 @@
                 color: var(--acu-accent);
             }
             .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating {
+                position: relative !important;
                 width: 48px !important;
                 height: 48px !important;
                 padding: 0 !important;
                 border-radius: 50% !important;
-                box-shadow: 0 4px 16px var(--acu-shadow) !important;
+                border: 1.5px solid color-mix(in srgb, var(--acu-accent) 55%, var(--acu-border)) !important;
+                background: var(--acu-bg-nav) !important;
+                box-shadow: 0 6px 20px var(--acu-shadow), 0 0 0 1px color-mix(in srgb, var(--acu-accent) 18%, transparent) !important;
                 cursor: grab !important;
                 touch-action: none;
                 user-select: none;
+                transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease !important;
             }
             .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text {
+                position: relative !important;
+                width: 100% !important;
+                height: 100% !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
                 font-size: 16px;
                 color: var(--acu-text-main);
             }
-            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text span {
+            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text > span:not(.acu-floating-orb-badge) {
                 display: none !important;
+            }
+            .acu-wrapper${R} .acu-floating-orb-badge {
+                position: absolute !important;
+                top: -4px !important;
+                right: -4px !important;
+                min-width: 18px !important;
+                height: 18px !important;
+                padding: 0 4px !important;
+                border-radius: 999px !important;
+                background: var(--acu-btn-active-bg) !important;
+                color: var(--acu-btn-active-text) !important;
+                font-size: 10px !important;
+                font-weight: 700 !important;
+                line-height: 18px !important;
+                text-align: center !important;
+                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important;
+                pointer-events: none !important;
             }
             .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating:hover {
                 border-color: var(--acu-accent) !important;
-                transform: translateY(-1px) scale(1.03);
+                transform: translateY(-1px) scale(1.05);
+                box-shadow: 0 8px 24px var(--acu-shadow), 0 0 0 2px color-mix(in srgb, var(--acu-accent) 32%, transparent) !important;
+            }
+            .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating:active {
+                transform: scale(0.95);
             }
             .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating.acu-floating-dragging {
                 cursor: grabbing !important;
-                transform: scale(0.96);
+                transform: scale(0.95);
+                opacity: 0.92;
             }
 
             /* 排序模式 */
@@ -12996,11 +13484,43 @@
                 gap: 6px !important;
                 flex-shrink: 0 !important;
             }
+            .acu-edit-overlay${R} .acu-spec-section-header {
+                flex-wrap: wrap !important;
+                row-gap: 8px !important;
+                column-gap: 10px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-section-heading {
+                white-space: nowrap !important;
+                flex-shrink: 0 !important;
+            }
             .acu-edit-overlay${R} .acu-spec-section-actions {
                 display: inline-flex !important;
                 align-items: center !important;
                 flex-wrap: wrap !important;
                 gap: 6px !important;
+            }
+            .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn {
+                min-width: 0 !important;
+                height: 28px !important;
+                padding: 0 10px !important;
+                font-size: 12px !important;
+                gap: 5px !important;
+                white-space: nowrap !important;
+            }
+            .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn.is-primary {
+                background: color-mix(in srgb, var(--acu-accent) 18%, var(--acu-btn-bg)) !important;
+                border-color: color-mix(in srgb, var(--acu-accent) 55%, var(--acu-border)) !important;
+                color: var(--acu-text-main) !important;
+                font-weight: 600 !important;
+            }
+            .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-quick-customize-btn {
+                min-width: 0 !important;
+                height: 28px !important;
+                padding: 0 10px !important;
+                font-size: 12px !important;
+                gap: 5px !important;
+                white-space: nowrap !important;
+                flex-shrink: 0 !important;
             }
             .acu-edit-overlay${R} .acu-spec-rule-actions {
                 display: inline-flex !important;
@@ -13622,33 +14142,90 @@
                     min-width: 28px !important;
                     min-height: 28px !important;
                 }
+                .acu-edit-overlay${R} .acu-spec-section-header {
+                    flex-direction: column !important;
+                    align-items: stretch !important;
+                    gap: 8px !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-section-actions {
+                    display: grid !important;
+                    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                    gap: 8px !important;
+                    width: 100% !important;
+                }
+                .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn {
+                    width: 100% !important;
+                    height: 34px !important;
+                    padding: 0 10px !important;
+                    justify-content: center !important;
+                    font-size: 12.5px !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-rule-card {
+                    padding: 10px !important;
+                    gap: 8px !important;
+                }
                 .acu-edit-overlay${R} .acu-spec-rule-head {
                     flex-wrap: wrap !important;
-                    row-gap: 6px !important;
+                    row-gap: 8px !important;
+                    column-gap: 8px !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-rule-title {
+                    flex: 1 1 130px !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-rule-actions {
+                    margin-left: auto !important;
+                }
+                .acu-edit-overlay${R} input.acu-spec-kw-input {
+                    height: 34px !important;
+                    font-size: 12.5px !important;
                 }
                 .acu-edit-overlay${R} .acu-spec-override-row {
                     flex-direction: column !important;
                     align-items: stretch !important;
-                    gap: 6px !important;
-                    padding: 8px !important;
+                    gap: 8px !important;
+                    padding: 10px !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-override-name {
+                    font-size: 13px !important;
+                    font-weight: 600 !important;
                 }
                 .acu-edit-overlay${R} .acu-spec-override-actions {
                     width: 100% !important;
                     display: flex !important;
+                    gap: 8px !important;
                 }
                 .acu-edit-overlay${R} select.acu-setting-select.acu-spec-table-select {
                     flex: 1 1 auto !important;
                     width: auto !important;
                     min-width: 0 !important;
                     max-width: 100% !important;
+                    height: 34px !important;
+                    font-size: 12.5px !important;
+                }
+                .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-quick-customize-btn {
+                    height: 34px !important;
+                    padding: 0 12px !important;
+                    font-size: 12.5px !important;
+                }
+                .acu-edit-overlay${R} .acu-se-preview-bar {
+                    flex-wrap: wrap !important;
+                    gap: 8px !important;
+                }
+                .acu-edit-overlay${R} .acu-se-preview-bar select.acu-setting-select {
+                    flex: 1 1 160px !important;
+                    max-width: none !important;
                 }
                 .acu-edit-overlay${R} .acu-se-preview-stage {
-                    max-height: 132px !important;
+                    max-height: 136px !important;
                 }
                 .acu-edit-overlay${R} .acu-se-quick-row {
                     flex-direction: column !important;
                     align-items: stretch !important;
-                    gap: 5px !important;
+                    gap: 6px !important;
+                }
+                .acu-edit-overlay${R} .acu-se-accent-row {
+                    flex-wrap: wrap !important;
+                    gap: 8px !important;
                 }
                 .acu-edit-overlay${R} .acu-se-seg {
                     width: 100% !important;
@@ -13656,8 +14233,16 @@
                 }
                 .acu-edit-overlay${R} button.acu-se-seg-btn {
                     flex: 1 1 0% !important;
+                    min-height: 32px !important;
                     text-align: center !important;
                     padding: 0 4px !important;
+                }
+                .acu-edit-overlay${R} .acu-se-advanced summary {
+                    white-space: normal !important;
+                    line-height: 1.4 !important;
+                }
+                .acu-edit-overlay${R} .acu-spec-icon-grid {
+                    grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)) !important;
                 }
                 /* 手机端表格卡片、特化视图、仪表盘与更新审核全量防溢出适配 */
                 .acu-wrapper${R} .acu-data-card {
@@ -14016,7 +14601,7 @@
     /**
      * 还原单条变更（严格遵循 2.2+ 表锁与增量 CRUD）
      */
-    async function revertSingleChange(api, change, tablesByKey) {
+    async function revertSingleChange(api, change, tablesByKey, { silent = false } = {}) {
         if (!api || !change) return { ok: false, message: '缺少数据库 API 或变更对象' };
         const table = tablesByKey?.[change.sheetKey] || null;
 
@@ -14034,6 +14619,7 @@
                 contentColIdx: change.colIdx,
                 headerName: change.header,
                 newValue: change.oldValue,
+                silent,
             });
         }
 
@@ -14048,7 +14634,7 @@
                 sheetKey: change.sheetKey,
                 tableName: change.tableName,
                 rowId: change.rowId,
-            }]);
+            }], { skipFinalRefresh: silent });
             return res.deleted > 0
                 ? { ok: true }
                 : { ok: false, message: res.message || '撤回新增行失败' };
@@ -14058,6 +14644,7 @@
             return crudService.insertRow(api, {
                 tableName: change.tableName,
                 dataObj: change.rowObj || {},
+                silent,
             });
         }
 
@@ -14065,21 +14652,64 @@
     }
 
     /**
-     * 批量还原多条变更（同行多字段或全部拒绝），严格遵守表锁
+     * 批量还原多条变更（同行多字段或全部拒绝）：
+     * - 先将全部新增行合并为一次 batchDeleteRows 倒序静默删除，彻底避免连续删行导致索引漂移
+     * - 其余单元格还原与已删行恢复统一走静默批写，批末仅调用一次 refreshDataAndWorldbook
      */
     async function revertChangeBatch(api, changes, tablesByKey) {
-        const list = Array.isArray(changes) ? changes : [];
+        const list = Array.isArray(changes) ? changes.filter(Boolean) : [];
+        if (list.length === 0) {
+            return { ok: false, reverted: 0, skipped: 0, message: '' };
+        }
+        if (list.length === 1) {
+            const res = await revertSingleChange(api, list[0], tablesByKey, { silent: false });
+            return {
+                ok: Boolean(res.ok),
+                reverted: res.ok ? 1 : 0,
+                skipped: res.ok ? 0 : 1,
+                message: res.message || '',
+            };
+        }
+
+        const rowAddedItems = list.filter(item => item.type === 'row_added');
+        const otherItems = list.filter(item => item.type !== 'row_added');
         let reverted = 0;
         let skipped = 0;
         let lastError = '';
-        for (const item of list) {
-            const res = await revertSingleChange(api, item, tablesByKey);
+
+        for (const item of otherItems) {
+            const res = await revertSingleChange(api, item, tablesByKey, { silent: true });
             if (res.ok) reverted++;
             else {
                 skipped++;
                 if (res.message) lastError = res.message;
             }
         }
+
+        if (rowAddedItems.length > 0) {
+            const deleteRes = await crudService.batchDeleteRows(
+                api,
+                rowAddedItems.map(c => ({
+                    sheetKey: c.sheetKey,
+                    tableName: c.tableName,
+                    rowId: c.rowId,
+                })),
+                { skipFinalRefresh: true }
+            );
+            reverted += deleteRes.deleted || 0;
+            const missed = Math.max(0, rowAddedItems.length - (deleteRes.deleted || 0));
+            skipped += missed;
+            if (deleteRes.skippedLocked > 0 && !lastError) {
+                lastError = `${deleteRes.skippedLocked} 条新增行已锁定，无法撤回`;
+            } else if (deleteRes.message && !lastError) {
+                lastError = deleteRes.message;
+            }
+        }
+
+        if (reverted > 0) {
+            await crudService.refreshWorldbook(api);
+        }
+
         return {
             ok: reverted > 0,
             reverted,
@@ -14416,6 +15046,7 @@
             let updated = 0;
             let skipped = 0;
             try {
+                const dirtyEdits = [];
                 for (let idx = 0; idx < fieldsToEdit.length; idx++) {
                     const f = fieldsToEdit[idx];
                     const nextVal = String($overlay.find(`.acu-diff-edit-input[data-diff-idx="${idx}"]`).val() ?? '');
@@ -14424,16 +15055,54 @@
                         skipped++;
                         continue;
                     }
-                    const res = await crudService.updateCell(api, {
+                    dirtyEdits.push({ field: f, nextVal });
+                }
+
+                if (dirtyEdits.length > 1 && typeof api.updateRow === 'function') {
+                    const updateObj = {};
+                    for (const item of dirtyEdits) {
+                        updateObj[item.field.header] = item.nextVal;
+                    }
+                    const rowRes = await crudService.updateRow(api, {
                         table,
                         tableName: primary.tableName,
                         dataRowIdx: row.dataRowIdx,
-                        contentColIdx: f.colIdx,
-                        headerName: f.header,
-                        newValue: nextVal,
+                        updateObj,
                     });
-                    if (res.ok) updated++;
-                    else skipped++;
+                    if (rowRes.ok) {
+                        updated = dirtyEdits.length;
+                    } else {
+                        for (const item of dirtyEdits) {
+                            const res = await crudService.updateCell(api, {
+                                table,
+                                tableName: primary.tableName,
+                                dataRowIdx: row.dataRowIdx,
+                                contentColIdx: item.field.colIdx,
+                                headerName: item.field.header,
+                                newValue: item.nextVal,
+                                silent: true,
+                            });
+                            if (res.ok) updated++;
+                            else skipped++;
+                        }
+                        if (updated > 0) await crudService.refreshWorldbook(api);
+                    }
+                } else {
+                    const useSilent = dirtyEdits.length > 1;
+                    for (const item of dirtyEdits) {
+                        const res = await crudService.updateCell(api, {
+                            table,
+                            tableName: primary.tableName,
+                            dataRowIdx: row.dataRowIdx,
+                            contentColIdx: item.field.colIdx,
+                            headerName: item.field.header,
+                            newValue: item.nextVal,
+                            silent: useSilent,
+                        });
+                        if (res.ok) updated++;
+                        else skipped++;
+                    }
+                    if (useSilent && updated > 0) await crudService.refreshWorldbook(api);
                 }
                 close();
                 if (updated > 0) {
@@ -14745,10 +15414,10 @@
 
     const { ROOT_CLASS, SCRIPT_VERSION } = __require('./constants.js');
     const { getAllFavorites } = __require('./favorites.js');
-    const { getDB, getDBv2, getHistoryContextKey, getHostWindow, getJQ, showToast } = __require('./host.js');
+    const { getDB, getDBv2, getHistoryContextKey, getHostWindow, getJQ, inspectDatabaseCapabilities, showToast, } = __require('./host.js');
     const { getAllIconPresets } = __require('./iconPresets.js');
-    const { getStorageModeLabel } = __require('./kvStore.js');
-    const { getConfig } = __require('./storage.js');
+    const { getStorageModeLabel, getStorageTelemetry, invalidateAllCaches } = __require('./kvStore.js');
+    const { getConfig, getStorageCacheStats } = __require('./storage.js');
     const { buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
     const { getActiveRegexPreset, isRegexAutoApplyEnabled } = __require('./tableRegex.js');
     const { escapeAttr, escapeHtml } = __require('./utils.js');
@@ -14784,9 +15453,19 @@
         debugLogs.length = 0;
     }
 
+    function formatBytesShort(bytes) {
+        const n = Number(bytes) || 0;
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
     function collectRuntimeDiagnostics(tablesByName = null) {
         const api = getDB();
         const v2 = getDBv2();
+        const caps = inspectDatabaseCapabilities();
+        const storage = getStorageTelemetry();
+        const cacheStats = getStorageCacheStats();
         const config = getConfig();
         const tables = tablesByName && typeof tablesByName === 'object' ? Object.values(tablesByName) : [];
         const totalRows = tables.reduce((acc, t) => acc + (Array.isArray(t?.rows) ? t.rows.length : 0), 0);
@@ -14795,7 +15474,11 @@
             version: `V${SCRIPT_VERSION}`,
             hasAcuApi: Boolean(api),
             hasAcuV2Api: Boolean(v2),
-            hasNoticeBubble: Boolean(api && api.noticeBubble),
+            apiVersion: caps.apiVersion || '',
+            hasNoticeBubble: caps.canNoticeBubble,
+            capabilities: caps,
+            storage,
+            cacheStats,
             contextKey: getHistoryContextKey(),
             tableCount: tables.length,
             totalRows,
@@ -14809,7 +15492,7 @@
         };
     }
 
-    function showDebugConsoleModal(tablesByName = null) {
+    function showDebugConsoleModal(tablesByName = null, { onRefreshCaches } = {}) {
         const $ = getJQ();
         if (!$) return;
         $('.acu-debug-console-overlay').remove();
@@ -14821,14 +15504,30 @@
 
         const renderDiagHtml = () => {
             const d = collectRuntimeDiagnostics(tablesByName);
+            const caps = d.capabilities || {};
+            const capTags = [
+                caps.canCrud ? 'CRUD' : '',
+                caps.canLocks ? '表锁' : '',
+                caps.canHistorySnapshots ? '历史快照' : '',
+                caps.canRefreshWorldbook ? '世界书刷新' : '',
+                caps.canCallbacks ? '事件回调' : '',
+                caps.canNoticeBubble ? '气泡同步' : '',
+            ].filter(Boolean);
+            const apiLabel = `${d.hasAcuApi ? '已连接' : '未检测'} / ${d.hasAcuV2Api ? (d.apiVersion || '2.2+ V2') : '旧版'}`;
+            const storageDetail = d.storage?.serverAvailable
+                ? `云端 ${formatBytesShort(d.storage.serverBytes)} (${d.storage.serverKeyCount}项) · 本地 ${formatBytesShort(d.storage.localBytes)}`
+                : `本地 ${formatBytesShort(d.storage?.localBytes || 0)} (${d.storage?.localKeyCount || 0}项)`;
+            const cacheDetail = `${d.cacheStats?.memCacheKeys || 0} 内存键 · ${d.storage?.registeredCaches?.length || 0} 缓存域 · 快照 ${formatBytesShort(d.storage?.snapshotBytes || 0)}`;
             return `
                 <div class="acu-debug-diag-grid">
                     <div class="acu-debug-diag-chip"><span>版本</span><strong>${escapeHtml(d.version)}</strong></div>
-                    <div class="acu-debug-diag-chip"><span>ACU / V2 API</span><strong>${d.hasAcuApi ? '已连接' : '未检测'} / ${d.hasAcuV2Api ? '2.2+' : '旧版'}</strong></div>
-                    <div class="acu-debug-diag-chip"><span>浮动气泡 API</span><strong>${d.hasNoticeBubble ? '支持' : '无'}</strong></div>
+                    <div class="acu-debug-diag-chip"><span>ACU / V2 API</span><strong>${escapeHtml(apiLabel)}</strong></div>
+                    <div class="acu-debug-diag-chip"><span>数据库能力</span><strong title="${escapeAttr(capTags.join(' / ') || '无')}">${escapeHtml(capTags.join(' · ') || '未检测到接口')}</strong></div>
                     <div class="acu-debug-diag-chip"><span>当前数据</span><strong>${d.tableCount} 表 / ${d.totalRows} 行</strong></div>
                     <div class="acu-debug-diag-chip"><span>主题 / 数据库</span><strong>${escapeHtml(d.theme)} / ${escapeHtml(d.dbTheme)}</strong></div>
                     <div class="acu-debug-diag-chip"><span>配置存放</span><strong title="${escapeAttr(d.storageMode)}">${escapeHtml(d.storageMode)}</strong></div>
+                    <div class="acu-debug-diag-chip"><span>存储占用</span><strong title="${escapeAttr(storageDetail)}">${escapeHtml(storageDetail)}</strong></div>
+                    <div class="acu-debug-diag-chip"><span>缓存状态</span><strong title="${escapeAttr(cacheDetail)}">${escapeHtml(cacheDetail)}</strong></div>
                     <div class="acu-debug-diag-chip"><span>收藏 / 图标</span><strong>${d.favoritesCount} / ${d.iconPresetsCount}</strong></div>
                     <div class="acu-debug-diag-chip"><span>正则预设</span><strong>${escapeHtml(d.activeRegexPreset)} (${d.regexAutoApply ? '自动' : '手动'})</strong></div>
                     <div class="acu-debug-diag-chip"><span>上下文键</span><strong title="${escapeAttr(d.contextKey)}">${escapeHtml(d.contextKey.slice(0, 26))}</strong></div>
@@ -14865,8 +15564,9 @@
                         <div class="acu-debug-log-list" id="acu-debug-log-list"></div>
                     </div>
                     <div class="acu-dialog-btns acu-slot-dialog-btns">
-                        <div style="display:flex; gap:8px;">
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
                             <button type="button" class="acu-dialog-btn" id="acu-debug-refresh"><i class="fa-solid fa-rotate"></i> 刷新诊断</button>
+                            <button type="button" class="acu-dialog-btn" id="acu-debug-reload-cache" title="重载全部内存缓存并重新读取服务端配置与数据库快照（不清除用户设置）"><i class="fa-solid fa-arrows-rotate"></i> 重载缓存</button>
                             <button type="button" class="acu-dialog-btn" id="acu-debug-copy"><i class="fa-solid fa-copy"></i> 复制报告</button>
                         </div>
                         <button type="button" class="acu-dialog-btn" id="acu-debug-clear"><i class="fa-solid fa-eraser"></i> 清空日志</button>
@@ -14915,6 +15615,16 @@
             renderLogs();
             showToast('info', '诊断状态已刷新');
         });
+        $overlay.find('#acu-debug-reload-cache').on('click', () => {
+            invalidateAllCaches({ keepSnapshots: true });
+            if (typeof onRefreshCaches === 'function') {
+                try { onRefreshCaches(); } catch { /* ignore */ }
+            }
+            $overlay.find('#acu-debug-diag-box').html(renderDiagHtml());
+            renderLogs();
+            pushDebugLog('info', '已手动重载前端运行期缓存并同步最新数据');
+            showToast('success', '已重载前端缓存并重新读取数据');
+        });
         $overlay.find('#acu-debug-clear').on('click', () => {
             clearDebugLogs();
             renderLogs();
@@ -14951,21 +15661,19 @@
      */
 
     const { ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS } = __require('./constants.js');
-    const { clearCustomThemesCacheForTests } = __require('./customThemes.js');
-    const { clearFavoritesCacheForTests } = __require('./favorites.js');
-    const { getHostDocument, getJQ, showToast } = __require('./host.js');
-    const { clearIconPresetCacheForTests, safeFileReadAsText } = __require('./iconPresets.js');
-    const { kvGetItem, kvRemoveItem, kvSetItem } = __require('./kvStore.js');
-    const { clearStorageCacheForTests, getConfig } = __require('./storage.js');
+    const { getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
+    const { safeFileReadAsText } = __require('./iconPresets.js');
+    const { SYNCED_STORAGE_KEY_SET, invalidateAllCaches, kvGetItem, kvRemoveItem, kvSetItem, runKvBatch, } = __require('./kvStore.js');
+    const { getConfig } = __require('./storage.js');
     const { buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
-    const { clearRegexPresetCacheForTests } = __require('./tableRegex.js');
     const { escapeAttr, escapeHtml } = __require('./utils.js');
 
     const BACKUP_FORMAT_ID = 'acu-visualizer-config-backup';
     const BACKUP_SCHEMA_VERSION = 1;
 
-    const BACKUP_KEYS = Object.values(STORAGE_KEYS).filter(k =>
-        k !== STORAGE_KEYS.CONFIG_PROFILES && k !== STORAGE_KEYS.DB_BUBBLE_SYNCED
+    // 仅备份跨端可移植的用户配置键，排除本机瞬时折叠状态与超大审核基线快照（防止配置方案污染酒馆 settings.json）
+    const BACKUP_KEYS = [...SYNCED_STORAGE_KEY_SET].filter(k =>
+        k !== STORAGE_KEYS.CONFIG_PROFILES
     );
 
     function exportFullConfigBackup() {
@@ -14999,25 +15707,23 @@
         const allowedSet = new Set(BACKUP_KEYS);
         let restoredKeys = 0;
 
-        for (const key of BACKUP_KEYS) {
-            try {
-                if (Object.prototype.hasOwnProperty.call(payload.data, key)) {
-                    const val = payload.data[key];
-                    if (val === null || val === undefined) kvRemoveItem(key);
-                    else kvSetItem(key, typeof val === 'string' ? val : JSON.stringify(val));
-                    restoredKeys++;
+        runKvBatch(() => {
+            for (const key of BACKUP_KEYS) {
+                try {
+                    if (Object.prototype.hasOwnProperty.call(payload.data, key)) {
+                        const val = payload.data[key];
+                        if (val === null || val === undefined) kvRemoveItem(key);
+                        else kvSetItem(key, typeof val === 'string' ? val : JSON.stringify(val));
+                        restoredKeys++;
+                    }
+                } catch {
+                    // ignore
                 }
-            } catch {
-                // ignore
             }
-        }
-        // 忽略未知键防止污染第三方存储
+        });
+        // 忽略未知键及本机瞬时态键，防止污染第三方存储或覆盖当前聊天审核快照
         const ignoredKeys = Object.keys(payload.data).filter(k => !allowedSet.has(k)).length;
-        clearStorageCacheForTests();
-        clearCustomThemesCacheForTests();
-        clearIconPresetCacheForTests();
-        clearRegexPresetCacheForTests();
-        clearFavoritesCacheForTests();
+        invalidateAllCaches({ keepSnapshots: true });
         return { restoredKeys, ignoredKeys };
     }
 
@@ -15240,7 +15946,7 @@
         });
     }
 
-    Object.assign(exports, { BACKUP_FORMAT_ID, BACKUP_SCHEMA_VERSION, exportFullConfigBackup, importFullConfigBackup, getSavedConfigProfiles, saveCurrentAsProfile, applyConfigProfile, deleteConfigProfile, showConfigBackupModal });
+    Object.assign(exports, { BACKUP_FORMAT_ID, BACKUP_SCHEMA_VERSION, BACKUP_KEYS, exportFullConfigBackup, importFullConfigBackup, getSavedConfigProfiles, saveCurrentAsProfile, applyConfigProfile, deleteConfigProfile, downloadJsonFile, showConfigBackupModal });
   },
   './dashboard.js': function (exports, __require) {
     /**
@@ -16806,7 +17512,6 @@
                 .attr('title', res.favorited ? '取消收藏' : '收藏此行')
                 .find('i')
                 .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-star`);
-            showToast('info', res.favorited ? '已加入收藏夹' : '已取消收藏');
             if (onFavoriteChanged) onFavoriteChanged();
         });
         $overlay.find('#qv-back').on('click', () => {
@@ -17226,7 +17931,7 @@
             const ok = crudService.toggleCellLock(api, table.key, row.dataRowIdx, colIdx);
             if (ok) {
                 showToast('info', cellLocked ? '已解锁单元格' : '已锁定单元格');
-                actions.refresh(false);
+                actions.refresh(true);
             }
         });
 
@@ -17235,7 +17940,7 @@
             const ok = crudService.toggleRowLock(api, table.key, row.dataRowIdx);
             if (ok) {
                 showToast('info', rowLocked ? '已解锁整行' : '已锁定整行');
-                actions.refresh(false);
+                actions.refresh(true);
             }
         });
 
@@ -18512,8 +19217,8 @@
                                 <option value="default" ${overrideVal === 'default' ? 'selected' : ''}>默认卡片</option>
                                 ${allDefs.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.isCustom ? `[自定义] ${def.name}` : def.name)}</option>`).join('')}
                             </select>
-                            <button type="button" class="acu-setting-action-btn acu-spec-quick-customize-btn" data-table="${escapeAttr(tName)}" data-edit-spec="${escapeAttr(editTargetId)}" style="height:28px; min-width:auto; padding:0 10px;" title="针对「${escapeAttr(tName)}」可视化定制外观">
-                                <i class="fa-solid fa-wand-magic-sparkles"></i> 自定义
+                            <button type="button" class="acu-setting-action-btn acu-spec-quick-customize-btn" data-table="${escapeAttr(tName)}" data-edit-spec="${escapeAttr(editTargetId)}" title="针对「${escapeAttr(tName)}」可视化定制外观">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i><span>自定义</span>
                             </button>
                         </div>
                     </div>
@@ -18893,20 +19598,20 @@
                             <!-- 4. 表格特化（按表快速一键美化置顶 + 精简模板管理） -->
                             <section class="acu-settings-panel" data-settings-panel="specialize" ${initialTab === 'specialize' ? '' : 'hidden'}>
                                 <div class="acu-set-section">
-                                    <div class="acu-set-section-title">
-                                        <span>按表快速美化 (${safeTableNames.length})</span>
+                                    <div class="acu-set-section-title acu-spec-section-header">
+                                        <span class="acu-spec-section-heading">按表快速美化 (${safeTableNames.length})</span>
                                         <div class="acu-spec-section-actions">
-                                            <button type="button" class="acu-setting-action-btn" id="btn-add-custom-spec" style="height:26px; min-width:auto; padding:0 10px;">
-                                                <i class="fa-solid fa-plus"></i> 新建模板
+                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn is-primary" id="btn-add-custom-spec">
+                                                <i class="fa-solid fa-plus"></i><span>新建模板</span>
                                             </button>
-                                            <button type="button" class="acu-setting-action-btn" id="btn-import-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导入特化方案 JSON">
-                                                <i class="fa-solid fa-file-import"></i>
+                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-import-specs" title="导入特化方案 JSON">
+                                                <i class="fa-solid fa-file-import"></i><span>导入方案</span>
                                             </button>
-                                            <button type="button" class="acu-setting-action-btn" id="btn-export-specs" style="height:26px; min-width:auto; padding:0 8px;" title="导出特化方案 JSON">
-                                                <i class="fa-solid fa-file-export"></i>
+                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-export-specs" title="导出特化方案 JSON">
+                                                <i class="fa-solid fa-file-export"></i><span>导出方案</span>
                                             </button>
-                                            <button type="button" class="acu-setting-action-btn" id="btn-reset-specializations" style="height:26px; min-width:auto; padding:0 10px;">
-                                                <i class="fa-solid fa-rotate-left"></i> 恢复默认
+                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-reset-specializations">
+                                                <i class="fa-solid fa-rotate-left"></i><span>恢复默认</span>
                                             </button>
                                         </div>
                                     </div>
@@ -19322,7 +20027,11 @@
             showRegexPresetManagerModal(safeTableNames, { onApplyRegex });
         });
         $dialog.find('#cfg-open-debug-console').on('click', () => {
-            showDebugConsoleModal(tablesByName);
+            showDebugConsoleModal(tablesByName, {
+                onRefreshCaches: () => {
+                    if (onRender) onRender(true);
+                },
+            });
         });
         $dialog.find('#cfg-open-config-backup').on('click', () => {
             showConfigBackupModal({
@@ -20149,24 +20858,23 @@
 
     const { DEFAULT_ACTION_ORDER, EVENT_NS, INSTANCE_KEY, ROOT_CLASS, TAB_CHANGES, TAB_DASHBOARD, TAB_FAVORITES, TAB_VARIABLES, } = __require('./constants.js');
     const { applyAcceptedChangesToSnapshot, collectDetailedChanges, renderChangesPanelHtml, revertChangeBatch, showChangeCompareEditModal, } = __require('./changesPanel.js');
-    const { clearCustomThemesCacheForTests } = __require('./customThemes.js');
     const { clearAllDashboardSlots, deleteDashboardSlot, mountEmbeddedDashboard, renderDashboardHtml, setDashboardColumnMode, swapDashboardSlots, toggleEmbeddedDashboardCollapse, } = __require('./dashboard.js');
-    const { computeDiffMap, crudService, isRowDeleteBlockedByLock, processJsonData, readTableDataSnapshot, } = __require('./data.js');
+    const { computeDiffMap, crudService, isRowDeleteBlockedByLock, processJsonData, readHistoricalTableSnapshot, readTableDataSnapshot, } = __require('./data.js');
     const { pushDebugLog } = __require('./debugTools.js');
     const { isDiceCharPreviewEnabled } = __require('./diceCompat.js');
-    const { addTagToFavorite, clearBookmarksCacheForTests, clearFavoritesCacheForTests, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, toggleBookmarkRow, toggleFavoriteRow, } = __require('./favorites.js');
-    const { clearIconPresetCacheForTests, hydrateCustomIconsIn } = __require('./iconPresets.js');
-    const { applyActiveRegexPresetToDatabase, clearRegexPresetCacheForTests, isRegexAutoApplyEnabled, } = __require('./tableRegex.js');
-    const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
+    const { addTagToFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, toggleBookmarkRow, toggleFavoriteRow, } = __require('./favorites.js');
+    const { hydrateCustomIconsIn } = __require('./iconPresets.js');
+    const { applyActiveRegexPresetToDatabase, isRegexAutoApplyEnabled, } = __require('./tableRegex.js');
+    const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, getLatestHistoryFloorForBaseline, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
     const { showAddRowModal, showCardEditModal, showCellContextMenu, showDashSlotModal, showQuickViewModal, showSettingsModal, showTagInputModal, } = __require('./modals.js');
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, syncViewportOptionsBounds, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
     const { readLiveVariablesSnapshot, renderVariablesPanelHtml, } = __require('./variablesPanel.js');
-    const { getSillyTavernSettingsHandle, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
-    const { clearStorageCacheForTests, getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveConfig, saveContextSnapshot, saveDashConfig, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
+    const { getSillyTavernSettingsHandle, invalidateAllCaches, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
+    const { getActiveTabState, getConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSnapshotRevision, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveConfig, saveContextSnapshot, saveDashConfig, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
     const { STYLE_IDS, applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, injectDatabaseStyles, installMainStyles, syncDatabaseNoticeBubble, uninstallAllStyles, } = __require('./styles.js');
     const { resolveSpecializedOptionTables } = __require('./specialize.js');
     const { renderTablePanelHtml } = __require('./tableView.js');
-    const { debounce, escapeAttr, escapeHtml, getIconForTableName, rafThrottle, } = __require('./utils.js');
+    const { debounce, deepClone, escapeAttr, escapeHtml, getIconForTableName, rafThrottle, } = __require('./utils.js');
 
     function createVisualizerApp() {
         const state = {
@@ -20174,6 +20882,9 @@
             disposed: false,
             contextKey: '',
             rawData: null,
+            dataRevision: 0,
+            processedRevision: -1,
+            diffSignature: '',
             tablesByName: {},
             tablesByKey: {},
             allOrderedNames: [],
@@ -20190,6 +20901,7 @@
             varSearchTerm: '',
             varNumericOnly: false,
             isCollapsed: getUiCollapsed(),
+            floatingOverlayActive: false,
             isEditingOrder: false,
             isDashEditing: false,
             dashActiveTabs: {},
@@ -20219,6 +20931,11 @@
         let fillWatchTimer = null;
         let fillWatchTicks = 0;
         let fillSettleTimer = null;
+        let updateCoalesceTimer = null;
+        let hasQueuedCallback = false;
+        let pendingCallbackData = null;
+        let pendingCallbackMeta = null;
+        let floatingRevealTimer = null;
         let panelBoundsRafId = 0;
         let boundApi = null;
         let eventsBound = false;
@@ -20227,6 +20944,8 @@
         let resizeBoundViewport = null;
         let boundStEvents = null;
         let boundChatEvents = null;
+        const historyRecoveryAttempted = new Set();
+        const historyRecoveryPending = new Set();
 
         const isSystemTab = key =>
             key === TAB_DASHBOARD || key === TAB_CHANGES || key === TAB_VARIABLES || key === TAB_FAVORITES;
@@ -20249,15 +20968,19 @@
             return missingHeadTabs.concat(validSaved, remainderTables);
         };
 
-        const getActionButtonsHtml = () => {
+        const getActionButtonsHtml = (config = null) => {
+            const cfg = config || getConfig();
             const busyIcon = state.isFillBusy ? 'fa-spinner fa-spin' : 'fa-bolt';
             const busyCls = state.isFillBusy ? 'acu-btn-busy' : '';
+            const toggleTitle = state.isCollapsed
+                ? '展开导航'
+                : (cfg.collapseStyle === 'floating' ? '收起为浮球' : '收起导航');
             const defs = {
                 'acu-btn-open-db': '<button type="button" class="acu-action-btn" id="acu-fe-btn-open-db" data-action="acu-btn-open-db" title="打开数据库主界面"><i class="fa-solid fa-database"></i></button>',
                 'acu-btn-open-visualizer': '<button type="button" class="acu-action-btn" id="acu-fe-btn-open-visualizer" data-action="acu-btn-open-visualizer" title="打开数据库表格编辑器"><i class="fa-solid fa-table-cells"></i></button>',
                 'acu-btn-manual-update': `<button type="button" class="acu-action-btn ${busyCls}" id="acu-fe-btn-manual-update" data-action="acu-btn-manual-update" title="${state.isFillBusy ? '数据库更新中...' : '立即手动更新'}"><i class="fa-solid ${busyIcon}"></i></button>`,
                 'acu-btn-settings': '<button type="button" class="acu-action-btn" id="acu-fe-btn-settings" data-action="acu-btn-settings" title="前端设置"><i class="fa-solid fa-cog"></i></button>',
-                'acu-btn-toggle': `<button type="button" class="acu-action-btn" id="acu-fe-btn-toggle" data-action="acu-btn-toggle" title="${state.isCollapsed ? '展开导航' : '收起导航'}"><i class="fa-solid ${state.isCollapsed ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></button>`,
+                'acu-btn-toggle': `<button type="button" class="acu-action-btn" id="acu-fe-btn-toggle" data-action="acu-btn-toggle" title="${toggleTitle}"><i class="fa-solid ${state.isCollapsed ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></button>`,
             };
 
             const saved = getSavedActionOrder() || DEFAULT_ACTION_ORDER;
@@ -20273,6 +20996,10 @@
             if (nextKey === state.contextKey) return false;
             state.contextKey = nextKey;
             state.rawData = null;
+            state.dataRevision++;
+            state.processedRevision = -1;
+            state.diffSignature = '';
+            state.floatingOverlayActive = false;
             state.diffMap.clear();
             state.changesList = [];
             state.changesCollapsedTables = [];
@@ -20382,36 +21109,160 @@
             }, 1000);
         };
 
-        const refreshDataState = (forceRefresh = false) => {
+        const maybeRecoverBaselineFromHistory = (api, fallbackRaw) => {
+            const ctxKey = state.contextKey;
+            if (!ctxKey) return false;
+            if (historyRecoveryPending.has(ctxKey)) return true;
+            if (historyRecoveryAttempted.has(ctxKey)) return false;
+            if (!api || typeof api.exportTableSnapshotsAtMessages !== 'function') return false;
+            const floor = getLatestHistoryFloorForBaseline();
+            if (!floor || floor.prevIndex < 0) return false;
+
+            historyRecoveryAttempted.add(ctxKey);
+            historyRecoveryPending.add(ctxKey);
+            readHistoricalTableSnapshot(api, floor.prevIndex)
+                .then(histSnap => {
+                    if (state.disposed || state.contextKey !== ctxKey) return;
+                    if (loadContextSnapshot(ctxKey)) return;
+                    if (histSnap && Object.keys(histSnap).some(k => k.startsWith('sheet_'))) {
+                        saveContextSnapshot(ctxKey, histSnap);
+                        const nextDiffSig = `${state.dataRevision}::${getSnapshotRevision()}::${ctxKey}`;
+                        state.diffMap = computeDiffMap(histSnap, state.rawData);
+                        state.changesList = collectDetailedChanges(histSnap, state.rawData);
+                        state.diffSignature = nextDiffSig;
+                        updateChangesNavBadge();
+                        if (state.changesList.length > 0) {
+                            pushDebugLog('info', `已从第 #${floor.prevIndex} 层历史快照恢复审核基线（检出 ${state.changesList.length} 处变更）`);
+                            if (getActiveTabState() === TAB_CHANGES) {
+                                renderActiveTablePanelOnly();
+                            }
+                        }
+                    } else if (fallbackRaw && Object.keys(fallbackRaw).some(k => k.startsWith('sheet_'))) {
+                        saveContextSnapshot(ctxKey, fallbackRaw);
+                    }
+                })
+                .catch(() => {
+                    if (!state.disposed && state.contextKey === ctxKey && !loadContextSnapshot(ctxKey) && fallbackRaw) {
+                        saveContextSnapshot(ctxKey, fallbackRaw);
+                    }
+                })
+                .finally(() => {
+                    historyRecoveryPending.delete(ctxKey);
+                });
+            return true;
+        };
+
+        const refreshDataState = (forceRefresh = false, { incomingData = null } = {}) => {
             syncContextIfChanged();
             const api = getDB();
-            if (forceRefresh || !state.rawData) {
+            const hasValidIncoming = Boolean(
+                incomingData
+                && typeof incomingData === 'object'
+                && Object.keys(incomingData).some(k => k.startsWith('sheet_'))
+            );
+
+            if (hasValidIncoming) {
+                state.rawData = deepClone(incomingData);
+                state.dataRevision++;
+            } else if (forceRefresh || !state.rawData) {
                 state.rawData = readTableDataSnapshot(api) || {};
-                if (!loadContextSnapshot(state.contextKey) && Object.keys(state.rawData).some(k => k.startsWith('sheet_'))) {
+                state.dataRevision++;
+            }
+
+            if (state.rawData && !loadContextSnapshot(state.contextKey) && Object.keys(state.rawData).some(k => k.startsWith('sheet_'))) {
+                const recovering = maybeRecoverBaselineFromHistory(api, state.rawData);
+                if (!recovering) {
                     saveContextSnapshot(state.contextKey, state.rawData);
                 }
             }
 
-            const processed = processJsonData(state.rawData, api);
-            state.tablesByName = processed.tablesByName;
-            state.tablesByKey = processed.tablesByKey;
-            state.allOrderedNames = processed.orderedNames;
+            // 修订号命中记忆化：UI 交互重绘（切页签、展开设置、开关折叠等）不再重复执行 N×2 次表锁 API 与 DDL 正则解析
+            if (forceRefresh || state.processedRevision !== state.dataRevision) {
+                const processed = processJsonData(state.rawData, api);
+                state.tablesByName = processed.tablesByName;
+                state.tablesByKey = processed.tablesByKey;
+                state.allOrderedNames = processed.orderedNames;
+                state.regularTables = processed.tablesByName;
+                state.regularOrderedNames = processed.orderedNames;
+                state.processedRevision = state.dataRevision;
+            }
 
             const config = getConfig();
-            state.regularTables = processed.tablesByName;
-            state.regularOrderedNames = processed.orderedNames;
             state.optionTables = config.showOptionPanel
-                ? resolveSpecializedOptionTables(processed.tablesByName, processed.orderedNames, config)
+                ? resolveSpecializedOptionTables(state.tablesByName, state.allOrderedNames, config)
                 : [];
             state.isFillBusy = state.manualCallPending || isFillInProgress();
             if (state.isFillBusy) ensureFillWatcher();
-            const prevSnapshot = loadContextSnapshot(state.contextKey);
-            state.diffMap = computeDiffMap(prevSnapshot, state.rawData);
-            state.changesList = collectDetailedChanges(prevSnapshot, state.rawData);
+
+            const nextDiffSig = `${state.dataRevision}::${getSnapshotRevision()}::${state.contextKey}`;
+            if (forceRefresh || state.diffSignature !== nextDiffSig) {
+                const prevSnapshot = loadContextSnapshot(state.contextKey);
+                state.diffMap = computeDiffMap(prevSnapshot, state.rawData);
+                state.changesList = collectDetailedChanges(prevSnapshot, state.rawData);
+                state.diffSignature = nextDiffSig;
+            }
         };
 
         const isFloatingCollapseActive = config =>
             Boolean(state.isCollapsed && config.collapseStyle === 'floating');
+
+        const isViewportOverlayActive = config =>
+            !isFloatingCollapseActive(config) && (config.frontendPosition === 'viewport' || state.floatingOverlayActive);
+
+        const flashExpandedRevealHint = () => {
+            const $ = getJQ();
+            if (!$) return;
+            const $nav = $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`);
+            if (!$nav.length) return;
+            if (floatingRevealTimer) {
+                clearTimeout(floatingRevealTimer);
+                floatingRevealTimer = null;
+            }
+            $nav.removeClass('acu-just-expanded');
+            try { void $nav[0]?.offsetWidth; } catch { /* ignore */ }
+            $nav.addClass('acu-just-expanded');
+            floatingRevealTimer = setTimeout(() => {
+                floatingRevealTimer = null;
+                if (!state.disposed) {
+                    $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`).removeClass('acu-just-expanded');
+                }
+            }, 780);
+        };
+
+        const expandFromFloatingOrb = () => {
+            if (state.disposed || !state.isCollapsed) return;
+            const config = getConfig();
+            const wasFloating = config.collapseStyle === 'floating';
+            state.isCollapsed = false;
+            saveUiCollapsed(false);
+            renderInterface(false);
+
+            if (wasFloating && config.frontendPosition !== 'viewport') {
+                const $ = getJQ();
+                const hostWin = getHostWindow();
+                const doc = getHostDocument();
+                const $wrapper = $ ? $(`.acu-wrapper.${ROOT_CLASS}`) : null;
+                const el = $wrapper && $wrapper[0];
+                const vh = (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 800;
+                let isInView = false;
+                if (el && typeof el.getBoundingClientRect === 'function') {
+                    const r = el.getBoundingClientRect();
+                    isInView = r.height > 8 && r.bottom > 48 && r.top < vh - 24;
+                }
+                if (!isInView) {
+                    // 聊天区上滑时原锚点在视口外：自动以悬浮视口模式立即在屏幕底部展开，绝不让前端「凭空消失」
+                    state.floatingOverlayActive = true;
+                    renderInterface(false);
+                } else if (el && typeof el.scrollIntoView === 'function') {
+                    const r = el.getBoundingClientRect();
+                    if (r.top < 0 || r.bottom > vh) {
+                        try { el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch { /* ignore */ }
+                    }
+                }
+            }
+            flashExpandedRevealHint();
+            schedulePanelBoundsSync();
+        };
 
         const clampFloatingPos = pos => {
             const hostWin = getHostWindow();
@@ -20455,7 +21306,7 @@
             el.style.removeProperty('bottom');
             el.style.removeProperty('width');
 
-            if (config.frontendPosition !== 'viewport') return;
+            if (!isViewportOverlayActive(config)) return;
 
             const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
             const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
@@ -20491,7 +21342,7 @@
 
         const getAnchorContainer = config => {
             const $ = getJQ();
-            if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+            if (isFloatingCollapseActive(config) || isViewportOverlayActive(config)) {
                 return $('body');
             }
             const $chat = $('#chat');
@@ -20511,7 +21362,7 @@
             const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
             if (!$wrapper.length) return;
             const config = getConfig();
-            if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+            if (isFloatingCollapseActive(config) || isViewportOverlayActive(config)) {
                 syncViewportWrapperBounds();
                 return;
             }
@@ -20756,13 +21607,17 @@
                 const collapseStyle = config.collapseStyle || 'bar';
                 const collapsePos = config.collapsePosition || 'center';
                 const isFloatingCollapsed = isFloatingCollapseActive(config);
-                const isViewportMode = !isFloatingCollapsed && config.frontendPosition === 'viewport';
+                const isViewportMode = isViewportOverlayActive(config);
+                const floatingExpandedCls = !isFloatingCollapsed && state.floatingOverlayActive ? 'acu-floating-expanded' : '';
                 const posModeCls = isFloatingCollapsed
                     ? 'acu-floating-collapsed'
-                    : (isViewportMode ? 'acu-mode-viewport' : '');
+                    : (isViewportMode ? `acu-mode-viewport ${floatingExpandedCls}`.trim() : '');
                 const actionsPosCls = config.actionsPosition === 'top' ? 'acu-pos-top' : '';
+                const floatingBadgeHtml = state.changesList.length > 0
+                    ? `<span class="acu-floating-orb-badge" title="待审核变更 ${state.changesList.length} 处">${state.changesList.length > 99 ? '99+' : state.changesList.length}</span>`
+                    : '';
                 const collapsedTextHtml = collapseStyle === 'floating'
-                    ? '<div class="acu-collapsed-text" title="点击展开数据面板，拖动可移动位置"><i class="fa-solid fa-table"></i><span>展开数据面板</span></div>'
+                    ? `<div class="acu-collapsed-text" title="轻点展开数据面板，按住拖动可移动位置"><i class="fa-solid fa-table"></i><span>展开数据面板</span>${floatingBadgeHtml}</div>`
                     : '<div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i><span>展开数据面板</span></div>';
 
                 const wrapperInnerHtml = `
@@ -20776,7 +21631,7 @@
                         </div>
                         <div class="acu-nav-separator"></div>
                         <div class="acu-nav-actions-area">
-                            ${getActionButtonsHtml()}
+                            ${getActionButtonsHtml(config)}
                         </div>
                         ${collapsedTextHtml}
                     </div>
@@ -21247,12 +22102,11 @@
                     },
                     onResetOrder: () => renderInterface(false),
                     onClearCache: () => {
-                        clearCustomThemesCacheForTests();
-                        clearIconPresetCacheForTests();
-                        clearRegexPresetCacheForTests();
-                        clearFavoritesCacheForTests();
-                        clearBookmarksCacheForTests();
+                        invalidateAllCaches({ keepSnapshots: false });
+                        historyRecoveryAttempted.clear();
+                        historyRecoveryPending.clear();
                         state.isCollapsed = false;
+                        state.floatingOverlayActive = false;
                         state.isEditingOrder = false;
                         state.isDashEditing = false;
                         state.dashActiveTabs = {};
@@ -21267,6 +22121,8 @@
                         state.pendingDeletes.clear();
                         state.diffMap.clear();
                         state.changesList = [];
+                        state.processedRevision = -1;
+                        state.diffSignature = '';
                         applyConfigStyles(getConfig());
                         renderInterface(true);
                         pushDebugLog('info', '已清空本地缓存并恢复默认配置');
@@ -21399,7 +22255,7 @@
                 else switchTab(tableName);
             });
 
-            // 浮球收起态拖拽定位
+            // 浮球收起态拖拽定位 + 轻点直达展开（10px 防误触阈值，移动/桌面全端稳定识别点击与拖拽）
             $body.on(`pointerdown${EVENT_NS}`, `${rootSel}.acu-floating-collapsed .acu-nav-container.collapsed.acu-collapse-floating`, function (e) {
                 const pe = e.originalEvent || e;
                 if (!pe || typeof pe.clientX !== 'number' || typeof pe.clientY !== 'number') return;
@@ -21419,26 +22275,32 @@
                 let latestPos = startPos;
                 let dragged = false;
 
-                e.preventDefault();
                 e.stopPropagation();
-                $(navEl).addClass('acu-floating-dragging');
 
                 const onMove = moveEv => {
                     const m = moveEv.originalEvent || moveEv;
+                    if (!m || typeof m.clientX !== 'number' || typeof m.clientY !== 'number') return;
                     const dx = m.clientX - startX;
                     const dy = m.clientY - startY;
-                    if (!dragged && Math.hypot(dx, dy) >= 6) dragged = true;
+                    if (!dragged) {
+                        if (Math.hypot(dx, dy) < 10) return;
+                        dragged = true;
+                        $(navEl).addClass('acu-floating-dragging');
+                    }
+                    moveEv.preventDefault();
                     latestPos = clampFloatingPos({ left: startPos.left + dx, top: startPos.top + dy });
                     wrapEl.style.setProperty('left', `${latestPos.left}px`, 'important');
                     wrapEl.style.setProperty('top', `${latestPos.top}px`, 'important');
                 };
-                const onUp = () => {
+                const onUp = upEv => {
                     $(doc).off(`pointermove${EVENT_NS}_float pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`);
                     $(navEl).removeClass('acu-floating-dragging');
+                    suppressFloatingExpandClick = true;
+                    setTimeout(() => { suppressFloatingExpandClick = false; }, 280);
                     if (dragged) {
-                        suppressFloatingExpandClick = true;
-                        setTimeout(() => { suppressFloatingExpandClick = false; }, 240);
                         saveConfig({ floatingCollapsePosition: latestPos });
+                    } else if (upEv && upEv.type !== 'pointercancel') {
+                        expandFromFloatingOrb();
                     }
                 };
                 $(doc)
@@ -21446,13 +22308,11 @@
                     .on(`pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`, onUp);
             });
 
-            // 收起态点击展开
+            // 收起态点击展开（条形/药丸及无 pointer 事件环境兜底）
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-nav-container.collapsed`, function (e) {
                 e.stopPropagation();
                 if (suppressFloatingExpandClick) return;
-                state.isCollapsed = false;
-                saveUiCollapsed(false);
-                renderInterface(false);
+                expandFromFloatingOrb();
             });
 
             const hostWin = getHostWindow();
@@ -21478,8 +22338,14 @@
                 try {
                     if (id === 'acu-btn-toggle') {
                         state.isCollapsed = !state.isCollapsed;
+                        if (state.isCollapsed) {
+                            state.floatingOverlayActive = false;
+                        }
                         saveUiCollapsed(state.isCollapsed);
                         renderInterface(false);
+                        if (!state.isCollapsed) {
+                            flashExpandedRevealHint();
+                        }
                     } else if (id === 'acu-btn-settings') {
                         openSettingsSafely();
                     } else if (id === 'acu-btn-open-db') {
@@ -21702,17 +22568,15 @@
                 $cb.prop('checked', !$cb.prop('checked')).trigger('change');
             });
 
-            // 卡片右上角书签置顶切换（独立于收藏夹，置顶该条目到本表最前）
+            // 卡片右上角书签置顶切换（独立于收藏夹，置顶该条目到本表最前，静默即时生效不弹打扰弹窗）
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-bookmark-btn`, function (e) {
                 e.preventDefault();
                 e.stopPropagation();
                 const $btn = $(this);
                 const tableName = String($btn.attr('data-tname') || '');
                 const rowId = String($btn.attr('data-rowid') || '');
-                const title = String($btn.attr('data-title') || '未命名');
                 if (!tableName || !rowId) return;
-                const res = toggleBookmarkRow(tableName, rowId);
-                showToast('info', res.bookmarked ? `已书签置顶「${title}」` : `已取消书签置顶「${title}」`);
+                toggleBookmarkRow(tableName, rowId);
                 renderActiveTablePanelOnly();
             });
 
@@ -21732,7 +22596,6 @@
                 const rowId = String($(this).attr('data-rowid') || '');
                 if (!tableName || !rowId) return;
                 toggleFavoriteRow({ tableName, rowId });
-                showToast('info', '已取消收藏');
                 renderActiveTablePanelOnly();
             });
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-tag-remove`, function (e) {
@@ -22331,7 +23194,7 @@
                 mountEmbeddedOptions(optionItems, themeClass, cssVarsInline, {
                     hidden: false,
                     position: config.optionPanelPosition || 'message',
-                    isNavViewport: !isFloatingCollapseActive(config) && config.frontendPosition === 'viewport',
+                    isNavViewport: isViewportOverlayActive(config),
                 });
             }
         });
@@ -22348,22 +23211,14 @@
             chatObserver.observe($chat[0], { childList: true, subtree: false });
         };
 
-        const handleTableUpdateCallback = (_updatedData, _meta) => {
-            if (state.disposed) return;
-            state.isFillBusy = state.manualCallPending || isFillInProgress();
-            updateManualBusyVisual();
-            if (!state.isFillBusy) {
-                stopFillWatcher();
-                scheduleFillCycleSettle();
-            }
-            if (state.inFlightWrites > 0) {
-                state.pendingPostWriteRefresh = true;
-                return;
-            }
-            if (state.isEditingOrder) return;
-            state.rawData = null;
-            renderInterface(true);
-            pushDebugLog('info', `收到数据库更新通知（当前待审核 ${state.changesList.length} 处）`);
+        const applyTableUpdatePayload = (incoming, meta) => {
+            if (state.disposed || state.isEditingOrder || state.inFlightWrites > 0) return;
+            refreshDataState(true, { incomingData: incoming });
+            renderInterface(false);
+            const metaNote = meta && typeof meta === 'object' && typeof meta.persisted === 'boolean'
+                ? (meta.persisted ? '已持久化' : '内存预览')
+                : '';
+            pushDebugLog('info', `收到数据库更新通知（当前待审核 ${state.changesList.length} 处）`, metaNote);
             if (isRegexAutoApplyEnabled()) {
                 const api = getDB();
                 if (api && Object.keys(state.tablesByName).length > 0) {
@@ -22380,6 +23235,42 @@
                             pushDebugLog('error', '自动应用表格正则异常', err?.message || String(err));
                         });
                 }
+            }
+        };
+
+        const handleTableUpdateCallback = (updatedData, meta) => {
+            if (state.disposed) return;
+            state.isFillBusy = state.manualCallPending || isFillInProgress();
+            updateManualBusyVisual();
+            if (!state.isFillBusy) {
+                stopFillWatcher();
+                scheduleFillCycleSettle();
+            }
+            if (state.inFlightWrites > 0) {
+                state.pendingPostWriteRefresh = true;
+                return;
+            }
+            if (state.isEditingOrder) return;
+            const validPayload = updatedData && typeof updatedData === 'object' && Object.keys(updatedData).some(k => k.startsWith('sheet_'))
+                ? updatedData
+                : null;
+            if (!updateCoalesceTimer) {
+                // 首帧 0ms 即时响应，45ms 窗口内的连续多组更新自动合并为单次尾帧渲染，兼顾实时性与低开销
+                applyTableUpdatePayload(validPayload, meta || null);
+                updateCoalesceTimer = setTimeout(() => {
+                    updateCoalesceTimer = null;
+                    if (!hasQueuedCallback || state.disposed) return;
+                    const queuedData = pendingCallbackData;
+                    const queuedMeta = pendingCallbackMeta;
+                    hasQueuedCallback = false;
+                    pendingCallbackData = null;
+                    pendingCallbackMeta = null;
+                    applyTableUpdatePayload(queuedData, queuedMeta);
+                }, 45);
+            } else {
+                hasQueuedCallback = true;
+                pendingCallbackData = validPayload;
+                pendingCallbackMeta = meta || null;
             }
         };
 
@@ -22444,6 +23335,17 @@
             if (fillSettleTimer) {
                 clearTimeout(fillSettleTimer);
                 fillSettleTimer = null;
+            }
+            if (updateCoalesceTimer) {
+                clearTimeout(updateCoalesceTimer);
+                updateCoalesceTimer = null;
+            }
+            hasQueuedCallback = false;
+            pendingCallbackData = null;
+            pendingCallbackMeta = null;
+            if (floatingRevealTimer) {
+                clearTimeout(floatingRevealTimer);
+                floatingRevealTimer = null;
             }
             if (panelBoundsRafId) {
                 const hw = getHostWindow();
@@ -22557,12 +23459,7 @@
                 if (targetEvents.length > 0) {
                     const onStSettingsSynced = () => {
                         if (state.disposed) return;
-                        clearStorageCacheForTests();
-                        clearCustomThemesCacheForTests();
-                        clearIconPresetCacheForTests();
-                        clearRegexPresetCacheForTests();
-                        clearFavoritesCacheForTests();
-                        clearBookmarksCacheForTests();
+                        invalidateAllCaches({ keepSnapshots: true });
                         syncLegacyLocalStorageToServer();
                         const syncedCfg = getConfig();
                         applyConfigStyles(syncedCfg);

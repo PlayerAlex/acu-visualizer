@@ -69,6 +69,8 @@ if (fs.existsSync(built.outputJsPath) && fs.existsSync(built.outputJsonPath)) {
         check(js.includes('AutoCardUpdaterV2API'), '缺少对 AutoCardUpdaterV2API 的调用适配');
         check(js.includes('awaitFrontendReadback: false'), 'CRUD 调用缺少 awaitFrontendReadback: false 优化');
         check(js.includes('unregisterTableUpdateCallback'), '缺少卸载时的回调注销清理');
+        check(js.includes('invalidateAllCaches'), '缺少统一缓存失效协调器 invalidateAllCaches');
+        check(js.includes('exportTableSnapshotsAtMessages'), '缺少对最新数据库 exportTableSnapshotsAtMessages 历史快照接口的适配');
     }
 }
 

@@ -13,7 +13,7 @@ import {
     renderDiceCellContent,
 } from './diceCompat.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
-import { kvGetItem, kvSetItem } from './kvStore.js';
+import { kvGetItem, kvSetItem, registerCacheInvalidator } from './kvStore.js';
 import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
 
 let favStoreCache = null;
@@ -51,6 +51,10 @@ function writeBookmarkSet(nextSet) {
 export function clearBookmarksCacheForTests() {
     bookmarkSetCache = null;
 }
+
+registerCacheInvalidator('bookmarks', () => {
+    bookmarkSetCache = null;
+});
 
 export function getBookmarkedKeys() {
     return [...readBookmarkSet()];
@@ -122,6 +126,10 @@ function writeFavStore(next) {
 export function clearFavoritesCacheForTests() {
     favStoreCache = null;
 }
+
+registerCacheInvalidator('favorites', () => {
+    favStoreCache = null;
+});
 
 export function getAllFavorites() {
     return readFavStore().items;

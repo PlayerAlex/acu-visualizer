@@ -5,21 +5,26 @@
  */
 
 import { ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS } from './constants.js';
-import { clearCustomThemesCacheForTests } from './customThemes.js';
-import { clearFavoritesCacheForTests } from './favorites.js';
-import { getHostDocument, getJQ, showToast } from './host.js';
-import { clearIconPresetCacheForTests, safeFileReadAsText } from './iconPresets.js';
-import { kvGetItem, kvRemoveItem, kvSetItem } from './kvStore.js';
-import { clearStorageCacheForTests, getConfig } from './storage.js';
+import { getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
+import { safeFileReadAsText } from './iconPresets.js';
+import {
+    SYNCED_STORAGE_KEY_SET,
+    invalidateAllCaches,
+    kvGetItem,
+    kvRemoveItem,
+    kvSetItem,
+    runKvBatch,
+} from './kvStore.js';
+import { getConfig } from './storage.js';
 import { buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
-import { clearRegexPresetCacheForTests } from './tableRegex.js';
 import { escapeAttr, escapeHtml } from './utils.js';
 
 export const BACKUP_FORMAT_ID = 'acu-visualizer-config-backup';
 export const BACKUP_SCHEMA_VERSION = 1;
 
-const BACKUP_KEYS = Object.values(STORAGE_KEYS).filter(k =>
-    k !== STORAGE_KEYS.CONFIG_PROFILES && k !== STORAGE_KEYS.DB_BUBBLE_SYNCED
+// 仅备份跨端可移植的用户配置键，排除本机瞬时折叠状态与超大审核基线快照（防止配置方案污染酒馆 settings.json）
+export const BACKUP_KEYS = [...SYNCED_STORAGE_KEY_SET].filter(k =>
+    k !== STORAGE_KEYS.CONFIG_PROFILES
 );
 
 export function exportFullConfigBackup() {
@@ -53,25 +58,23 @@ export function importFullConfigBackup(payload) {
     const allowedSet = new Set(BACKUP_KEYS);
     let restoredKeys = 0;
 
-    for (const key of BACKUP_KEYS) {
-        try {
-            if (Object.prototype.hasOwnProperty.call(payload.data, key)) {
-                const val = payload.data[key];
-                if (val === null || val === undefined) kvRemoveItem(key);
-                else kvSetItem(key, typeof val === 'string' ? val : JSON.stringify(val));
-                restoredKeys++;
+    runKvBatch(() => {
+        for (const key of BACKUP_KEYS) {
+            try {
+                if (Object.prototype.hasOwnProperty.call(payload.data, key)) {
+                    const val = payload.data[key];
+                    if (val === null || val === undefined) kvRemoveItem(key);
+                    else kvSetItem(key, typeof val === 'string' ? val : JSON.stringify(val));
+                    restoredKeys++;
+                }
+            } catch {
+                // ignore
             }
-        } catch {
-            // ignore
         }
-    }
-    // 忽略未知键防止污染第三方存储
+    });
+    // 忽略未知键及本机瞬时态键，防止污染第三方存储或覆盖当前聊天审核快照
     const ignoredKeys = Object.keys(payload.data).filter(k => !allowedSet.has(k)).length;
-    clearStorageCacheForTests();
-    clearCustomThemesCacheForTests();
-    clearIconPresetCacheForTests();
-    clearRegexPresetCacheForTests();
-    clearFavoritesCacheForTests();
+    invalidateAllCaches({ keepSnapshots: true });
     return { restoredKeys, ignoredKeys };
 }
 
@@ -127,7 +130,7 @@ export function deleteConfigProfile(profileId) {
     return next.length !== profiles.length;
 }
 
-function downloadJsonFile(filename, dataObj) {
+export function downloadJsonFile(filename, dataObj) {
     const doc = getHostDocument();
     const win = getHostWindow();
     if (!doc || !doc.body || !win || typeof Blob === 'undefined' || !win.URL?.createObjectURL) return false;

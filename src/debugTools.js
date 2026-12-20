@@ -6,10 +6,18 @@
 
 import { ROOT_CLASS, SCRIPT_VERSION } from './constants.js';
 import { getAllFavorites } from './favorites.js';
-import { getDB, getDBv2, getHistoryContextKey, getHostWindow, getJQ, showToast } from './host.js';
+import {
+    getDB,
+    getDBv2,
+    getHistoryContextKey,
+    getHostWindow,
+    getJQ,
+    inspectDatabaseCapabilities,
+    showToast,
+} from './host.js';
 import { getAllIconPresets } from './iconPresets.js';
-import { getStorageModeLabel } from './kvStore.js';
-import { getConfig } from './storage.js';
+import { getStorageModeLabel, getStorageTelemetry, invalidateAllCaches } from './kvStore.js';
+import { getConfig, getStorageCacheStats } from './storage.js';
 import { buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
 import { getActiveRegexPreset, isRegexAutoApplyEnabled } from './tableRegex.js';
 import { escapeAttr, escapeHtml } from './utils.js';
@@ -45,9 +53,19 @@ export function clearDebugLogs() {
     debugLogs.length = 0;
 }
 
+function formatBytesShort(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export function collectRuntimeDiagnostics(tablesByName = null) {
     const api = getDB();
     const v2 = getDBv2();
+    const caps = inspectDatabaseCapabilities();
+    const storage = getStorageTelemetry();
+    const cacheStats = getStorageCacheStats();
     const config = getConfig();
     const tables = tablesByName && typeof tablesByName === 'object' ? Object.values(tablesByName) : [];
     const totalRows = tables.reduce((acc, t) => acc + (Array.isArray(t?.rows) ? t.rows.length : 0), 0);
@@ -56,7 +74,11 @@ export function collectRuntimeDiagnostics(tablesByName = null) {
         version: `V${SCRIPT_VERSION}`,
         hasAcuApi: Boolean(api),
         hasAcuV2Api: Boolean(v2),
-        hasNoticeBubble: Boolean(api && api.noticeBubble),
+        apiVersion: caps.apiVersion || '',
+        hasNoticeBubble: caps.canNoticeBubble,
+        capabilities: caps,
+        storage,
+        cacheStats,
         contextKey: getHistoryContextKey(),
         tableCount: tables.length,
         totalRows,
@@ -70,7 +92,7 @@ export function collectRuntimeDiagnostics(tablesByName = null) {
     };
 }
 
-export function showDebugConsoleModal(tablesByName = null) {
+export function showDebugConsoleModal(tablesByName = null, { onRefreshCaches } = {}) {
     const $ = getJQ();
     if (!$) return;
     $('.acu-debug-console-overlay').remove();
@@ -82,14 +104,30 @@ export function showDebugConsoleModal(tablesByName = null) {
 
     const renderDiagHtml = () => {
         const d = collectRuntimeDiagnostics(tablesByName);
+        const caps = d.capabilities || {};
+        const capTags = [
+            caps.canCrud ? 'CRUD' : '',
+            caps.canLocks ? '表锁' : '',
+            caps.canHistorySnapshots ? '历史快照' : '',
+            caps.canRefreshWorldbook ? '世界书刷新' : '',
+            caps.canCallbacks ? '事件回调' : '',
+            caps.canNoticeBubble ? '气泡同步' : '',
+        ].filter(Boolean);
+        const apiLabel = `${d.hasAcuApi ? '已连接' : '未检测'} / ${d.hasAcuV2Api ? (d.apiVersion || '2.2+ V2') : '旧版'}`;
+        const storageDetail = d.storage?.serverAvailable
+            ? `云端 ${formatBytesShort(d.storage.serverBytes)} (${d.storage.serverKeyCount}项) · 本地 ${formatBytesShort(d.storage.localBytes)}`
+            : `本地 ${formatBytesShort(d.storage?.localBytes || 0)} (${d.storage?.localKeyCount || 0}项)`;
+        const cacheDetail = `${d.cacheStats?.memCacheKeys || 0} 内存键 · ${d.storage?.registeredCaches?.length || 0} 缓存域 · 快照 ${formatBytesShort(d.storage?.snapshotBytes || 0)}`;
         return `
             <div class="acu-debug-diag-grid">
                 <div class="acu-debug-diag-chip"><span>版本</span><strong>${escapeHtml(d.version)}</strong></div>
-                <div class="acu-debug-diag-chip"><span>ACU / V2 API</span><strong>${d.hasAcuApi ? '已连接' : '未检测'} / ${d.hasAcuV2Api ? '2.2+' : '旧版'}</strong></div>
-                <div class="acu-debug-diag-chip"><span>浮动气泡 API</span><strong>${d.hasNoticeBubble ? '支持' : '无'}</strong></div>
+                <div class="acu-debug-diag-chip"><span>ACU / V2 API</span><strong>${escapeHtml(apiLabel)}</strong></div>
+                <div class="acu-debug-diag-chip"><span>数据库能力</span><strong title="${escapeAttr(capTags.join(' / ') || '无')}">${escapeHtml(capTags.join(' · ') || '未检测到接口')}</strong></div>
                 <div class="acu-debug-diag-chip"><span>当前数据</span><strong>${d.tableCount} 表 / ${d.totalRows} 行</strong></div>
                 <div class="acu-debug-diag-chip"><span>主题 / 数据库</span><strong>${escapeHtml(d.theme)} / ${escapeHtml(d.dbTheme)}</strong></div>
                 <div class="acu-debug-diag-chip"><span>配置存放</span><strong title="${escapeAttr(d.storageMode)}">${escapeHtml(d.storageMode)}</strong></div>
+                <div class="acu-debug-diag-chip"><span>存储占用</span><strong title="${escapeAttr(storageDetail)}">${escapeHtml(storageDetail)}</strong></div>
+                <div class="acu-debug-diag-chip"><span>缓存状态</span><strong title="${escapeAttr(cacheDetail)}">${escapeHtml(cacheDetail)}</strong></div>
                 <div class="acu-debug-diag-chip"><span>收藏 / 图标</span><strong>${d.favoritesCount} / ${d.iconPresetsCount}</strong></div>
                 <div class="acu-debug-diag-chip"><span>正则预设</span><strong>${escapeHtml(d.activeRegexPreset)} (${d.regexAutoApply ? '自动' : '手动'})</strong></div>
                 <div class="acu-debug-diag-chip"><span>上下文键</span><strong title="${escapeAttr(d.contextKey)}">${escapeHtml(d.contextKey.slice(0, 26))}</strong></div>
@@ -126,8 +164,9 @@ export function showDebugConsoleModal(tablesByName = null) {
                     <div class="acu-debug-log-list" id="acu-debug-log-list"></div>
                 </div>
                 <div class="acu-dialog-btns acu-slot-dialog-btns">
-                    <div style="display:flex; gap:8px;">
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
                         <button type="button" class="acu-dialog-btn" id="acu-debug-refresh"><i class="fa-solid fa-rotate"></i> 刷新诊断</button>
+                        <button type="button" class="acu-dialog-btn" id="acu-debug-reload-cache" title="重载全部内存缓存并重新读取服务端配置与数据库快照（不清除用户设置）"><i class="fa-solid fa-arrows-rotate"></i> 重载缓存</button>
                         <button type="button" class="acu-dialog-btn" id="acu-debug-copy"><i class="fa-solid fa-copy"></i> 复制报告</button>
                     </div>
                     <button type="button" class="acu-dialog-btn" id="acu-debug-clear"><i class="fa-solid fa-eraser"></i> 清空日志</button>
@@ -175,6 +214,16 @@ export function showDebugConsoleModal(tablesByName = null) {
         $overlay.find('#acu-debug-diag-box').html(renderDiagHtml());
         renderLogs();
         showToast('info', '诊断状态已刷新');
+    });
+    $overlay.find('#acu-debug-reload-cache').on('click', () => {
+        invalidateAllCaches({ keepSnapshots: true });
+        if (typeof onRefreshCaches === 'function') {
+            try { onRefreshCaches(); } catch { /* ignore */ }
+        }
+        $overlay.find('#acu-debug-diag-box').html(renderDiagHtml());
+        renderLogs();
+        pushDebugLog('info', '已手动重载前端运行期缓存并同步最新数据');
+        showToast('success', '已重载前端缓存并重新读取数据');
     });
     $overlay.find('#acu-debug-clear').on('click', () => {
         clearDebugLogs();

@@ -8,7 +8,7 @@
 
 import { STORAGE_KEYS } from './constants.js';
 import { getHostWindow } from './host.js';
-import { kvGetItem, kvSetItem } from './kvStore.js';
+import { kvGetItem, kvSetItem, registerCacheInvalidator } from './kvStore.js';
 import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
 
 export const ICON_PACK_SCHEMA_VERSION = 1;
@@ -16,11 +16,21 @@ export const MAX_LOCAL_ICON_BYTES = 1024 * 1024;
 const ALLOWED_LOCAL_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const IDB_NAME = 'acu_fe_icon_assets_v1';
 const IDB_STORE = 'icons';
+const MAX_LOCAL_ICON_CACHE_ENTRIES = 120;
 
 const localAssetUrlCache = new Map(); // localKey -> dataUrl
 const failedUrlSet = new Set();
 const failedLocalKeySet = new Set();
 let storeCache = null;
+
+function setBoundedLocalAssetCache(key, val) {
+    if (localAssetUrlCache.has(key)) localAssetUrlCache.delete(key);
+    localAssetUrlCache.set(key, val);
+    while (localAssetUrlCache.size > MAX_LOCAL_ICON_CACHE_ENTRIES) {
+        const oldest = localAssetUrlCache.keys().next().value;
+        localAssetUrlCache.delete(oldest);
+    }
+}
 
 function getIdbBackend() {
     try {
@@ -64,7 +74,7 @@ export async function saveLocalIconAsset(localKey, dataUrl) {
     const key = String(localKey || '').trim();
     const val = String(dataUrl || '').trim();
     if (!key || !val) return false;
-    localAssetUrlCache.set(key, val);
+    setBoundedLocalAssetCache(key, val);
     failedLocalKeySet.delete(key);
     try {
         const db = await openIconDb();
@@ -96,7 +106,7 @@ export async function loadLocalIconAsset(localKey) {
             req.onerror = () => reject(req.error || new Error('读取本地图标失败'));
         });
         db.close();
-        if (val) localAssetUrlCache.set(key, val);
+        if (val) setBoundedLocalAssetCache(key, val);
         return val || '';
     } catch {
         return '';
@@ -129,6 +139,12 @@ export function clearIconPresetCacheForTests() {
     failedUrlSet.clear();
     failedLocalKeySet.clear();
 }
+
+registerCacheInvalidator('iconPresets', () => {
+    storeCache = null;
+    failedUrlSet.clear();
+    failedLocalKeySet.clear();
+});
 
 export function buildIconEntryKey(tableName, itemName) {
     return `${String(tableName || '').trim().toLowerCase()}::${String(itemName || '').trim().toLowerCase()}`;

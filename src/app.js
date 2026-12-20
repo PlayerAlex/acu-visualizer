@@ -24,7 +24,6 @@ import {
     revertChangeBatch,
     showChangeCompareEditModal,
 } from './changesPanel.js';
-import { clearCustomThemesCacheForTests } from './customThemes.js';
 import {
     clearAllDashboardSlots,
     deleteDashboardSlot,
@@ -39,14 +38,13 @@ import {
     crudService,
     isRowDeleteBlockedByLock,
     processJsonData,
+    readHistoricalTableSnapshot,
     readTableDataSnapshot,
 } from './data.js';
 import { pushDebugLog } from './debugTools.js';
 import { isDiceCharPreviewEnabled } from './diceCompat.js';
 import {
     addTagToFavorite,
-    clearBookmarksCacheForTests,
-    clearFavoritesCacheForTests,
     createGlobalFavoriteTag,
     deleteGlobalFavoriteTag,
     getAllFavoriteTags,
@@ -55,10 +53,9 @@ import {
     toggleBookmarkRow,
     toggleFavoriteRow,
 } from './favorites.js';
-import { clearIconPresetCacheForTests, hydrateCustomIconsIn } from './iconPresets.js';
+import { hydrateCustomIconsIn } from './iconPresets.js';
 import {
     applyActiveRegexPresetToDatabase,
-    clearRegexPresetCacheForTests,
     isRegexAutoApplyEnabled,
 } from './tableRegex.js';
 import {
@@ -68,6 +65,7 @@ import {
     getHostDocument,
     getHostWindow,
     getJQ,
+    getLatestHistoryFloorForBaseline,
     isFillInProgress,
     openDatabaseHome,
     openDatabaseVisualizer,
@@ -96,16 +94,17 @@ import {
 } from './variablesPanel.js';
 import {
     getSillyTavernSettingsHandle,
+    invalidateAllCaches,
     syncLegacyLocalStorageToServer,
 } from './kvStore.js';
 import {
-    clearStorageCacheForTests,
     getActiveTabState,
     getConfig,
     getHiddenTables,
     getReverseOrderTables,
     getSavedActionOrder,
     getSavedTableOrder,
+    getSnapshotRevision,
     getTableHeights,
     getTableStyles,
     getUiCollapsed,
@@ -135,6 +134,7 @@ import { resolveSpecializedOptionTables } from './specialize.js';
 import { renderTablePanelHtml } from './tableView.js';
 import {
     debounce,
+    deepClone,
     escapeAttr,
     escapeHtml,
     getIconForTableName,
@@ -147,6 +147,9 @@ export function createVisualizerApp() {
         disposed: false,
         contextKey: '',
         rawData: null,
+        dataRevision: 0,
+        processedRevision: -1,
+        diffSignature: '',
         tablesByName: {},
         tablesByKey: {},
         allOrderedNames: [],
@@ -163,6 +166,7 @@ export function createVisualizerApp() {
         varSearchTerm: '',
         varNumericOnly: false,
         isCollapsed: getUiCollapsed(),
+        floatingOverlayActive: false,
         isEditingOrder: false,
         isDashEditing: false,
         dashActiveTabs: {},
@@ -192,6 +196,11 @@ export function createVisualizerApp() {
     let fillWatchTimer = null;
     let fillWatchTicks = 0;
     let fillSettleTimer = null;
+    let updateCoalesceTimer = null;
+    let hasQueuedCallback = false;
+    let pendingCallbackData = null;
+    let pendingCallbackMeta = null;
+    let floatingRevealTimer = null;
     let panelBoundsRafId = 0;
     let boundApi = null;
     let eventsBound = false;
@@ -200,6 +209,8 @@ export function createVisualizerApp() {
     let resizeBoundViewport = null;
     let boundStEvents = null;
     let boundChatEvents = null;
+    const historyRecoveryAttempted = new Set();
+    const historyRecoveryPending = new Set();
 
     const isSystemTab = key =>
         key === TAB_DASHBOARD || key === TAB_CHANGES || key === TAB_VARIABLES || key === TAB_FAVORITES;
@@ -222,15 +233,19 @@ export function createVisualizerApp() {
         return missingHeadTabs.concat(validSaved, remainderTables);
     };
 
-    const getActionButtonsHtml = () => {
+    const getActionButtonsHtml = (config = null) => {
+        const cfg = config || getConfig();
         const busyIcon = state.isFillBusy ? 'fa-spinner fa-spin' : 'fa-bolt';
         const busyCls = state.isFillBusy ? 'acu-btn-busy' : '';
+        const toggleTitle = state.isCollapsed
+            ? '展开导航'
+            : (cfg.collapseStyle === 'floating' ? '收起为浮球' : '收起导航');
         const defs = {
             'acu-btn-open-db': '<button type="button" class="acu-action-btn" id="acu-fe-btn-open-db" data-action="acu-btn-open-db" title="打开数据库主界面"><i class="fa-solid fa-database"></i></button>',
             'acu-btn-open-visualizer': '<button type="button" class="acu-action-btn" id="acu-fe-btn-open-visualizer" data-action="acu-btn-open-visualizer" title="打开数据库表格编辑器"><i class="fa-solid fa-table-cells"></i></button>',
             'acu-btn-manual-update': `<button type="button" class="acu-action-btn ${busyCls}" id="acu-fe-btn-manual-update" data-action="acu-btn-manual-update" title="${state.isFillBusy ? '数据库更新中...' : '立即手动更新'}"><i class="fa-solid ${busyIcon}"></i></button>`,
             'acu-btn-settings': '<button type="button" class="acu-action-btn" id="acu-fe-btn-settings" data-action="acu-btn-settings" title="前端设置"><i class="fa-solid fa-cog"></i></button>',
-            'acu-btn-toggle': `<button type="button" class="acu-action-btn" id="acu-fe-btn-toggle" data-action="acu-btn-toggle" title="${state.isCollapsed ? '展开导航' : '收起导航'}"><i class="fa-solid ${state.isCollapsed ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></button>`,
+            'acu-btn-toggle': `<button type="button" class="acu-action-btn" id="acu-fe-btn-toggle" data-action="acu-btn-toggle" title="${toggleTitle}"><i class="fa-solid ${state.isCollapsed ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></button>`,
         };
 
         const saved = getSavedActionOrder() || DEFAULT_ACTION_ORDER;
@@ -246,6 +261,10 @@ export function createVisualizerApp() {
         if (nextKey === state.contextKey) return false;
         state.contextKey = nextKey;
         state.rawData = null;
+        state.dataRevision++;
+        state.processedRevision = -1;
+        state.diffSignature = '';
+        state.floatingOverlayActive = false;
         state.diffMap.clear();
         state.changesList = [];
         state.changesCollapsedTables = [];
@@ -355,36 +374,160 @@ export function createVisualizerApp() {
         }, 1000);
     };
 
-    const refreshDataState = (forceRefresh = false) => {
+    const maybeRecoverBaselineFromHistory = (api, fallbackRaw) => {
+        const ctxKey = state.contextKey;
+        if (!ctxKey) return false;
+        if (historyRecoveryPending.has(ctxKey)) return true;
+        if (historyRecoveryAttempted.has(ctxKey)) return false;
+        if (!api || typeof api.exportTableSnapshotsAtMessages !== 'function') return false;
+        const floor = getLatestHistoryFloorForBaseline();
+        if (!floor || floor.prevIndex < 0) return false;
+
+        historyRecoveryAttempted.add(ctxKey);
+        historyRecoveryPending.add(ctxKey);
+        readHistoricalTableSnapshot(api, floor.prevIndex)
+            .then(histSnap => {
+                if (state.disposed || state.contextKey !== ctxKey) return;
+                if (loadContextSnapshot(ctxKey)) return;
+                if (histSnap && Object.keys(histSnap).some(k => k.startsWith('sheet_'))) {
+                    saveContextSnapshot(ctxKey, histSnap);
+                    const nextDiffSig = `${state.dataRevision}::${getSnapshotRevision()}::${ctxKey}`;
+                    state.diffMap = computeDiffMap(histSnap, state.rawData);
+                    state.changesList = collectDetailedChanges(histSnap, state.rawData);
+                    state.diffSignature = nextDiffSig;
+                    updateChangesNavBadge();
+                    if (state.changesList.length > 0) {
+                        pushDebugLog('info', `已从第 #${floor.prevIndex} 层历史快照恢复审核基线（检出 ${state.changesList.length} 处变更）`);
+                        if (getActiveTabState() === TAB_CHANGES) {
+                            renderActiveTablePanelOnly();
+                        }
+                    }
+                } else if (fallbackRaw && Object.keys(fallbackRaw).some(k => k.startsWith('sheet_'))) {
+                    saveContextSnapshot(ctxKey, fallbackRaw);
+                }
+            })
+            .catch(() => {
+                if (!state.disposed && state.contextKey === ctxKey && !loadContextSnapshot(ctxKey) && fallbackRaw) {
+                    saveContextSnapshot(ctxKey, fallbackRaw);
+                }
+            })
+            .finally(() => {
+                historyRecoveryPending.delete(ctxKey);
+            });
+        return true;
+    };
+
+    const refreshDataState = (forceRefresh = false, { incomingData = null } = {}) => {
         syncContextIfChanged();
         const api = getDB();
-        if (forceRefresh || !state.rawData) {
+        const hasValidIncoming = Boolean(
+            incomingData
+            && typeof incomingData === 'object'
+            && Object.keys(incomingData).some(k => k.startsWith('sheet_'))
+        );
+
+        if (hasValidIncoming) {
+            state.rawData = deepClone(incomingData);
+            state.dataRevision++;
+        } else if (forceRefresh || !state.rawData) {
             state.rawData = readTableDataSnapshot(api) || {};
-            if (!loadContextSnapshot(state.contextKey) && Object.keys(state.rawData).some(k => k.startsWith('sheet_'))) {
+            state.dataRevision++;
+        }
+
+        if (state.rawData && !loadContextSnapshot(state.contextKey) && Object.keys(state.rawData).some(k => k.startsWith('sheet_'))) {
+            const recovering = maybeRecoverBaselineFromHistory(api, state.rawData);
+            if (!recovering) {
                 saveContextSnapshot(state.contextKey, state.rawData);
             }
         }
 
-        const processed = processJsonData(state.rawData, api);
-        state.tablesByName = processed.tablesByName;
-        state.tablesByKey = processed.tablesByKey;
-        state.allOrderedNames = processed.orderedNames;
+        // 修订号命中记忆化：UI 交互重绘（切页签、展开设置、开关折叠等）不再重复执行 N×2 次表锁 API 与 DDL 正则解析
+        if (forceRefresh || state.processedRevision !== state.dataRevision) {
+            const processed = processJsonData(state.rawData, api);
+            state.tablesByName = processed.tablesByName;
+            state.tablesByKey = processed.tablesByKey;
+            state.allOrderedNames = processed.orderedNames;
+            state.regularTables = processed.tablesByName;
+            state.regularOrderedNames = processed.orderedNames;
+            state.processedRevision = state.dataRevision;
+        }
 
         const config = getConfig();
-        state.regularTables = processed.tablesByName;
-        state.regularOrderedNames = processed.orderedNames;
         state.optionTables = config.showOptionPanel
-            ? resolveSpecializedOptionTables(processed.tablesByName, processed.orderedNames, config)
+            ? resolveSpecializedOptionTables(state.tablesByName, state.allOrderedNames, config)
             : [];
         state.isFillBusy = state.manualCallPending || isFillInProgress();
         if (state.isFillBusy) ensureFillWatcher();
-        const prevSnapshot = loadContextSnapshot(state.contextKey);
-        state.diffMap = computeDiffMap(prevSnapshot, state.rawData);
-        state.changesList = collectDetailedChanges(prevSnapshot, state.rawData);
+
+        const nextDiffSig = `${state.dataRevision}::${getSnapshotRevision()}::${state.contextKey}`;
+        if (forceRefresh || state.diffSignature !== nextDiffSig) {
+            const prevSnapshot = loadContextSnapshot(state.contextKey);
+            state.diffMap = computeDiffMap(prevSnapshot, state.rawData);
+            state.changesList = collectDetailedChanges(prevSnapshot, state.rawData);
+            state.diffSignature = nextDiffSig;
+        }
     };
 
     const isFloatingCollapseActive = config =>
         Boolean(state.isCollapsed && config.collapseStyle === 'floating');
+
+    const isViewportOverlayActive = config =>
+        !isFloatingCollapseActive(config) && (config.frontendPosition === 'viewport' || state.floatingOverlayActive);
+
+    const flashExpandedRevealHint = () => {
+        const $ = getJQ();
+        if (!$) return;
+        const $nav = $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`);
+        if (!$nav.length) return;
+        if (floatingRevealTimer) {
+            clearTimeout(floatingRevealTimer);
+            floatingRevealTimer = null;
+        }
+        $nav.removeClass('acu-just-expanded');
+        try { void $nav[0]?.offsetWidth; } catch { /* ignore */ }
+        $nav.addClass('acu-just-expanded');
+        floatingRevealTimer = setTimeout(() => {
+            floatingRevealTimer = null;
+            if (!state.disposed) {
+                $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`).removeClass('acu-just-expanded');
+            }
+        }, 780);
+    };
+
+    const expandFromFloatingOrb = () => {
+        if (state.disposed || !state.isCollapsed) return;
+        const config = getConfig();
+        const wasFloating = config.collapseStyle === 'floating';
+        state.isCollapsed = false;
+        saveUiCollapsed(false);
+        renderInterface(false);
+
+        if (wasFloating && config.frontendPosition !== 'viewport') {
+            const $ = getJQ();
+            const hostWin = getHostWindow();
+            const doc = getHostDocument();
+            const $wrapper = $ ? $(`.acu-wrapper.${ROOT_CLASS}`) : null;
+            const el = $wrapper && $wrapper[0];
+            const vh = (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 800;
+            let isInView = false;
+            if (el && typeof el.getBoundingClientRect === 'function') {
+                const r = el.getBoundingClientRect();
+                isInView = r.height > 8 && r.bottom > 48 && r.top < vh - 24;
+            }
+            if (!isInView) {
+                // 聊天区上滑时原锚点在视口外：自动以悬浮视口模式立即在屏幕底部展开，绝不让前端「凭空消失」
+                state.floatingOverlayActive = true;
+                renderInterface(false);
+            } else if (el && typeof el.scrollIntoView === 'function') {
+                const r = el.getBoundingClientRect();
+                if (r.top < 0 || r.bottom > vh) {
+                    try { el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch { /* ignore */ }
+                }
+            }
+        }
+        flashExpandedRevealHint();
+        schedulePanelBoundsSync();
+    };
 
     const clampFloatingPos = pos => {
         const hostWin = getHostWindow();
@@ -428,7 +571,7 @@ export function createVisualizerApp() {
         el.style.removeProperty('bottom');
         el.style.removeProperty('width');
 
-        if (config.frontendPosition !== 'viewport') return;
+        if (!isViewportOverlayActive(config)) return;
 
         const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
         const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
@@ -464,7 +607,7 @@ export function createVisualizerApp() {
 
     const getAnchorContainer = config => {
         const $ = getJQ();
-        if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+        if (isFloatingCollapseActive(config) || isViewportOverlayActive(config)) {
             return $('body');
         }
         const $chat = $('#chat');
@@ -484,7 +627,7 @@ export function createVisualizerApp() {
         const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
         if (!$wrapper.length) return;
         const config = getConfig();
-        if (isFloatingCollapseActive(config) || config.frontendPosition === 'viewport') {
+        if (isFloatingCollapseActive(config) || isViewportOverlayActive(config)) {
             syncViewportWrapperBounds();
             return;
         }
@@ -729,13 +872,17 @@ export function createVisualizerApp() {
             const collapseStyle = config.collapseStyle || 'bar';
             const collapsePos = config.collapsePosition || 'center';
             const isFloatingCollapsed = isFloatingCollapseActive(config);
-            const isViewportMode = !isFloatingCollapsed && config.frontendPosition === 'viewport';
+            const isViewportMode = isViewportOverlayActive(config);
+            const floatingExpandedCls = !isFloatingCollapsed && state.floatingOverlayActive ? 'acu-floating-expanded' : '';
             const posModeCls = isFloatingCollapsed
                 ? 'acu-floating-collapsed'
-                : (isViewportMode ? 'acu-mode-viewport' : '');
+                : (isViewportMode ? `acu-mode-viewport ${floatingExpandedCls}`.trim() : '');
             const actionsPosCls = config.actionsPosition === 'top' ? 'acu-pos-top' : '';
+            const floatingBadgeHtml = state.changesList.length > 0
+                ? `<span class="acu-floating-orb-badge" title="待审核变更 ${state.changesList.length} 处">${state.changesList.length > 99 ? '99+' : state.changesList.length}</span>`
+                : '';
             const collapsedTextHtml = collapseStyle === 'floating'
-                ? '<div class="acu-collapsed-text" title="点击展开数据面板，拖动可移动位置"><i class="fa-solid fa-table"></i><span>展开数据面板</span></div>'
+                ? `<div class="acu-collapsed-text" title="轻点展开数据面板，按住拖动可移动位置"><i class="fa-solid fa-table"></i><span>展开数据面板</span>${floatingBadgeHtml}</div>`
                 : '<div class="acu-collapsed-text"><i class="fa-solid fa-chevron-up"></i><span>展开数据面板</span></div>';
 
             const wrapperInnerHtml = `
@@ -749,7 +896,7 @@ export function createVisualizerApp() {
                     </div>
                     <div class="acu-nav-separator"></div>
                     <div class="acu-nav-actions-area">
-                        ${getActionButtonsHtml()}
+                        ${getActionButtonsHtml(config)}
                     </div>
                     ${collapsedTextHtml}
                 </div>
@@ -1220,12 +1367,11 @@ export function createVisualizerApp() {
                 },
                 onResetOrder: () => renderInterface(false),
                 onClearCache: () => {
-                    clearCustomThemesCacheForTests();
-                    clearIconPresetCacheForTests();
-                    clearRegexPresetCacheForTests();
-                    clearFavoritesCacheForTests();
-                    clearBookmarksCacheForTests();
+                    invalidateAllCaches({ keepSnapshots: false });
+                    historyRecoveryAttempted.clear();
+                    historyRecoveryPending.clear();
                     state.isCollapsed = false;
+                    state.floatingOverlayActive = false;
                     state.isEditingOrder = false;
                     state.isDashEditing = false;
                     state.dashActiveTabs = {};
@@ -1240,6 +1386,8 @@ export function createVisualizerApp() {
                     state.pendingDeletes.clear();
                     state.diffMap.clear();
                     state.changesList = [];
+                    state.processedRevision = -1;
+                    state.diffSignature = '';
                     applyConfigStyles(getConfig());
                     renderInterface(true);
                     pushDebugLog('info', '已清空本地缓存并恢复默认配置');
@@ -1372,7 +1520,7 @@ export function createVisualizerApp() {
             else switchTab(tableName);
         });
 
-        // 浮球收起态拖拽定位
+        // 浮球收起态拖拽定位 + 轻点直达展开（10px 防误触阈值，移动/桌面全端稳定识别点击与拖拽）
         $body.on(`pointerdown${EVENT_NS}`, `${rootSel}.acu-floating-collapsed .acu-nav-container.collapsed.acu-collapse-floating`, function (e) {
             const pe = e.originalEvent || e;
             if (!pe || typeof pe.clientX !== 'number' || typeof pe.clientY !== 'number') return;
@@ -1392,26 +1540,32 @@ export function createVisualizerApp() {
             let latestPos = startPos;
             let dragged = false;
 
-            e.preventDefault();
             e.stopPropagation();
-            $(navEl).addClass('acu-floating-dragging');
 
             const onMove = moveEv => {
                 const m = moveEv.originalEvent || moveEv;
+                if (!m || typeof m.clientX !== 'number' || typeof m.clientY !== 'number') return;
                 const dx = m.clientX - startX;
                 const dy = m.clientY - startY;
-                if (!dragged && Math.hypot(dx, dy) >= 6) dragged = true;
+                if (!dragged) {
+                    if (Math.hypot(dx, dy) < 10) return;
+                    dragged = true;
+                    $(navEl).addClass('acu-floating-dragging');
+                }
+                moveEv.preventDefault();
                 latestPos = clampFloatingPos({ left: startPos.left + dx, top: startPos.top + dy });
                 wrapEl.style.setProperty('left', `${latestPos.left}px`, 'important');
                 wrapEl.style.setProperty('top', `${latestPos.top}px`, 'important');
             };
-            const onUp = () => {
+            const onUp = upEv => {
                 $(doc).off(`pointermove${EVENT_NS}_float pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`);
                 $(navEl).removeClass('acu-floating-dragging');
+                suppressFloatingExpandClick = true;
+                setTimeout(() => { suppressFloatingExpandClick = false; }, 280);
                 if (dragged) {
-                    suppressFloatingExpandClick = true;
-                    setTimeout(() => { suppressFloatingExpandClick = false; }, 240);
                     saveConfig({ floatingCollapsePosition: latestPos });
+                } else if (upEv && upEv.type !== 'pointercancel') {
+                    expandFromFloatingOrb();
                 }
             };
             $(doc)
@@ -1419,13 +1573,11 @@ export function createVisualizerApp() {
                 .on(`pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`, onUp);
         });
 
-        // 收起态点击展开
+        // 收起态点击展开（条形/药丸及无 pointer 事件环境兜底）
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-nav-container.collapsed`, function (e) {
             e.stopPropagation();
             if (suppressFloatingExpandClick) return;
-            state.isCollapsed = false;
-            saveUiCollapsed(false);
-            renderInterface(false);
+            expandFromFloatingOrb();
         });
 
         const hostWin = getHostWindow();
@@ -1451,8 +1603,14 @@ export function createVisualizerApp() {
             try {
                 if (id === 'acu-btn-toggle') {
                     state.isCollapsed = !state.isCollapsed;
+                    if (state.isCollapsed) {
+                        state.floatingOverlayActive = false;
+                    }
                     saveUiCollapsed(state.isCollapsed);
                     renderInterface(false);
+                    if (!state.isCollapsed) {
+                        flashExpandedRevealHint();
+                    }
                 } else if (id === 'acu-btn-settings') {
                     openSettingsSafely();
                 } else if (id === 'acu-btn-open-db') {
@@ -1675,17 +1833,15 @@ export function createVisualizerApp() {
             $cb.prop('checked', !$cb.prop('checked')).trigger('change');
         });
 
-        // 卡片右上角书签置顶切换（独立于收藏夹，置顶该条目到本表最前）
+        // 卡片右上角书签置顶切换（独立于收藏夹，置顶该条目到本表最前，静默即时生效不弹打扰弹窗）
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-bookmark-btn`, function (e) {
             e.preventDefault();
             e.stopPropagation();
             const $btn = $(this);
             const tableName = String($btn.attr('data-tname') || '');
             const rowId = String($btn.attr('data-rowid') || '');
-            const title = String($btn.attr('data-title') || '未命名');
             if (!tableName || !rowId) return;
-            const res = toggleBookmarkRow(tableName, rowId);
-            showToast('info', res.bookmarked ? `已书签置顶「${title}」` : `已取消书签置顶「${title}」`);
+            toggleBookmarkRow(tableName, rowId);
             renderActiveTablePanelOnly();
         });
 
@@ -1705,7 +1861,6 @@ export function createVisualizerApp() {
             const rowId = String($(this).attr('data-rowid') || '');
             if (!tableName || !rowId) return;
             toggleFavoriteRow({ tableName, rowId });
-            showToast('info', '已取消收藏');
             renderActiveTablePanelOnly();
         });
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-tag-remove`, function (e) {
@@ -2304,7 +2459,7 @@ export function createVisualizerApp() {
             mountEmbeddedOptions(optionItems, themeClass, cssVarsInline, {
                 hidden: false,
                 position: config.optionPanelPosition || 'message',
-                isNavViewport: !isFloatingCollapseActive(config) && config.frontendPosition === 'viewport',
+                isNavViewport: isViewportOverlayActive(config),
             });
         }
     });
@@ -2321,22 +2476,14 @@ export function createVisualizerApp() {
         chatObserver.observe($chat[0], { childList: true, subtree: false });
     };
 
-    const handleTableUpdateCallback = (_updatedData, _meta) => {
-        if (state.disposed) return;
-        state.isFillBusy = state.manualCallPending || isFillInProgress();
-        updateManualBusyVisual();
-        if (!state.isFillBusy) {
-            stopFillWatcher();
-            scheduleFillCycleSettle();
-        }
-        if (state.inFlightWrites > 0) {
-            state.pendingPostWriteRefresh = true;
-            return;
-        }
-        if (state.isEditingOrder) return;
-        state.rawData = null;
-        renderInterface(true);
-        pushDebugLog('info', `收到数据库更新通知（当前待审核 ${state.changesList.length} 处）`);
+    const applyTableUpdatePayload = (incoming, meta) => {
+        if (state.disposed || state.isEditingOrder || state.inFlightWrites > 0) return;
+        refreshDataState(true, { incomingData: incoming });
+        renderInterface(false);
+        const metaNote = meta && typeof meta === 'object' && typeof meta.persisted === 'boolean'
+            ? (meta.persisted ? '已持久化' : '内存预览')
+            : '';
+        pushDebugLog('info', `收到数据库更新通知（当前待审核 ${state.changesList.length} 处）`, metaNote);
         if (isRegexAutoApplyEnabled()) {
             const api = getDB();
             if (api && Object.keys(state.tablesByName).length > 0) {
@@ -2353,6 +2500,42 @@ export function createVisualizerApp() {
                         pushDebugLog('error', '自动应用表格正则异常', err?.message || String(err));
                     });
             }
+        }
+    };
+
+    const handleTableUpdateCallback = (updatedData, meta) => {
+        if (state.disposed) return;
+        state.isFillBusy = state.manualCallPending || isFillInProgress();
+        updateManualBusyVisual();
+        if (!state.isFillBusy) {
+            stopFillWatcher();
+            scheduleFillCycleSettle();
+        }
+        if (state.inFlightWrites > 0) {
+            state.pendingPostWriteRefresh = true;
+            return;
+        }
+        if (state.isEditingOrder) return;
+        const validPayload = updatedData && typeof updatedData === 'object' && Object.keys(updatedData).some(k => k.startsWith('sheet_'))
+            ? updatedData
+            : null;
+        if (!updateCoalesceTimer) {
+            // 首帧 0ms 即时响应，45ms 窗口内的连续多组更新自动合并为单次尾帧渲染，兼顾实时性与低开销
+            applyTableUpdatePayload(validPayload, meta || null);
+            updateCoalesceTimer = setTimeout(() => {
+                updateCoalesceTimer = null;
+                if (!hasQueuedCallback || state.disposed) return;
+                const queuedData = pendingCallbackData;
+                const queuedMeta = pendingCallbackMeta;
+                hasQueuedCallback = false;
+                pendingCallbackData = null;
+                pendingCallbackMeta = null;
+                applyTableUpdatePayload(queuedData, queuedMeta);
+            }, 45);
+        } else {
+            hasQueuedCallback = true;
+            pendingCallbackData = validPayload;
+            pendingCallbackMeta = meta || null;
         }
     };
 
@@ -2417,6 +2600,17 @@ export function createVisualizerApp() {
         if (fillSettleTimer) {
             clearTimeout(fillSettleTimer);
             fillSettleTimer = null;
+        }
+        if (updateCoalesceTimer) {
+            clearTimeout(updateCoalesceTimer);
+            updateCoalesceTimer = null;
+        }
+        hasQueuedCallback = false;
+        pendingCallbackData = null;
+        pendingCallbackMeta = null;
+        if (floatingRevealTimer) {
+            clearTimeout(floatingRevealTimer);
+            floatingRevealTimer = null;
         }
         if (panelBoundsRafId) {
             const hw = getHostWindow();
@@ -2530,12 +2724,7 @@ export function createVisualizerApp() {
             if (targetEvents.length > 0) {
                 const onStSettingsSynced = () => {
                     if (state.disposed) return;
-                    clearStorageCacheForTests();
-                    clearCustomThemesCacheForTests();
-                    clearIconPresetCacheForTests();
-                    clearRegexPresetCacheForTests();
-                    clearFavoritesCacheForTests();
-                    clearBookmarksCacheForTests();
+                    invalidateAllCaches({ keepSnapshots: true });
                     syncLegacyLocalStorageToServer();
                     const syncedCfg = getConfig();
                     applyConfigStyles(syncedCfg);

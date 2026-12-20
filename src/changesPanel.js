@@ -271,7 +271,7 @@ export function applyAcceptedChangesToSnapshot(prevRaw, currRaw, acceptedChanges
 /**
  * 还原单条变更（严格遵循 2.2+ 表锁与增量 CRUD）
  */
-export async function revertSingleChange(api, change, tablesByKey) {
+export async function revertSingleChange(api, change, tablesByKey, { silent = false } = {}) {
     if (!api || !change) return { ok: false, message: '缺少数据库 API 或变更对象' };
     const table = tablesByKey?.[change.sheetKey] || null;
 
@@ -289,6 +289,7 @@ export async function revertSingleChange(api, change, tablesByKey) {
             contentColIdx: change.colIdx,
             headerName: change.header,
             newValue: change.oldValue,
+            silent,
         });
     }
 
@@ -303,7 +304,7 @@ export async function revertSingleChange(api, change, tablesByKey) {
             sheetKey: change.sheetKey,
             tableName: change.tableName,
             rowId: change.rowId,
-        }]);
+        }], { skipFinalRefresh: silent });
         return res.deleted > 0
             ? { ok: true }
             : { ok: false, message: res.message || '撤回新增行失败' };
@@ -313,6 +314,7 @@ export async function revertSingleChange(api, change, tablesByKey) {
         return crudService.insertRow(api, {
             tableName: change.tableName,
             dataObj: change.rowObj || {},
+            silent,
         });
     }
 
@@ -320,21 +322,64 @@ export async function revertSingleChange(api, change, tablesByKey) {
 }
 
 /**
- * 批量还原多条变更（同行多字段或全部拒绝），严格遵守表锁
+ * 批量还原多条变更（同行多字段或全部拒绝）：
+ * - 先将全部新增行合并为一次 batchDeleteRows 倒序静默删除，彻底避免连续删行导致索引漂移
+ * - 其余单元格还原与已删行恢复统一走静默批写，批末仅调用一次 refreshDataAndWorldbook
  */
 export async function revertChangeBatch(api, changes, tablesByKey) {
-    const list = Array.isArray(changes) ? changes : [];
+    const list = Array.isArray(changes) ? changes.filter(Boolean) : [];
+    if (list.length === 0) {
+        return { ok: false, reverted: 0, skipped: 0, message: '' };
+    }
+    if (list.length === 1) {
+        const res = await revertSingleChange(api, list[0], tablesByKey, { silent: false });
+        return {
+            ok: Boolean(res.ok),
+            reverted: res.ok ? 1 : 0,
+            skipped: res.ok ? 0 : 1,
+            message: res.message || '',
+        };
+    }
+
+    const rowAddedItems = list.filter(item => item.type === 'row_added');
+    const otherItems = list.filter(item => item.type !== 'row_added');
     let reverted = 0;
     let skipped = 0;
     let lastError = '';
-    for (const item of list) {
-        const res = await revertSingleChange(api, item, tablesByKey);
+
+    for (const item of otherItems) {
+        const res = await revertSingleChange(api, item, tablesByKey, { silent: true });
         if (res.ok) reverted++;
         else {
             skipped++;
             if (res.message) lastError = res.message;
         }
     }
+
+    if (rowAddedItems.length > 0) {
+        const deleteRes = await crudService.batchDeleteRows(
+            api,
+            rowAddedItems.map(c => ({
+                sheetKey: c.sheetKey,
+                tableName: c.tableName,
+                rowId: c.rowId,
+            })),
+            { skipFinalRefresh: true }
+        );
+        reverted += deleteRes.deleted || 0;
+        const missed = Math.max(0, rowAddedItems.length - (deleteRes.deleted || 0));
+        skipped += missed;
+        if (deleteRes.skippedLocked > 0 && !lastError) {
+            lastError = `${deleteRes.skippedLocked} 条新增行已锁定，无法撤回`;
+        } else if (deleteRes.message && !lastError) {
+            lastError = deleteRes.message;
+        }
+    }
+
+    if (reverted > 0) {
+        await crudService.refreshWorldbook(api);
+    }
+
     return {
         ok: reverted > 0,
         reverted,
@@ -671,6 +716,7 @@ export function showChangeCompareEditModal(changeItems, { table, api, onSaved } 
         let updated = 0;
         let skipped = 0;
         try {
+            const dirtyEdits = [];
             for (let idx = 0; idx < fieldsToEdit.length; idx++) {
                 const f = fieldsToEdit[idx];
                 const nextVal = String($overlay.find(`.acu-diff-edit-input[data-diff-idx="${idx}"]`).val() ?? '');
@@ -679,16 +725,54 @@ export function showChangeCompareEditModal(changeItems, { table, api, onSaved } 
                     skipped++;
                     continue;
                 }
-                const res = await crudService.updateCell(api, {
+                dirtyEdits.push({ field: f, nextVal });
+            }
+
+            if (dirtyEdits.length > 1 && typeof api.updateRow === 'function') {
+                const updateObj = {};
+                for (const item of dirtyEdits) {
+                    updateObj[item.field.header] = item.nextVal;
+                }
+                const rowRes = await crudService.updateRow(api, {
                     table,
                     tableName: primary.tableName,
                     dataRowIdx: row.dataRowIdx,
-                    contentColIdx: f.colIdx,
-                    headerName: f.header,
-                    newValue: nextVal,
+                    updateObj,
                 });
-                if (res.ok) updated++;
-                else skipped++;
+                if (rowRes.ok) {
+                    updated = dirtyEdits.length;
+                } else {
+                    for (const item of dirtyEdits) {
+                        const res = await crudService.updateCell(api, {
+                            table,
+                            tableName: primary.tableName,
+                            dataRowIdx: row.dataRowIdx,
+                            contentColIdx: item.field.colIdx,
+                            headerName: item.field.header,
+                            newValue: item.nextVal,
+                            silent: true,
+                        });
+                        if (res.ok) updated++;
+                        else skipped++;
+                    }
+                    if (updated > 0) await crudService.refreshWorldbook(api);
+                }
+            } else {
+                const useSilent = dirtyEdits.length > 1;
+                for (const item of dirtyEdits) {
+                    const res = await crudService.updateCell(api, {
+                        table,
+                        tableName: primary.tableName,
+                        dataRowIdx: row.dataRowIdx,
+                        contentColIdx: item.field.colIdx,
+                        headerName: item.field.header,
+                        newValue: item.nextVal,
+                        silent: useSilent,
+                    });
+                    if (res.ok) updated++;
+                    else skipped++;
+                }
+                if (useSilent && updated > 0) await crudService.refreshWorldbook(api);
             }
             close();
             if (updated > 0) {

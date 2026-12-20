@@ -13,6 +13,7 @@ import {
     isRowDeleteBlockedByLock,
     isRowLocked,
     processJsonData,
+    readHistoricalTableSnapshot,
 } from '../src/data.js';
 import {
     escapeAttr,
@@ -40,10 +41,13 @@ import {
     EXTENSION_SETTINGS_NAMESPACE,
     SYNCED_STORAGE_KEY_SET,
     getStorageModeLabel,
+    getStorageTelemetry,
+    invalidateAllCaches,
     isServerSettingsAvailable,
     kvGetItem,
     kvSetItem,
     resetKvStoreForTests,
+    runKvBatch,
     syncLegacyLocalStorageToServer,
 } from '../src/kvStore.js';
 import {
@@ -113,8 +117,10 @@ import {
     pushDebugLog,
 } from '../src/debugTools.js';
 import {
+    BACKUP_KEYS,
     applyConfigProfile,
     deleteConfigProfile,
+    downloadJsonFile,
     exportFullConfigBackup,
     getSavedConfigProfiles,
     importFullConfigBackup,
@@ -165,7 +171,12 @@ import {
     loadContextSnapshot,
     saveContextSnapshot,
 } from '../src/storage.js';
-import { resetHostCacheForTests } from '../src/host.js';
+import {
+    getHistoryContextKey,
+    inspectDatabaseCapabilities,
+    resetHostCacheForTests,
+    resolveHost,
+} from '../src/host.js';
 import {
     ACTION_BUTTON_DEFS,
     CONFIG_VERSION,
@@ -1000,6 +1011,7 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
             rowIndex: 3,
             skipNotify: true,
             skipRefresh: true,
+            skipChatSave: true,
             awaitFrontendReadback: false,
         }],
         ['refreshDataAndWorldbook'],
@@ -2402,6 +2414,8 @@ test('V14.85 深度修复: 书签置顶与收藏夹分离、审核基线持久�
         currentDb.sheet_items.content.push(['r5', '铜钥匙', '1']);
         fillingFlag = false;
         updateCb(currentDb);
+        // 等待 45ms 突发合并尾帧刷出
+        await new Promise(r => setTimeout(r, 65));
 
         assert.equal(app.state.changesList.length, 2, '多组连续填表后审核必须同时保留第一组修改与第二组新增');
 
@@ -2417,6 +2431,319 @@ test('V14.85 深度修复: 书签置顶与收藏夹分离、审核基线持久�
         clearStorageCacheForTests();
         clearFavoritesCacheForTests();
         clearBookmarksCacheForTests();
+        resetKvStoreForTests();
+    }
+});
+
+test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、手机特化页与静默书签/浮球体验', async () => {
+    const prevWin = globalThis.window;
+    const store = new Map();
+    const delegatedHandlers = [];
+    const toastLog = [];
+    let quotaThrowOnce = false;
+    let serverSaveCalls = 0;
+
+    const extSettings = {};
+    const mockStorage = {
+        getItem: k => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => {
+            if (quotaThrowOnce && k !== STORAGE_KEYS.REVIEW_SNAPSHOT) {
+                quotaThrowOnce = false;
+                const err = new Error('QuotaExceededError');
+                err.name = 'QuotaExceededError';
+                throw err;
+            }
+            store.set(k, String(v));
+        },
+        removeItem: k => store.delete(k),
+    };
+
+    const makeEl = (tag) => ({
+        tagName: String(tag || 'DIV').toUpperCase(),
+        id: '',
+        href: '',
+        download: '',
+        textContent: '',
+        clicked: false,
+        style: {
+            setProperty() {},
+            removeProperty() {},
+        },
+        click() { this.clicked = true; },
+        remove() {},
+        getBoundingClientRect: () => ({ left: 0, top: 1400, bottom: 1450, width: 360, height: 50 }),
+    });
+
+    const mockDoc = {
+        head: { appendChild() {}, querySelectorAll: () => [] },
+        body: { appendChild() {} },
+        documentElement: { clientWidth: 390, clientHeight: 800 },
+        createElement: tag => makeEl(tag),
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+    };
+
+    const makeStubJq = sel => {
+        const obj = {
+            selectorOrHtml: typeof sel === 'string' ? sel : '',
+            length: sel === 'body' || sel === '.acu-wrapper.acu-fe-root' ? 1 : 0,
+            0: makeEl('div'),
+            append() { return this; },
+            remove() { return this; },
+            find() { return obj; },
+            not() { return obj; },
+            parent() { return obj; },
+            children() { return obj; },
+            last() { return obj; },
+            filter() { return obj; },
+            closest() { return obj; },
+            on(ev, sOrFn, fn) {
+                if (sel === 'body' && typeof sOrFn === 'string' && typeof fn === 'function') {
+                    delegatedHandlers.push({ ev, sel: sOrFn, fn });
+                }
+                return this;
+            },
+            off() { return this; },
+            addClass() { return this; },
+            removeClass() { return this; },
+            toggleClass() { return this; },
+            hasClass() { return false; },
+            attr(k, v) {
+                if (arguments.length >= 2) return this;
+                if (sel && typeof sel === 'object') {
+                    if (k === 'data-tname') return sel.tname || '';
+                    if (k === 'data-rowid') return sel.rowid || '';
+                }
+                return '';
+            },
+            css() { return this; },
+            prop() { return this; },
+            text() { return this; },
+            val() { return ''; },
+            html() { return this; },
+            show() { return this; },
+            hide() { return this; },
+            scrollTop() { return 0; },
+            each() { return this; },
+        };
+        return obj;
+    };
+
+    const mockWin = {
+        innerWidth: 390,
+        innerHeight: 800,
+        document: mockDoc,
+        jQuery: arg => makeStubJq(arg),
+        localStorage: mockStorage,
+        toastr: {
+            info: m => toastLog.push({ type: 'info', m }),
+            success: m => toastLog.push({ type: 'success', m }),
+            warning: m => toastLog.push({ type: 'warning', m }),
+            error: m => toastLog.push({ type: 'error', m }),
+        },
+        URL: {
+            createObjectURL: () => 'blob:mock-config-backup',
+            revokeObjectURL: () => {},
+        },
+        SillyTavern: {
+            getContext: () => ({
+                extensionSettings: extSettings,
+                saveSettingsDebounced: () => { serverSaveCalls++; },
+                chatId: 'st_chat_99',
+                characterId: 7,
+                groupId: null,
+                chat: [
+                    { is_user: true, mes: '你好' },
+                    { is_user: false, mes: '回复1' },
+                    { is_user: true, mes: '继续' },
+                    { is_user: false, mes: '回复2' },
+                ],
+            }),
+        },
+        addEventListener() {},
+        removeEventListener() {},
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+    };
+    mockWin.parent = mockWin;
+    mockWin.top = mockWin;
+    globalThis.window = mockWin;
+    resetHostCacheForTests();
+    invalidateAllCaches({ keepSnapshots: false });
+    resetKvStoreForTests();
+
+    try {
+        // 1. 统一缓存同步（kvSetItem 直接写时自动更新 storage.memCache，不再脑裂）+ 配额满自愈淘汰审核快照
+        kvSetItem(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ theme: 'dark', configVersion: CONFIG_VERSION }));
+        assert.equal(getConfig().theme, 'dark');
+        kvSetItem(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ theme: 'aurora', configVersion: CONFIG_VERSION }));
+        assert.equal(getConfig().theme, 'aurora', '直接 kvSetItem 更新配置后 storage.memCache 必须即时同步，不得返回脏缓存');
+
+        store.set(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify({ old_chat: { sheet_a: {} } }));
+        quotaThrowOnce = true;
+        kvSetItem(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ theme: 'forest', configVersion: CONFIG_VERSION }));
+        assert.equal(store.has(STORAGE_KEYS.REVIEW_SNAPSHOT), false, 'localStorage 配额满时应自动淘汰本地审核快照以保障核心配置写入成功');
+        assert.equal(getConfig().theme, 'forest');
+
+        // 2. 配置备份排除超大 REVIEW_SNAPSHOT 与瞬时本机 UI 状态，downloadJsonFile 不抛 ReferenceError，批量导入仅触发 1 次服务端保存且清书签缓存
+        assert.equal(BACKUP_KEYS.includes(STORAGE_KEYS.REVIEW_SNAPSHOT), false, '配置备份/方案绝不应夹带超大 REVIEW_SNAPSHOT 污染 settings.json');
+        assert.equal(BACKUP_KEYS.includes(STORAGE_KEYS.UI_COLLAPSE), false, '配置备份不应夹带本机瞬时折叠态');
+        assert.equal(BACKUP_KEYS.includes(STORAGE_KEYS.BOOKMARKS), true, '配置备份应包含书签置顶');
+        toggleBookmarkRow('物品表', 'r1');
+        const backup = exportFullConfigBackup();
+        assert.equal(Object.prototype.hasOwnProperty.call(backup.data, STORAGE_KEYS.REVIEW_SNAPSHOT), false);
+        assert.equal(downloadJsonFile('test-backup.json', backup), true, 'downloadJsonFile 必须正常使用 getHostWindow，不再报 ReferenceError');
+
+        toggleBookmarkRow('物品表', 'r1'); // 取消后验证导入备份恢复书签且书签缓存同步刷新
+        assert.equal(isRowBookmarked('物品表', 'r1'), false);
+        const beforeImportSaves = serverSaveCalls;
+        importFullConfigBackup(backup);
+        assert.equal(serverSaveCalls - beforeImportSaves, 1, 'importFullConfigBackup 应经 runKvBatch 合并为单次 saveSettingsDebounced 落盘');
+        assert.equal(isRowBookmarked('物品表', 'r1'), true, '导入备份后必须通过统一 invalidateAllCaches 刷新书签缓存');
+
+        // 3. host.js SillyTavern 上下文键回退 + 数据库能力矩阵探测 + 历史楼层只读快照读取
+        assert.equal(getHistoryContextKey(), 'st::st_chat_99::7::', '无 getTableHistoryContext 时应回退 SillyTavern.getContext 隔离不同聊天');
+
+        const histRaw = {
+            sheet_items: {
+                uid: 'sheet_items',
+                name: '物品表',
+                orderNo: 0,
+                content: [['row_id', '名称', '数量'], ['1', '手电筒', '1'], ['2', '干粮', '2']],
+            },
+        };
+        const currRaw = {
+            sheet_items: {
+                uid: 'sheet_items',
+                name: '物品表',
+                orderNo: 0,
+                content: [['row_id', '名称', '数量'], ['1', '手电筒', '5'], ['2', '干粮', '2'], ['3', '地图', '1']],
+            },
+        };
+        let lockReadCalls = 0;
+        let worldbookRefreshCalls = 0;
+        const batchUpdateCalls = [];
+        const batchDeleteCalls = [];
+        mockWin.AutoCardUpdaterAPI = {
+            version: '2.4.0',
+            exportTableAsJson: () => JSON.parse(JSON.stringify(currRaw)),
+            getTableLockState: () => {
+                lockReadCalls++;
+                return { rows: [], cols: [], cells: [] };
+            },
+            toggleTableRowLock: () => true,
+            toggleTableCellLock: () => true,
+            updateCell: async opts => { batchUpdateCalls.push(opts); return true; },
+            updateRow: async () => true,
+            insertRow: async () => 4,
+            deleteRow: async opts => { batchDeleteCalls.push(opts); return true; },
+            refreshDataAndWorldbook: async () => { worldbookRefreshCalls++; return true; },
+            getTableHistoryContext: () => ({ chatId: 'chat_v1486', characterId: 'c1', groupId: '', isolationKey: 'k1' }),
+            exportTableSnapshotsAtMessages: async indices => ({ [indices[0]]: histRaw }),
+            registerTableUpdateCallback: () => {},
+            unregisterTableUpdateCallback: () => {},
+            registerTableFillStartCallback: () => {},
+            unregisterTableFillStartCallback: () => {},
+            getTableTemplate: () => null,
+            noticeBubble: { updateAppearance: () => {} },
+        };
+        mockWin.AutoCardUpdaterV2API = { open: async () => true, openVisualizer: async () => true };
+        resetHostCacheForTests();
+
+        const caps = inspectDatabaseCapabilities();
+        assert.equal(caps.hasApi, true);
+        assert.equal(caps.hasV2Api, true);
+        assert.equal(caps.canCrud, true);
+        assert.equal(caps.canLocks, true);
+        assert.equal(caps.canHistorySnapshots, true);
+        assert.equal(caps.canRefreshWorldbook, true);
+        assert.equal(caps.canNoticeBubble, true);
+
+        const histSnap = await readHistoricalTableSnapshot(mockWin.AutoCardUpdaterAPI, 2);
+        assert.equal(histSnap?.sheet_items?.content?.[1]?.[2], '1', '应能正确读取 exportTableSnapshotsAtMessages 返回的历史快照');
+
+        // 4. 批量表格正则 & 批量审核还原均启用 skipNotify/skipRefresh/skipChatSave + 批末单次 refreshDataAndWorldbook
+        const multiRegexRaw = {
+            sheet_memo: {
+                uid: 'sheet_memo',
+                name: '备忘录',
+                orderNo: 0,
+                content: [
+                    ['row_id', '事项', '说明'],
+                    ['1', '甲', '她极其紧张'],
+                    ['2', '乙', '他剧烈的颤抖'],
+                ],
+            },
+        };
+        const { tablesByName: regexTables } = processJsonData(multiRegexRaw, mockWin.AutoCardUpdaterAPI);
+        worldbookRefreshCalls = 0;
+        batchUpdateCalls.length = 0;
+        const regexRes = await applyActiveRegexPresetToDatabase(mockWin.AutoCardUpdaterAPI, regexTables);
+        assert.equal(regexRes.updated, 2);
+        assert.equal(batchUpdateCalls.every(c => c.skipNotify && c.skipRefresh && c.skipChatSave && c.awaitFrontendReadback === false), true, '多单元格正则批写必须开启静默标志');
+        assert.equal(worldbookRefreshCalls, 1, '多单元格正则批写批末仅应调用 1 次 refreshDataAndWorldbook');
+
+        const { tablesByKey: revertTables } = processJsonData(currRaw, mockWin.AutoCardUpdaterAPI);
+        const batchChanges = collectDetailedChanges(histRaw, currRaw);
+        worldbookRefreshCalls = 0;
+        batchUpdateCalls.length = 0;
+        batchDeleteCalls.length = 0;
+        const revBatch = await revertChangeBatch(mockWin.AutoCardUpdaterAPI, batchChanges, revertTables);
+        assert.equal(revBatch.ok, true);
+        assert.equal(revBatch.reverted, 2);
+        assert.equal(batchUpdateCalls[0].skipChatSave, true);
+        assert.equal(batchDeleteCalls[0].skipChatSave, true);
+        assert.equal(worldbookRefreshCalls, 1, '批量审核还原批末仅应调用 1 次 refreshDataAndWorldbook');
+
+        // 5. dataRevision 记忆化（UI 仅重绘不重复打 28 次 getTableLockState）+ 历史基线自动恢复 + 书签点击静默无弹窗 + 浮球视口兜底展开
+        clearStorageCacheForTests();
+        lockReadCalls = 0;
+        const app = createVisualizerApp();
+        app.mount();
+        const locksAfterMount = lockReadCalls;
+        assert.ok(locksAfterMount >= 1);
+        app.renderInterface(false);
+        app.renderInterface(false);
+        assert.equal(lockReadCalls, locksAfterMount, 'UI-only renderInterface(false) 命中 dataRevision 缓存后不应重复调用 getTableLockState');
+
+        // 等待异步 exportTableSnapshotsAtMessages 历史基线恢复完成
+        await new Promise(r => setTimeout(r, 30));
+        assert.equal(app.state.changesList.length, 2, '首屏无本地基线时应自动通过 exportTableSnapshotsAtMessages 恢复上层历史快照并检出变更');
+
+        // 验证书签点击静默生效，不再弹「已书签置顶」info 弹窗
+        toastLog.length = 0;
+        const bmHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-bookmark-btn'));
+        assert.ok(bmHandler);
+        bmHandler.fn.call({ tname: '物品表', rowid: '1' }, { preventDefault() {}, stopPropagation() {} });
+        assert.equal(toastLog.length, 0, '点击卡片书签置顶应静默生效，绝不弹出烦人 toastr 提示');
+
+        // 验证手机端浮球展开：原锚点在视口外（top: 1400 > 800）时自动启用 floatingOverlayActive，绝不消失
+        kvSetItem(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ ...DEFAULT_CONFIG, collapseStyle: 'floating', frontendPosition: 'bottom' }));
+        app.state.isCollapsed = true;
+        app.state.floatingOverlayActive = false;
+        const expandHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-nav-container.collapsed'));
+        assert.ok(expandHandler);
+        expandHandler.fn.call({}, { stopPropagation() {} });
+        assert.equal(app.state.isCollapsed, false);
+        assert.equal(app.state.floatingOverlayActive, true, '浮球点击展开若锚点在视口外应自动切入悬浮视口显示，防止用户误以为前端消失');
+
+        // 验证手机端表格特化设置页标题与 2x2 按钮栏结构与 CSS，及存储遥测
+        const diag = collectRuntimeDiagnostics(app.state.tablesByName);
+        assert.equal(diag.capabilities.canHistorySnapshots, true);
+        assert.ok(diag.storage.registeredCaches.includes('bookmarks') && diag.storage.registeredCaches.includes('storage'));
+        assert.ok(getStorageTelemetry().registeredCaches.length >= 6);
+        const cssText = buildMainStylesText();
+        assert.ok(cssText.includes('.acu-spec-section-header') && cssText.includes('grid-template-columns: repeat(2, minmax(0, 1fr)) !important;'), '手机端特化顶栏应采用独立标题行 + 对称 2x2 工具栏按钮网格');
+        assert.ok(cssText.includes('@keyframes acuNavExpandPop') && cssText.includes('.acu-floating-expanded'), '浮球展开应具备显眼动效与悬浮层样式');
+
+        app.dispose();
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        invalidateAllCaches({ keepSnapshots: false });
         resetKvStoreForTests();
     }
 });

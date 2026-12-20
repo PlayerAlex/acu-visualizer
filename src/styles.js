@@ -957,6 +957,12 @@ export function buildMainStylesText() {
             z-index: 1000 !important;
             contain: none;
         }
+        .acu-wrapper${R}.acu-floating-expanded {
+            z-index: 31015 !important;
+        }
+        .acu-wrapper${R}.acu-floating-expanded .acu-nav-container {
+            box-shadow: 0 10px 30px var(--acu-shadow), 0 0 0 1px color-mix(in srgb, var(--acu-accent) 42%, var(--acu-border)) !important;
+        }
         .acu-wrapper${R}.acu-floating-collapsed {
             position: fixed !important;
             width: 48px !important;
@@ -964,6 +970,26 @@ export function buildMainStylesText() {
             margin: 0 !important;
             z-index: 31020 !important;
             contain: none;
+        }
+        @keyframes acuNavExpandPop {
+            0% {
+                opacity: 0.35;
+                transform: translateY(10px) scale(0.97);
+                box-shadow: 0 0 0 2px var(--acu-accent), 0 12px 30px var(--acu-shadow);
+            }
+            55% {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+                box-shadow: 0 0 0 2px color-mix(in srgb, var(--acu-accent) 68%, transparent), 0 8px 24px var(--acu-shadow);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+                box-shadow: 0 4px 16px var(--acu-shadow);
+            }
+        }
+        .acu-wrapper${R} .acu-nav-container.acu-just-expanded {
+            animation: acuNavExpandPop 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
         }
 
         /* ========== 导航栏与按钮网格（强隔离 SillyTavern 全局 button 样式） ========== */
@@ -1256,29 +1282,61 @@ export function buildMainStylesText() {
             color: var(--acu-accent);
         }
         .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating {
+            position: relative !important;
             width: 48px !important;
             height: 48px !important;
             padding: 0 !important;
             border-radius: 50% !important;
-            box-shadow: 0 4px 16px var(--acu-shadow) !important;
+            border: 1.5px solid color-mix(in srgb, var(--acu-accent) 55%, var(--acu-border)) !important;
+            background: var(--acu-bg-nav) !important;
+            box-shadow: 0 6px 20px var(--acu-shadow), 0 0 0 1px color-mix(in srgb, var(--acu-accent) 18%, transparent) !important;
             cursor: grab !important;
             touch-action: none;
             user-select: none;
+            transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease !important;
         }
         .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text {
+            position: relative !important;
+            width: 100% !important;
+            height: 100% !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
             font-size: 16px;
             color: var(--acu-text-main);
         }
-        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text span {
+        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating .acu-collapsed-text > span:not(.acu-floating-orb-badge) {
             display: none !important;
+        }
+        .acu-wrapper${R} .acu-floating-orb-badge {
+            position: absolute !important;
+            top: -4px !important;
+            right: -4px !important;
+            min-width: 18px !important;
+            height: 18px !important;
+            padding: 0 4px !important;
+            border-radius: 999px !important;
+            background: var(--acu-btn-active-bg) !important;
+            color: var(--acu-btn-active-text) !important;
+            font-size: 10px !important;
+            font-weight: 700 !important;
+            line-height: 18px !important;
+            text-align: center !important;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important;
+            pointer-events: none !important;
         }
         .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating:hover {
             border-color: var(--acu-accent) !important;
-            transform: translateY(-1px) scale(1.03);
+            transform: translateY(-1px) scale(1.05);
+            box-shadow: 0 8px 24px var(--acu-shadow), 0 0 0 2px color-mix(in srgb, var(--acu-accent) 32%, transparent) !important;
+        }
+        .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating:active {
+            transform: scale(0.95);
         }
         .acu-wrapper${R} .acu-nav-container.collapsed.acu-collapse-floating.acu-floating-dragging {
             cursor: grabbing !important;
-            transform: scale(0.96);
+            transform: scale(0.95);
+            opacity: 0.92;
         }
 
         /* 排序模式 */
@@ -5824,11 +5882,43 @@ export function buildMainStylesText() {
             gap: 6px !important;
             flex-shrink: 0 !important;
         }
+        .acu-edit-overlay${R} .acu-spec-section-header {
+            flex-wrap: wrap !important;
+            row-gap: 8px !important;
+            column-gap: 10px !important;
+        }
+        .acu-edit-overlay${R} .acu-spec-section-heading {
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
+        }
         .acu-edit-overlay${R} .acu-spec-section-actions {
             display: inline-flex !important;
             align-items: center !important;
             flex-wrap: wrap !important;
             gap: 6px !important;
+        }
+        .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn {
+            min-width: 0 !important;
+            height: 28px !important;
+            padding: 0 10px !important;
+            font-size: 12px !important;
+            gap: 5px !important;
+            white-space: nowrap !important;
+        }
+        .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn.is-primary {
+            background: color-mix(in srgb, var(--acu-accent) 18%, var(--acu-btn-bg)) !important;
+            border-color: color-mix(in srgb, var(--acu-accent) 55%, var(--acu-border)) !important;
+            color: var(--acu-text-main) !important;
+            font-weight: 600 !important;
+        }
+        .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-quick-customize-btn {
+            min-width: 0 !important;
+            height: 28px !important;
+            padding: 0 10px !important;
+            font-size: 12px !important;
+            gap: 5px !important;
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
         }
         .acu-edit-overlay${R} .acu-spec-rule-actions {
             display: inline-flex !important;
@@ -6450,33 +6540,90 @@ export function buildMainStylesText() {
                 min-width: 28px !important;
                 min-height: 28px !important;
             }
+            .acu-edit-overlay${R} .acu-spec-section-header {
+                flex-direction: column !important;
+                align-items: stretch !important;
+                gap: 8px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-section-actions {
+                display: grid !important;
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                gap: 8px !important;
+                width: 100% !important;
+            }
+            .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn {
+                width: 100% !important;
+                height: 34px !important;
+                padding: 0 10px !important;
+                justify-content: center !important;
+                font-size: 12.5px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-rule-card {
+                padding: 10px !important;
+                gap: 8px !important;
+            }
             .acu-edit-overlay${R} .acu-spec-rule-head {
                 flex-wrap: wrap !important;
-                row-gap: 6px !important;
+                row-gap: 8px !important;
+                column-gap: 8px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-rule-title {
+                flex: 1 1 130px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-rule-actions {
+                margin-left: auto !important;
+            }
+            .acu-edit-overlay${R} input.acu-spec-kw-input {
+                height: 34px !important;
+                font-size: 12.5px !important;
             }
             .acu-edit-overlay${R} .acu-spec-override-row {
                 flex-direction: column !important;
                 align-items: stretch !important;
-                gap: 6px !important;
-                padding: 8px !important;
+                gap: 8px !important;
+                padding: 10px !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-override-name {
+                font-size: 13px !important;
+                font-weight: 600 !important;
             }
             .acu-edit-overlay${R} .acu-spec-override-actions {
                 width: 100% !important;
                 display: flex !important;
+                gap: 8px !important;
             }
             .acu-edit-overlay${R} select.acu-setting-select.acu-spec-table-select {
                 flex: 1 1 auto !important;
                 width: auto !important;
                 min-width: 0 !important;
                 max-width: 100% !important;
+                height: 34px !important;
+                font-size: 12.5px !important;
+            }
+            .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-quick-customize-btn {
+                height: 34px !important;
+                padding: 0 12px !important;
+                font-size: 12.5px !important;
+            }
+            .acu-edit-overlay${R} .acu-se-preview-bar {
+                flex-wrap: wrap !important;
+                gap: 8px !important;
+            }
+            .acu-edit-overlay${R} .acu-se-preview-bar select.acu-setting-select {
+                flex: 1 1 160px !important;
+                max-width: none !important;
             }
             .acu-edit-overlay${R} .acu-se-preview-stage {
-                max-height: 132px !important;
+                max-height: 136px !important;
             }
             .acu-edit-overlay${R} .acu-se-quick-row {
                 flex-direction: column !important;
                 align-items: stretch !important;
-                gap: 5px !important;
+                gap: 6px !important;
+            }
+            .acu-edit-overlay${R} .acu-se-accent-row {
+                flex-wrap: wrap !important;
+                gap: 8px !important;
             }
             .acu-edit-overlay${R} .acu-se-seg {
                 width: 100% !important;
@@ -6484,8 +6631,16 @@ export function buildMainStylesText() {
             }
             .acu-edit-overlay${R} button.acu-se-seg-btn {
                 flex: 1 1 0% !important;
+                min-height: 32px !important;
                 text-align: center !important;
                 padding: 0 4px !important;
+            }
+            .acu-edit-overlay${R} .acu-se-advanced summary {
+                white-space: normal !important;
+                line-height: 1.4 !important;
+            }
+            .acu-edit-overlay${R} .acu-spec-icon-grid {
+                grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)) !important;
             }
             /* 手机端表格卡片、特化视图、仪表盘与更新审核全量防溢出适配 */
             .acu-wrapper${R} .acu-data-card {

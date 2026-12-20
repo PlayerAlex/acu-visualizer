@@ -7,7 +7,7 @@
 
 import { ROOT_CLASS, STORAGE_KEYS, THEMES, THEME_VARS } from './constants.js';
 import { getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
-import { kvGetItem, kvSetItem } from './kvStore.js';
+import { kvGetItem, kvSetItem, registerCacheInvalidator } from './kvStore.js';
 import { clamp, deepClone, escapeAttr, escapeHtml } from './utils.js';
 
 export const CUSTOM_THEME_ID_PREFIX = 'custom_';
@@ -21,6 +21,10 @@ let customThemesCache = null;
 export function clearCustomThemesCacheForTests() {
     customThemesCache = null;
 }
+
+registerCacheInvalidator('customThemes', () => {
+    customThemesCache = null;
+});
 
 export function normalizeHexColor(raw, fallback = '#252525') {
     const s = String(raw || '').trim();
