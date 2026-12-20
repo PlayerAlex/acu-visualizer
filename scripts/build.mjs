@@ -19,6 +19,7 @@ const MODULE_ORDER = [
     './constants.js',
     './utils.js',
     './host.js',
+    './kvStore.js',
     './customThemes.js',
     './storage.js',
     './data.js',

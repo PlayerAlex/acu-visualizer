@@ -7,6 +7,7 @@
 
 import { ROOT_CLASS, STORAGE_KEYS, THEMES, THEME_VARS } from './constants.js';
 import { getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
+import { kvGetItem, kvSetItem } from './kvStore.js';
 import { clamp, deepClone, escapeAttr, escapeHtml } from './utils.js';
 
 export const CUSTOM_THEME_ID_PREFIX = 'custom_';
@@ -16,21 +17,6 @@ const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const SAFE_BG_URL_RE = /^(https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|gif);base64,)/i;
 
 let customThemesCache = null;
-
-function getStorageBackend() {
-    try {
-        const win = getHostWindow();
-        if (win && win.localStorage) return win.localStorage;
-    } catch {
-        // ignore
-    }
-    try {
-        if (typeof localStorage !== 'undefined') return localStorage;
-    } catch {
-        // ignore
-    }
-    return null;
-}
 
 export function clearCustomThemesCacheForTests() {
     customThemesCache = null;
@@ -203,13 +189,8 @@ function sanitizeCustomThemeEntry(raw) {
 
 export function getCustomThemes() {
     if (Array.isArray(customThemesCache)) return deepClone(customThemesCache);
-    const store = getStorageBackend();
-    if (!store) {
-        customThemesCache = [];
-        return [];
-    }
     try {
-        const raw = store.getItem(STORAGE_KEYS.CUSTOM_THEMES);
+        const raw = kvGetItem(STORAGE_KEYS.CUSTOM_THEMES);
         const parsed = raw ? JSON.parse(raw) : [];
         const list = Array.isArray(parsed)
             ? parsed.map(sanitizeCustomThemeEntry).filter(Boolean)
@@ -231,10 +212,8 @@ export function getCustomThemes() {
 
 function persistCustomThemes(list) {
     customThemesCache = deepClone(list);
-    const store = getStorageBackend();
-    if (!store) return;
     try {
-        store.setItem(STORAGE_KEYS.CUSTOM_THEMES, JSON.stringify(list));
+        kvSetItem(STORAGE_KEYS.CUSTOM_THEMES, JSON.stringify(list));
     } catch (err) {
         console.warn('[ACU-FE] 保存自定义主题失败:', err);
     }

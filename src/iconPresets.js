@@ -8,6 +8,7 @@
 
 import { STORAGE_KEYS } from './constants.js';
 import { getHostWindow } from './host.js';
+import { kvGetItem, kvSetItem } from './kvStore.js';
 import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
 
 export const ICON_PACK_SCHEMA_VERSION = 1;
@@ -20,21 +21,6 @@ const localAssetUrlCache = new Map(); // localKey -> dataUrl
 const failedUrlSet = new Set();
 const failedLocalKeySet = new Set();
 let storeCache = null;
-
-function getStorageBackend() {
-    try {
-        const win = getHostWindow();
-        if (win && win.localStorage) return win.localStorage;
-    } catch {
-        // ignore
-    }
-    try {
-        if (typeof localStorage !== 'undefined') return localStorage;
-    } catch {
-        // ignore
-    }
-    return null;
-}
 
 function getIdbBackend() {
     try {
@@ -200,15 +186,12 @@ export function inferIconModuleInfo(tableName) {
 
 function readIconStore() {
     if (storeCache) return storeCache;
-    const store = getStorageBackend();
     let parsed = null;
-    if (store) {
-        try {
-            const raw = store.getItem(STORAGE_KEYS.ICON_PRESETS);
-            if (raw) parsed = JSON.parse(raw);
-        } catch {
-            parsed = null;
-        }
+    try {
+        const raw = kvGetItem(STORAGE_KEYS.ICON_PRESETS);
+        if (raw) parsed = JSON.parse(raw);
+    } catch {
+        parsed = null;
     }
     const entries = parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object'
         ? { ...parsed.entries }
@@ -219,10 +202,8 @@ function readIconStore() {
 
 function writeIconStore(nextStore) {
     storeCache = nextStore;
-    const store = getStorageBackend();
-    if (!store) return;
     try {
-        store.setItem(STORAGE_KEYS.ICON_PRESETS, JSON.stringify(nextStore));
+        kvSetItem(STORAGE_KEYS.ICON_PRESETS, JSON.stringify(nextStore));
     } catch (err) {
         console.warn('[ACU-FE] 保存图标预设失败:', err);
     }

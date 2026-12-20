@@ -1,17 +1,19 @@
 /**
- * 变更审核面板（更新审核）：
- * 1. 基于当前快照与最新表数据，按稳定 row_id 精确列出：新增行、修改单元格（旧值 → 新值）与删除行
- * 2. 同行多处修改自动聚合成单张卡片（按表分组、支持按表筛选 + 类型筛选 + 搜索），告别重复标题刷屏
- * 3. 支持清爽的双行 Diff 展示、单字段精确还原、整行一键还原、跳转定位到源表、全部通过
- * 4. 还原操作严格走 2.2+ 增量 CRUD 且遵守表锁（零 importTableAsJson 危险降级）
+ * 更新审核面板（1:1 对齐骰子前端「完整审核」UI/UX + 2.2+ 锁安全增量 CRUD）：
+ * 1. 按表分组的可折叠卡片（.acu-changes-group），自动适配横向滚动与竖向滚动，滚轮流畅无卡顿
+ * 2. 紧凑利落的单行变更条目（[新] / [删] / [更]），同行多处字段修改自动合并为 row_modified（如“选项一、选项二 等4项”）
+ * 3. 每条支持单条「✓ 接受（仅同步此条进当前基准快照）」「↺ 拒绝/还原」「✎ 对比编辑弹窗（旧值快照 ↓ 可编辑当前值）」
+ * 4. 顶栏提供批量「✓✓ 接受全部变更」与「↺ 拒绝全部变更」，严格遵守 2.2+ 表锁（零 importTableAsJson）
  */
 
-import { TAB_CHANGES } from './constants.js';
+import { ROOT_CLASS, TAB_CHANGES } from './constants.js';
 import { crudService, isCellLocked, isRowDeleteBlockedByLock } from './data.js';
+import { getHostDocument, getJQ, showToast } from './host.js';
+import { getConfig } from './storage.js';
 import {
+    deepClone,
     escapeAttr,
     escapeHtml,
-    escapeHtmlWithLineBreaks,
     getIconForTableName,
     normalizeCellValue,
 } from './utils.js';
@@ -21,7 +23,7 @@ function getRowTitleFromArray(rowArr, headers) {
     for (let c = 1; c < rowArr.length; c++) {
         const val = normalizeCellValue(rowArr[c]).trim();
         if (val && val !== 'auto_merged') {
-            return val.length > 48 ? `${val.slice(0, 48)}…` : val;
+            return val.length > 40 ? `${val.slice(0, 40)}…` : val;
         }
     }
     const firstHeader = Array.isArray(headers) ? normalizeCellValue(headers[1]).trim() : '';
@@ -37,7 +39,7 @@ function buildRowMapById(content) {
         const rowId = row[0] !== null && row[0] !== undefined && String(row[0]) !== ''
             ? String(row[0])
             : `__idx_${r - 1}`;
-        map.set(rowId, { row, dataRowIdx: r - 1 });
+        map.set(rowId, { row, dataRowIdx: r - 1, contentIdx: r });
     }
     return map;
 }
@@ -66,7 +68,6 @@ export function collectDetailedChanges(prevRaw, currRaw) {
         const prevMap = buildRowMapById(prevContent);
         const currMap = buildRowMapById(currContent);
 
-        // 新增行 & 单元格修改
         for (const [rowId, { row: currRow, dataRowIdx }] of currMap.entries()) {
             const title = getRowTitleFromArray(currRow, headers);
             if (!prevMap.has(rowId)) {
@@ -116,7 +117,6 @@ export function collectDetailedChanges(prevRaw, currRaw) {
             }
         }
 
-        // 删除行
         for (const [rowId, { row: prevRow, dataRowIdx }] of prevMap.entries()) {
             if (currMap.has(rowId)) continue;
             const title = getRowTitleFromArray(prevRow, headers);
@@ -145,6 +145,47 @@ export function collectDetailedChanges(prevRaw, currRaw) {
     }
 
     return changes;
+}
+
+/**
+ * 仅将选中的单条或同行变更合入基准快照（不吞并其它未审核项）
+ */
+export function applyAcceptedChangesToSnapshot(prevRaw, currRaw, acceptedChanges) {
+    if (!prevRaw || !currRaw) return prevRaw;
+    const nextSnap = deepClone(prevRaw);
+    const list = Array.isArray(acceptedChanges) ? acceptedChanges : [acceptedChanges].filter(Boolean);
+
+    for (const c of list) {
+        if (!c || !c.sheetKey) continue;
+        const currSheet = currRaw[c.sheetKey];
+        if (!nextSnap[c.sheetKey] && currSheet) {
+            nextSnap[c.sheetKey] = deepClone(currSheet);
+            nextSnap[c.sheetKey].content = Array.isArray(currSheet.content) ? [deepClone(currSheet.content[0])] : [];
+        }
+        const snapSheet = nextSnap[c.sheetKey];
+        if (!snapSheet || !Array.isArray(snapSheet.content)) continue;
+        const snapMap = buildRowMapById(snapSheet.content);
+        const currMap = buildRowMapById(currSheet?.content);
+
+        if (c.type === 'cell_modified') {
+            const snapEntry = snapMap.get(String(c.rowId));
+            const currEntry = currMap.get(String(c.rowId));
+            if (snapEntry && currEntry && Number.isInteger(c.colIdx)) {
+                snapEntry.row[c.colIdx] = currEntry.row[c.colIdx];
+            }
+        } else if (c.type === 'row_added') {
+            const currEntry = currMap.get(String(c.rowId));
+            if (currEntry && !snapMap.has(String(c.rowId))) {
+                snapSheet.content.push(deepClone(currEntry.row));
+            }
+        } else if (c.type === 'row_deleted') {
+            const snapEntry = snapMap.get(String(c.rowId));
+            if (snapEntry) {
+                snapSheet.content.splice(snapEntry.contentIdx, 1);
+            }
+        }
+    }
+    return nextSnap;
 }
 
 /**
@@ -199,7 +240,7 @@ export async function revertSingleChange(api, change, tablesByKey) {
 }
 
 /**
- * 批量还原同一行内的多条字段修改（严格遵守锁检查）
+ * 批量还原多条变更（同行多字段或全部拒绝），严格遵守表锁
  */
 export async function revertChangeBatch(api, changes, tablesByKey) {
     const list = Array.isArray(changes) ? changes : [];
@@ -222,195 +263,207 @@ export async function revertChangeBatch(api, changes, tablesByKey) {
     };
 }
 
-function groupChangesByRow(filteredChanges) {
-    const groups = [];
-    const modGroupMap = new Map();
+/**
+ * 将同表同行内的多条 cell_modified 聚合成骰子同款展示条目：
+ * - 单列修改保留 cell_modified（展示 旧值 → 新值）
+ * - 同行多列修改合并为 row_modified（展示 行名 + “字段1、字段2 等N项”）
+ */
+function buildDiceDisplayEntriesForTable(tableChanges) {
+    const entries = [];
+    const modByRow = new Map();
 
-    for (const c of filteredChanges) {
+    for (const c of tableChanges) {
         if (c.type === 'cell_modified') {
-            const gKey = `${c.sheetKey}::${c.rowId}`;
-            let grp = modGroupMap.get(gKey);
-            if (!grp) {
-                grp = {
-                    kind: 'cell_modified',
-                    sheetKey: c.sheetKey,
-                    tableName: c.tableName,
-                    rowId: c.rowId,
-                    title: c.title,
-                    items: [],
-                };
-                modGroupMap.set(gKey, grp);
-                groups.push(grp);
+            const k = `${c.sheetKey}::${c.rowId}`;
+            if (!modByRow.has(k)) {
+                modByRow.set(k, []);
             }
-            grp.items.push(c);
+            modByRow.get(k).push(c);
         } else {
-            groups.push({
-                kind: c.type,
-                sheetKey: c.sheetKey,
-                tableName: c.tableName,
-                rowId: c.rowId,
-                title: c.title,
-                items: [c],
-            });
+            entries.push({ kind: c.type, items: [c], primary: c });
         }
     }
-    return groups;
+
+    for (const modItems of modByRow.values()) {
+        if (modItems.length === 1) {
+            entries.push({ kind: 'cell_modified', items: modItems, primary: modItems[0] });
+        } else {
+            entries.push({ kind: 'row_modified', items: modItems, primary: modItems[0] });
+        }
+    }
+    return entries;
 }
 
+function truncateShort(str, maxLen = 16) {
+    const s = String(str || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '(空)';
+    return s.length > maxLen ? `${s.slice(0, maxLen)}...` : s;
+}
+
+/**
+ * 1:1 复刻骰子前端审核面板：按表分组可折叠卡片 + 单行紧凑条目 + 横竖布局自适应
+ */
 export function renderChangesPanelHtml(
     changes,
     {
-        filterType = 'all',
-        filterTable = '',
+        layout = 'horizontal',
+        collapsedTables = [],
         searchTerm = '',
     } = {}
 ) {
     const all = Array.isArray(changes) ? changes : [];
-    const countAdd = all.filter(c => c.type === 'row_added').length;
-    const countMod = all.filter(c => c.type === 'cell_modified').length;
-    const countDel = all.filter(c => c.type === 'row_deleted').length;
+    const collapsedSet = new Set(Array.isArray(collapsedTables) ? collapsedTables : []);
     const normalizedSearch = String(searchTerm || '').trim().toLowerCase();
 
-    const tableCounts = new Map();
-    for (const c of all) {
-        const tn = String(c.tableName || '');
-        if (!tn) continue;
-        tableCounts.set(tn, (tableCounts.get(tn) || 0) + 1);
-    }
-    const activeTableFilter = filterTable && tableCounts.has(filterTable) ? filterTable : '';
+    const filtered = normalizedSearch
+        ? all.filter(c => {
+            const hay = [
+                c.tableName,
+                c.title,
+                c.header || '',
+                c.oldValue || '',
+                c.newValue || '',
+                ...(c.fields || []).map(f => `${f.header} ${f.value}`),
+            ].join(' ').toLowerCase();
+            return hay.includes(normalizedSearch);
+        })
+        : all;
 
-    const filtered = all.filter(c => {
-        if (filterType !== 'all' && c.type !== filterType) return false;
-        if (activeTableFilter && c.tableName !== activeTableFilter) return false;
-        if (!normalizedSearch) return true;
-        const hay = [
-            c.tableName,
-            c.title,
-            c.header || '',
-            c.oldValue || '',
-            c.newValue || '',
-            ...(c.fields || []).map(f => `${f.header} ${f.value}`),
-        ].join(' ').toLowerCase();
-        return hay.includes(normalizedSearch);
-    });
+    const isHorizontal = layout !== 'vertical';
+    const contentCls = isHorizontal
+        ? 'acu-panel-content acu-changes-content acu-changes-horizontal'
+        : 'acu-panel-content acu-changes-content acu-panel-scroll-y';
 
-    const grouped = groupChangesByRow(filtered);
-
-    const tableChipsHtml = tableCounts.size > 1
-        ? `
-            <span class="acu-change-filter-sep"></span>
-            <button type="button" class="acu-fav-filter-chip ${!activeTableFilter ? 'active' : ''}" data-change-table="">全部表</button>
-            ${[...tableCounts.entries()].map(([tName, cnt]) => `
-                <button type="button" class="acu-fav-filter-chip ${activeTableFilter === tName ? 'active' : ''}" data-change-table="${escapeAttr(tName)}">
-                    <i class="fa-solid ${escapeAttr(getIconForTableName(tName))}"></i> ${escapeHtml(tName)} (${cnt})
-                </button>
-            `).join('')}
-        `
-        : '';
-
-    const filterBarHtml = `
-        <div class="acu-fav-tag-bar acu-changes-filter-bar">
-            <button type="button" class="acu-fav-filter-chip ${filterType === 'all' ? 'active' : ''}" data-change-filter="all">全部 (${all.length})</button>
-            ${countAdd > 0 || filterType === 'row_added' ? `<button type="button" class="acu-fav-filter-chip ${filterType === 'row_added' ? 'active' : ''}" data-change-filter="row_added">新增 (${countAdd})</button>` : ''}
-            ${countMod > 0 || filterType === 'cell_modified' ? `<button type="button" class="acu-fav-filter-chip ${filterType === 'cell_modified' ? 'active' : ''}" data-change-filter="cell_modified">修改 (${countMod})</button>` : ''}
-            ${countDel > 0 || filterType === 'row_deleted' ? `<button type="button" class="acu-fav-filter-chip ${filterType === 'row_deleted' ? 'active' : ''}" data-change-filter="row_deleted">删除 (${countDel})</button>` : ''}
-            ${tableChipsHtml}
-            ${all.length > 0 ? `
-                <button type="button" class="acu-change-approve-pill" id="acu-btn-approve-all-changes" title="确认全部变更并刷新基准快照">
-                    <i class="fa-solid fa-check-double"></i> 全部通过
-                </button>
-            ` : ''}
-        </div>
-    `;
-
-    const listHtml = grouped.length > 0
-        ? grouped.map(group => {
-            const typeMeta = group.kind === 'row_added'
-                ? { label: '新增行', cls: 'is-add', icon: 'fa-plus' }
-                : (group.kind === 'row_deleted'
-                    ? { label: '已删除', cls: 'is-del', icon: 'fa-trash-can' }
-                    : { label: '已修改', cls: 'is-mod', icon: 'fa-pen' });
-            const tIcon = getIconForTableName(group.tableName);
-            const firstItem = group.items[0];
-            const isMultiFieldMod = group.kind === 'cell_modified' && group.items.length > 1;
-
-            let detailHtml = '';
-            if (group.kind === 'cell_modified') {
-                detailHtml = group.items.map(c => `
-                    <div class="acu-change-field-block" data-change-id="${escapeAttr(c.id)}">
-                        <div class="acu-change-field-head">
-                            <span class="acu-change-field-name">${escapeHtml(c.header)}</span>
-                            <button type="button" class="acu-change-revert-btn acu-change-revert-mini" data-change-id="${escapeAttr(c.id)}" title="还原「${escapeAttr(c.header)}」">
-                                <i class="fa-solid fa-rotate-left"></i> 还原
-                            </button>
-                        </div>
-                        <div class="acu-change-diff-stack">
-                            <div class="acu-change-diff-line is-old">
-                                <span class="acu-change-diff-sign">−</span>
-                                <span class="acu-change-diff-text">${escapeHtmlWithLineBreaks(c.oldValue || '（空）')}</span>
-                            </div>
-                            <div class="acu-change-diff-line is-new">
-                                <span class="acu-change-diff-sign">+</span>
-                                <span class="acu-change-diff-text">${escapeHtmlWithLineBreaks(c.newValue || '（空）')}</span>
-                            </div>
-                        </div>
-                    </div>
-                `).join('');
-            } else {
-                detailHtml = (firstItem.fields || []).slice(0, 8).map(f => `
-                    <div class="acu-change-kv-line">
-                        <span class="acu-change-field-name">${escapeHtml(f.header)}</span>
-                        <span class="acu-change-kv-text">${escapeHtmlWithLineBreaks(f.value)}</span>
-                    </div>
-                `).join('') || '<div class="acu-empty-hint">无字段内容</div>';
-            }
-
-            const headRevertBtn = isMultiFieldMod
-                ? `<button type="button" class="acu-change-revert-group-btn" data-change-ids="${escapeAttr(group.items.map(i => i.id).join('||'))}" title="还原此行全部 ${group.items.length} 处修改"><i class="fa-solid fa-rotate-left"></i> 整行还原</button>`
-                : (group.kind !== 'cell_modified'
-                    ? `<button type="button" class="acu-change-revert-btn" data-change-id="${escapeAttr(firstItem.id)}" title="撤销/还原此条变更"><i class="fa-solid fa-rotate-left"></i> 还原</button>`
-                    : '');
-
-            return `
-                <div class="acu-change-item ${typeMeta.cls}" data-change-id="${escapeAttr(firstItem.id)}">
-                    <div class="acu-change-item-head">
-                        <span class="acu-change-type-badge ${typeMeta.cls}">
-                            <i class="fa-solid ${typeMeta.icon}"></i> ${typeMeta.label}
-                        </span>
-                        <span class="acu-change-table-chip">
-                            <i class="fa-solid ${escapeAttr(tIcon)}"></i> ${escapeHtml(group.tableName)}
-                        </span>
-                        <span class="acu-change-row-title" title="${escapeAttr(group.title)}">${escapeHtml(group.title)}</span>
-                        ${isMultiFieldMod ? `<span class="acu-change-count-pill">${group.items.length} 处字段</span>` : ''}
-                        <div class="acu-change-item-actions">
-                            <button type="button" class="acu-fav-mini-btn acu-dash-table-link" data-table="${escapeAttr(group.tableName)}" title="定位到「${escapeAttr(group.tableName)}」">
-                                <i class="fa-solid fa-arrow-up-right-from-square"></i>
-                            </button>
-                            ${headRevertBtn}
-                        </div>
-                    </div>
-                    <div class="acu-change-item-body">${detailHtml}</div>
-                </div>
-            `;
-        }).join('')
-        : `
+    let bodyHtml = '';
+    if (filtered.length === 0) {
+        bodyHtml = `
             <div class="acu-empty-state">
-                <i class="fa-solid fa-circle-check"></i>
-                <span>${all.length === 0 ? '当前暂无未审核的表格变更' : '没有符合当前筛选条件的变更条目'}</span>
+                <i class="fa-solid fa-circle-check" style="color:var(--acu-success-text);"></i>
+                <span>${all.length === 0 ? '当前数据与快照一致，无变更' : '没有匹配筛选词的变更记录'}</span>
             </div>
         `;
+    } else {
+        const byTable = new Map();
+        for (const c of filtered) {
+            const tn = String(c.tableName || c.sheetKey);
+            if (!byTable.has(tn)) byTable.set(tn, []);
+            byTable.get(tn).push(c);
+        }
+
+        const groupCardsHtml = [...byTable.entries()].map(([tableName, tableChanges]) => {
+            const isCollapsed = collapsedSet.has(tableName);
+            const entries = buildDiceDisplayEntriesForTable(tableChanges);
+            const tIcon = getIconForTableName(tableName);
+
+            const itemsHtml = entries.map(entry => {
+                const c = entry.primary;
+                const idsAttr = escapeAttr(entry.items.map(i => i.id).join('||'));
+
+                if (entry.kind === 'row_added') {
+                    return `
+                        <div class="acu-change-item acu-change-added" data-change-ids="${idsAttr}" data-change-kind="row_added" data-table="${escapeAttr(tableName)}">
+                            <span class="acu-change-badge acu-badge-added">新</span>
+                            <span class="acu-change-title" title="${escapeAttr(c.title)}">${escapeHtml(c.title)}</span>
+                            <div class="acu-change-actions">
+                                <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受"><i class="fa-solid fa-check"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（撤回新增）"><i class="fa-solid fa-rotate-left"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="查看/编辑"><i class="fa-solid fa-pen"></i></button>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                if (entry.kind === 'row_deleted') {
+                    return `
+                        <div class="acu-change-item acu-change-deleted" data-change-ids="${idsAttr}" data-change-kind="row_deleted" data-table="${escapeAttr(tableName)}">
+                            <span class="acu-change-badge acu-badge-deleted">删</span>
+                            <span class="acu-change-title acu-change-title-del" title="${escapeAttr(c.title)}">${escapeHtml(c.title)}</span>
+                            <div class="acu-change-actions">
+                                <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受删除"><i class="fa-solid fa-check"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-restore" data-change-ids="${idsAttr}" title="恢复此行到表尾"><i class="fa-solid fa-undo"></i></button>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                if (entry.kind === 'cell_modified') {
+                    const isOptionTable = tableName.includes('选项');
+                    const fieldDisplay = isOptionTable ? `${tableName}.${c.header}` : `${c.title}.${c.header}`;
+                    const oldShort = truncateShort(c.oldValue, 15);
+                    const newShort = truncateShort(c.newValue, 15);
+                    return `
+                        <div class="acu-change-item acu-change-modified" data-change-ids="${idsAttr}" data-change-kind="cell_modified" data-table="${escapeAttr(tableName)}">
+                            <span class="acu-change-badge acu-badge-modified">更</span>
+                            <span class="acu-change-field" title="${escapeAttr(fieldDisplay)}">${escapeHtml(fieldDisplay)}</span>
+                            <span class="acu-change-diff" title="${escapeAttr(`${c.oldValue || '(空)'} → ${c.newValue || '(空)'}`)}">
+                                <span class="acu-diff-old">${escapeHtml(oldShort)}</span>
+                                <span class="acu-diff-arrow">→</span>
+                                <span class="acu-diff-new">${escapeHtml(newShort)}</span>
+                            </span>
+                            <div class="acu-change-actions">
+                                <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受"><i class="fa-solid fa-check"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（还原旧值）"><i class="fa-solid fa-rotate-left"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="对比与编辑"><i class="fa-solid fa-pen"></i></button>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                // row_modified：同行多字段修改紧凑展示
+                const fieldCount = entry.items.length;
+                const fieldNames = entry.items.slice(0, 2).map(i => i.header).join('、');
+                const moreText = fieldCount > 2 ? ` 等${fieldCount}项` : '';
+                return `
+                    <div class="acu-change-item acu-change-modified" data-change-ids="${idsAttr}" data-change-kind="row_modified" data-table="${escapeAttr(tableName)}">
+                        <span class="acu-change-badge acu-badge-modified">更</span>
+                        <span class="acu-change-title" title="${escapeAttr(c.title)}">${escapeHtml(c.title)}</span>
+                        <span class="acu-change-field-count">${escapeHtml(fieldNames)}${escapeHtml(moreText)}</span>
+                        <div class="acu-change-actions">
+                            <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受此行全部修改"><i class="fa-solid fa-check"></i></button>
+                            <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="还原此行全部修改"><i class="fa-solid fa-rotate-left"></i></button>
+                            <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="逐项对比与编辑"><i class="fa-solid fa-pen"></i></button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="acu-changes-group ${isCollapsed ? 'collapsed' : ''}" data-group-table="${escapeAttr(tableName)}">
+                    <div class="acu-changes-group-header" data-group-toggle="${escapeAttr(tableName)}">
+                        <i class="fa-solid fa-chevron-${isCollapsed ? 'right' : 'down'} acu-collapse-icon"></i>
+                        <i class="fa-solid ${escapeAttr(tIcon)} acu-changes-group-icon"></i>
+                        <span class="acu-changes-group-name" title="${escapeAttr(tableName)}">${escapeHtml(tableName)}</span>
+                        <span class="acu-changes-count">${entries.length}</span>
+                    </div>
+                    <div class="acu-changes-group-body" ${isCollapsed ? 'hidden' : ''}>
+                        ${itemsHtml}
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        bodyHtml = `<div class="acu-changes-list">${groupCardsHtml}</div>`;
+    }
 
     return `
         <div class="acu-panel-header">
             <div class="acu-panel-title">
                 <div class="acu-title-main">
                     <i class="fa-solid fa-code-compare"></i>
-                    <span class="acu-title-text">更新审核</span>
+                    <span class="acu-title-text">完整审核</span>
                 </div>
-                <div class="acu-title-sub">共 ${all.length} 处变更（${grouped.length} 条记录 · 新增 ${countAdd} / 修改 ${countMod} / 删除 ${countDel}）</div>
+                <div class="acu-title-sub">共 ${all.length} 处变更</div>
             </div>
             <div class="acu-header-actions acu-table-header-actions">
                 <div class="acu-table-action-set">
+                    ${all.length > 0 ? `
+                        <button type="button" class="acu-changes-batch-btn acu-batch-accept" id="acu-btn-approve-all-changes" title="接受全部变更" aria-label="接受全部变更">
+                            <i class="fa-solid fa-check-double"></i>
+                        </button>
+                        <button type="button" class="acu-changes-batch-btn acu-batch-reject" id="acu-btn-reject-all-changes" title="拒绝全部变更（全部还原）" aria-label="拒绝全部变更">
+                            <i class="fa-solid fa-rotate-left"></i>
+                        </button>
+                    ` : ''}
                     <div class="acu-search-wrapper">
                         <i class="fa-solid fa-search acu-search-icon"></i>
                         <input type="text" class="acu-search-input" id="acu-changes-search-input" placeholder="筛选变更..." value="${escapeAttr(searchTerm || '')}" />
@@ -429,9 +482,146 @@ export function renderChangesPanelHtml(
                 </div>
             </div>
         </div>
-        ${filterBarHtml}
-        <div class="acu-panel-content acu-panel-scroll-y">
-            <div class="acu-changes-list">${listHtml}</div>
+        <div class="${contentCls}">
+            ${bodyHtml}
         </div>
     `;
+}
+
+/**
+ * 骰子前端同款「变更对比编辑弹窗」（快照旧值 ↓ 当前值可编辑），严格遵守表锁与安全 .val() 赋值
+ */
+export function showChangeCompareEditModal(changeItems, { table, api, onSaved } = {}) {
+    const $ = getJQ();
+    const doc = getHostDocument();
+    if (!$ || !doc) return;
+    const list = Array.isArray(changeItems) ? changeItems.filter(Boolean) : [];
+    if (list.length === 0) return;
+
+    $('.acu-change-edit-overlay').remove();
+    const config = getConfig();
+    const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
+    const primary = list[0];
+
+    const fieldsToEdit = primary.type === 'row_added'
+        ? (primary.fields || []).map(f => ({
+            colIdx: f.colIdx,
+            header: f.header,
+            oldValue: '',
+            newValue: f.value,
+            hasOld: false,
+            rowId: primary.rowId,
+        }))
+        : list.filter(i => i.type === 'cell_modified').map(i => ({
+            colIdx: i.colIdx,
+            header: i.header,
+            oldValue: i.oldValue || '',
+            newValue: i.newValue || '',
+            hasOld: true,
+            rowId: i.rowId,
+        }));
+
+    if (fieldsToEdit.length === 0) {
+        showToast('info', '该变更条目暂无可编辑字段');
+        return;
+    }
+
+    const blocksHtml = fieldsToEdit.map((f, idx) => `
+        <div class="acu-diff-field-wrap" data-diff-idx="${idx}">
+            <div class="acu-diff-field-caption"><i class="fa-solid fa-tag"></i> ${escapeHtml(f.header)}</div>
+            ${f.hasOld ? `
+                <div class="acu-diff-section acu-diff-old-section">
+                    <div class="acu-diff-label"><i class="fa-solid fa-clock-rotate-left"></i> 原始值（快照）</div>
+                    <div class="acu-diff-readonly">${escapeHtml(f.oldValue || '（空）')}</div>
+                </div>
+                <div class="acu-diff-arrow-down"><i class="fa-solid fa-arrow-down"></i></div>
+            ` : ''}
+            <div class="acu-diff-section acu-diff-new-section">
+                <div class="acu-diff-label"><i class="fa-solid fa-pen"></i> ${f.hasOld ? '当前值（可编辑）' : '内容（可编辑）'}</div>
+                <textarea class="acu-edit-textarea acu-diff-edit-input" data-diff-idx="${idx}" rows="3" spellcheck="false"></textarea>
+            </div>
+        </div>
+    `).join('');
+
+    const $overlay = $(`
+        <div class="acu-edit-overlay acu-sub-overlay acu-change-edit-overlay ${ROOT_CLASS} ${themeCls}">
+            <div class="acu-edit-dialog ${themeCls}" role="dialog" aria-modal="true" style="width:min(94vw, 520px);">
+                <div class="acu-settings-header">
+                    <div class="acu-settings-title">
+                        <span class="acu-settings-title-icon"><i class="fa-solid fa-code-compare"></i></span>
+                        <span>${escapeHtml(primary.tableName)} · ${escapeHtml(primary.title)}</span>
+                    </div>
+                    <button type="button" class="acu-close-btn" id="acu-ce-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                </div>
+                <div class="acu-edit-body">
+                    ${blocksHtml}
+                </div>
+                <div class="acu-dialog-btns">
+                    <button type="button" class="acu-dialog-btn" id="acu-ce-cancel">取消</button>
+                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-ce-save"><i class="fa-solid fa-check"></i> 保存修改</button>
+                </div>
+            </div>
+        </div>
+    `.trim());
+
+    $('body').append($overlay);
+    // 安全通过 .val() 填充初始文本，杜绝 </textarea> 闭合注入
+    fieldsToEdit.forEach((f, idx) => {
+        $overlay.find(`.acu-diff-edit-input[data-diff-idx="${idx}"]`).val(f.newValue);
+    });
+
+    const close = () => $overlay.remove();
+    $overlay.find('#acu-ce-close, #acu-ce-cancel').on('click', close);
+    $overlay.on('click', e => {
+        if ($(e.target).hasClass('acu-change-edit-overlay')) close();
+    });
+
+    $overlay.find('#acu-ce-save').on('click', async function () {
+        if (!api || !table) {
+            showToast('error', '无法定位目标表格');
+            return;
+        }
+        const row = table.rows.find(r => String(r.rowId) === String(primary.rowId));
+        if (!row) {
+            showToast('error', '目标行已不存在');
+            return;
+        }
+        const $btn = $(this);
+        $btn.prop('disabled', true);
+        let updated = 0;
+        let skipped = 0;
+        try {
+            for (let idx = 0; idx < fieldsToEdit.length; idx++) {
+                const f = fieldsToEdit[idx];
+                const nextVal = String($overlay.find(`.acu-diff-edit-input[data-diff-idx="${idx}"]`).val() ?? '');
+                if (nextVal === f.newValue) continue;
+                if (isCellLocked(table, row.dataRowIdx, f.colIdx)) {
+                    skipped++;
+                    continue;
+                }
+                const res = await crudService.updateCell(api, {
+                    table,
+                    tableName: primary.tableName,
+                    dataRowIdx: row.dataRowIdx,
+                    contentColIdx: f.colIdx,
+                    headerName: f.header,
+                    newValue: nextVal,
+                });
+                if (res.ok) updated++;
+                else skipped++;
+            }
+            close();
+            if (updated > 0) {
+                const note = skipped > 0 ? `（跳过 ${skipped} 处锁定格）` : '';
+                showToast('success', `已保存 ${updated} 处修改${note}`);
+                if (typeof onSaved === 'function') onSaved();
+            } else if (skipped > 0) {
+                showToast('warning', `目标单元格已锁定，未修改`);
+            } else {
+                showToast('info', '内容未变化');
+            }
+        } finally {
+            $btn.prop('disabled', false);
+        }
+    });
 }

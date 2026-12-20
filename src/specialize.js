@@ -1,10 +1,12 @@
 /**
- * 独立表格特化系统（通用、零模板写死、全量用户可自定义）：
+ * 独立表格特化系统（通用、零模板写死、全量可视化自由定制）：
  * 1. 内置 5 套通用特化页面（选项列表 / 纪要时间线 / 任务备忘清单 / 物品图鉴格 / 人物档案卡）及内置匹配关键词
- *    - 默认仅开启「选项列表」，所有内置特化均支持自定义关键词、名称、图标与列映射规则
- * 2. 支持用户自由新建、编辑、删除、导入与导出多套「自定义特化模板」（5 种通用视觉骨架 + 标题/胶囊/副标题/隐藏列关键词 + 单双列与顶标样式）
- * 3. 支持按表单独覆盖指定特化视图（或强制回退默认卡片）
- * 4. 所有特化页面完整保留 CRUD（点击单元格菜单、新增行、多选删除、表锁、正/倒序、搜索、分页、Diff 高亮、书签与骰子显示兼容）
+ * 2. 支持自由新建/编辑/删除/导入/导出多套自定义特化模板，且支持对每套特化深度自由定制：
+ *    - 排列方式（跟随全局 / 横向多卡 / 单列通栏 / 自适应网格 / 时间线 / 选项条）
+ *    - 外观风格（独立卡片宽度、专属强调色、圆角、排布密度、顶栏装饰、正文单列/双列/胶囊流、字段名显隐）
+ *    - 字段排布（标题列、顶栏胶囊列、简介/引语列、进度条/数值条列、正文高亮列、隐藏列，均支持从当前真实表格一键点选列名）
+ *    - 进阶自定义 CSS（自动按 .acu-spec-scope-<id> 隔离作用域并过滤不安全语法，实现 100% 样式自由）
+ * 3. 提供实时真数据预览渲染器（renderSpecializationPreviewHtml），所见即所得
  */
 
 import { SPECIALIZATION_DEFS } from './constants.js';
@@ -18,6 +20,7 @@ import {
 import { isRowFavorited } from './favorites.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
 import {
+    clamp,
     escapeAttr,
     escapeHtml,
     escapeHtmlWithLineBreaks,
@@ -27,10 +30,10 @@ import {
 } from './utils.js';
 
 export const CUSTOM_SPEC_ID_PREFIX = 'custom_';
-export const SPEC_SCHEMA_VERSION = 1;
+export const SPEC_SCHEMA_VERSION = 2;
 
 export const SPEC_BASE_LAYOUTS = [
-    { id: 'card', name: '自定义信息卡' },
+    { id: 'card', name: '自由信息卡' },
     { id: 'timeline', name: '纪要时间线' },
     { id: 'checklist', name: '任务备忘清单' },
     { id: 'catalog', name: '物品图鉴格' },
@@ -58,9 +61,133 @@ export const SPEC_ICON_PRESETS = [
     'fa-bolt',
 ];
 
+export const SPEC_STYLE_PRESETS = [
+    {
+        id: 'classic-card',
+        name: '精致档案卡',
+        icon: 'fa-id-card',
+        baseLayout: 'card',
+        style: {
+            arrangement: 'auto',
+            accentColor: '',
+            cardWidth: 300,
+            radius: 'lg',
+            density: 'normal',
+            headerAccent: 'tinted',
+            bodyLayout: 'list',
+            showLabels: true,
+        },
+        headerStyle: 'avatar',
+    },
+    {
+        id: 'compact-grid',
+        name: '图鉴多列格',
+        icon: 'fa-box-open',
+        baseLayout: 'catalog',
+        style: {
+            arrangement: 'grid',
+            accentColor: '#e0a94c',
+            cardWidth: 250,
+            radius: 'md',
+            density: 'compact',
+            headerAccent: 'top-bar',
+            bodyLayout: 'grid',
+            showLabels: true,
+        },
+        headerStyle: 'icon',
+    },
+    {
+        id: 'stat-board',
+        name: '数值属性板',
+        icon: 'fa-chart-simple',
+        baseLayout: 'card',
+        style: {
+            arrangement: 'grid',
+            accentColor: '#58b89b',
+            cardWidth: 300,
+            radius: 'lg',
+            density: 'normal',
+            headerAccent: 'top-bar',
+            bodyLayout: 'grid',
+            showLabels: true,
+        },
+        headerStyle: 'icon',
+    },
+    {
+        id: 'wide-story',
+        name: '通栏叙事本',
+        icon: 'fa-book-open',
+        baseLayout: 'card',
+        style: {
+            arrangement: 'full',
+            accentColor: '',
+            cardWidth: 0,
+            radius: 'lg',
+            density: 'spacious',
+            headerAccent: 'tinted',
+            bodyLayout: 'list',
+            showLabels: true,
+        },
+        headerStyle: 'icon',
+    },
+    {
+        id: 'timeline-flow',
+        name: '竖排时间线',
+        icon: 'fa-scroll',
+        baseLayout: 'timeline',
+        style: {
+            arrangement: 'timeline',
+            accentColor: '',
+            cardWidth: 0,
+            radius: 'md',
+            density: 'normal',
+            headerAccent: 'none',
+            bodyLayout: 'list',
+            showLabels: true,
+        },
+        headerStyle: 'auto',
+    },
+    {
+        id: 'minimal-chips',
+        name: '极简胶囊卡',
+        icon: 'fa-tags',
+        baseLayout: 'card',
+        style: {
+            arrangement: 'grid',
+            accentColor: '#9b8cd9',
+            cardWidth: 240,
+            radius: 'xl',
+            density: 'compact',
+            headerAccent: 'none',
+            bodyLayout: 'chips',
+            showLabels: false,
+        },
+        headerStyle: 'none',
+    },
+    {
+        id: 'option-list',
+        name: '可点选项条',
+        icon: 'fa-list-check',
+        baseLayout: 'option',
+        style: {
+            arrangement: 'full',
+            accentColor: '',
+            cardWidth: 0,
+            radius: 'md',
+            density: 'normal',
+            headerAccent: 'none',
+            bodyLayout: 'list',
+            showLabels: true,
+        },
+        headerStyle: 'auto',
+    },
+];
+
 const VALID_BUILTIN_IDS = new Set(SPECIALIZATION_DEFS.map(d => d.id));
 const VALID_BASE_LAYOUTS = new Set(SPEC_BASE_LAYOUTS.map(d => d.id));
 const SPEC_DEF_BY_ID = new Map(SPECIALIZATION_DEFS.map(d => [d.id, d]));
+const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const RADIUS_PX_MAP = { sm: '4px', md: '8px', lg: '14px', xl: '20px' };
 
 export function parseKeywordInput(raw) {
     if (Array.isArray(raw)) {
@@ -77,15 +204,84 @@ function sanitizeIconClass(raw, fallback = 'fa-wand-magic-sparkles') {
     return /^fa-[a-z0-9-]+$/i.test(cleaned) ? cleaned : fallback;
 }
 
+function sanitizeSpecAccentColor(raw) {
+    const s = String(raw || '').trim();
+    if (!s || !HEX_COLOR_RE.test(s)) return '';
+    if (s.length === 4) {
+        return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+    }
+    return s.toLowerCase();
+}
+
+export function sanitizeCustomSpecCss(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    // 严格过滤危险 CSS 语法，杜绝外部网络请求、脚本执行或样式标签闭合逃逸
+    return text
+        .replace(/<\/?style[^>]*>/gi, '')
+        .replace(/@import\b[^;]*;?/gi, '')
+        .replace(/@charset\b[^;]*;?/gi, '')
+        .replace(/expression\s*\([^)]*\)/gi, '')
+        .replace(/javascript\s*:/gi, '')
+        .replace(/behavior\s*:[^;]*;?/gi, '')
+        .replace(/-moz-binding\s*:[^;]*;?/gi, '')
+        .replace(/url\s*\([^)]*\)/gi, '')
+        .slice(0, 6000)
+        .trim();
+}
+
+export function sanitizeSpecStyle(raw, legacyBodyStyle = null) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const validArrange = new Set(['auto', 'scroll', 'full', 'grid', 'timeline']);
+    const validRadius = new Set(['sm', 'md', 'lg', 'xl']);
+    const validDensity = new Set(['compact', 'normal', 'spacious']);
+    const validHeaderAccent = new Set(['none', 'top-bar', 'tinted']);
+    const validBodyLayout = new Set(['list', 'grid', 'chips']);
+
+    const rawBody = src.bodyLayout || legacyBodyStyle || 'list';
+    const rawW = Number(src.cardWidth);
+    const cardWidth = Number.isFinite(rawW) && rawW >= 180 ? clamp(Math.round(rawW), 180, 600) : 0;
+
+    return {
+        arrangement: validArrange.has(src.arrangement) ? src.arrangement : 'auto',
+        accentColor: sanitizeSpecAccentColor(src.accentColor),
+        cardWidth,
+        radius: validRadius.has(src.radius) ? src.radius : 'md',
+        density: validDensity.has(src.density) ? src.density : 'normal',
+        headerAccent: validHeaderAccent.has(src.headerAccent) ? src.headerAccent : 'none',
+        bodyLayout: validBodyLayout.has(rawBody) ? rawBody : 'list',
+        showLabels: src.showLabels !== false,
+        customCss: sanitizeCustomSpecCss(src.customCss || ''),
+    };
+}
+
+function hasCustomStyle(style) {
+    if (!style || typeof style !== 'object') return false;
+    return (
+        style.arrangement !== 'auto'
+        || Boolean(style.accentColor)
+        || style.cardWidth > 0
+        || style.radius !== 'md'
+        || style.density !== 'normal'
+        || style.headerAccent !== 'none'
+        || style.bodyLayout !== 'list'
+        || style.showLabels === false
+        || Boolean(style.customCss)
+    );
+}
+
 function sanitizeMapping(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
-    const bodyStyle = src.bodyStyle === 'grid' ? 'grid' : 'list';
+    const validBody = new Set(['list', 'grid', 'chips']);
+    const bodyStyle = validBody.has(src.bodyStyle) ? src.bodyStyle : 'list';
     const validHeaders = new Set(['auto', 'icon', 'avatar', 'index', 'none']);
     const headerStyle = validHeaders.has(src.headerStyle) ? src.headerStyle : 'auto';
     return {
         titleCols: parseKeywordInput(src.titleCols || []),
         badgeCols: parseKeywordInput(src.badgeCols || []),
         subtitleCols: parseKeywordInput(src.subtitleCols || []),
+        progressCols: parseKeywordInput(src.progressCols || []),
+        highlightCols: parseKeywordInput(src.highlightCols || []),
         hiddenCols: parseKeywordInput(src.hiddenCols || []),
         bodyStyle,
         headerStyle,
@@ -98,8 +294,10 @@ function hasCustomMapping(mapping) {
         (mapping.titleCols && mapping.titleCols.length > 0)
         || (mapping.badgeCols && mapping.badgeCols.length > 0)
         || (mapping.subtitleCols && mapping.subtitleCols.length > 0)
+        || (mapping.progressCols && mapping.progressCols.length > 0)
+        || (mapping.highlightCols && mapping.highlightCols.length > 0)
         || (mapping.hiddenCols && mapping.hiddenCols.length > 0)
-        || mapping.bodyStyle === 'grid'
+        || mapping.bodyStyle !== 'list'
         || (mapping.headerStyle && mapping.headerStyle !== 'auto')
     );
 }
@@ -113,6 +311,9 @@ function sanitizeCustomTemplate(raw) {
     const name = String(raw.name || '').trim().slice(0, 28);
     if (!name) return null;
     const baseLayout = VALID_BASE_LAYOUTS.has(raw.baseLayout) ? raw.baseLayout : 'card';
+    const mapping = sanitizeMapping(raw.mapping);
+    const style = sanitizeSpecStyle(raw.style, mapping.bodyStyle);
+    mapping.bodyStyle = style.bodyLayout;
     return {
         id,
         name,
@@ -120,7 +321,8 @@ function sanitizeCustomTemplate(raw) {
         enabled: raw.enabled !== false,
         keywords: parseKeywordInput(raw.keywords || []),
         baseLayout,
-        mapping: sanitizeMapping(raw.mapping),
+        mapping,
+        style,
         isCustom: true,
     };
 }
@@ -147,10 +349,13 @@ export function getNormalizedSpecializations(config) {
             ? sanitizeIconClass(savedRule.icon, def.icon)
             : '';
         const mapping = savedRule && savedRule.mapping ? sanitizeMapping(savedRule.mapping) : sanitizeMapping(null);
+        const style = sanitizeSpecStyle(savedRule?.style, mapping.bodyStyle);
+        mapping.bodyStyle = style.bodyLayout;
         const ruleObj = { enabled, keywords };
         if (customName && customName !== def.name) ruleObj.name = customName;
         if (customIcon && customIcon !== def.icon) ruleObj.icon = customIcon;
         if (hasCustomMapping(mapping)) ruleObj.mapping = mapping;
+        if (hasCustomStyle(style)) ruleObj.style = style;
         rules[def.id] = ruleObj;
     }
 
@@ -182,6 +387,9 @@ export function getAllSpecializationDefs(config = null) {
     const { rules, customTemplates } = getNormalizedSpecializations(config);
     const builtins = SPECIALIZATION_DEFS.map(def => {
         const r = rules[def.id] || {};
+        const mapping = sanitizeMapping(r.mapping);
+        const style = sanitizeSpecStyle(r.style, mapping.bodyStyle);
+        mapping.bodyStyle = style.bodyLayout;
         return {
             id: def.id,
             name: r.name || def.name,
@@ -191,7 +399,8 @@ export function getAllSpecializationDefs(config = null) {
             baseLayout: def.id === 'character' ? 'character' : def.id,
             enabled: Boolean(r.enabled),
             keywords: r.keywords || [...def.defaultKeywords],
-            mapping: sanitizeMapping(r.mapping),
+            mapping,
+            style,
             isCustom: false,
         };
     });
@@ -211,13 +420,52 @@ export function getSpecializationDef(specId, config = null) {
         ...builtin,
         baseLayout: builtin.id === 'character' ? 'character' : builtin.id,
         mapping: sanitizeMapping(null),
+        style: sanitizeSpecStyle(null),
         isCustom: false,
     };
 }
 
+export function getSpecScopeClass(specId) {
+    const safe = String(specId || 'default').replace(/[^a-z0-9_-]/gi, '_');
+    return `acu-spec-scope-${safe}`;
+}
+
 /**
- * 新增或更新特化规则（支持新建自定义模板、编辑自定义模板、或自定义覆盖内置模板的列名映射/图标/名称）
+ * 将用户填写的进阶自定义 CSS 自动隔离到 .acu-spec-scope-<id> 内，绝不污染酒馆或其他表格
  */
+export function buildScopedSpecCustomCss(specId, rawCss) {
+    const cleaned = sanitizeCustomSpecCss(rawCss);
+    if (!cleaned) return '';
+    const scopeSel = `.${getSpecScopeClass(specId)}`;
+    return cleaned.replace(/([^{}@]+)\{([^{}]+)\}/g, (_, rawSel, body) => {
+        const scopedSels = String(rawSel)
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+            .map(s => {
+                if (s.includes(scopeSel)) return s;
+                if (s === ':scope' || s === '&') return scopeSel;
+                if (s.startsWith('&')) return `${scopeSel}${s.slice(1)}`;
+                return `${scopeSel} ${s}`;
+            });
+        if (scopedSels.length === 0) return '';
+        return `${scopedSels.join(', ')} { ${body.trim()} }`;
+    });
+}
+
+/**
+ * 构建当前配置中全部特化模板的自定义 CSS（供 styles.js 注入独立 <style> 节点）
+ */
+export function buildSpecializationsCustomCss(config) {
+    const defs = getAllSpecializationDefs(config);
+    const chunks = [];
+    for (const def of defs) {
+        const css = buildScopedSpecCustomCss(def.id, def.style?.customCss || '');
+        if (css) chunks.push(css);
+    }
+    return chunks.join('\n');
+}
+
 export function upsertSpecializationConfig(config, draft, editingId = null) {
     const specs = getNormalizedSpecializations(config);
     const cleanName = String(draft?.name || '').trim().slice(0, 28);
@@ -225,6 +473,8 @@ export function upsertSpecializationConfig(config, draft, editingId = null) {
 
     const targetId = String(editingId || '').trim();
     const mapping = sanitizeMapping(draft?.mapping);
+    const style = sanitizeSpecStyle(draft?.style, mapping.bodyStyle);
+    mapping.bodyStyle = style.bodyLayout;
     const keywords = parseKeywordInput(draft?.keywords || []);
 
     if (VALID_BUILTIN_IDS.has(targetId)) {
@@ -238,6 +488,7 @@ export function upsertSpecializationConfig(config, draft, editingId = null) {
         const nextIcon = sanitizeIconClass(draft?.icon, builtin.icon);
         if (nextIcon !== builtin.icon) nextRule.icon = nextIcon;
         if (hasCustomMapping(mapping)) nextRule.mapping = mapping;
+        if (hasCustomStyle(style)) nextRule.style = style;
         specs.rules[targetId] = nextRule;
         return { ok: true, id: targetId, specializations: specs, isCustom: false };
     }
@@ -253,6 +504,7 @@ export function upsertSpecializationConfig(config, draft, editingId = null) {
         keywords,
         baseLayout: draft?.baseLayout || 'card',
         mapping,
+        style,
     });
     if (!entry) return { ok: false, message: '特化模板数据无效' };
 
@@ -306,17 +558,12 @@ export function importSpecializationsData(config, payload) {
     };
 }
 
-/**
- * 仅按自定义/内置关键词规则自动匹配特化类型（不含按表手动覆盖）
- * 优先级：已启用的自定义特化模板 > 已启用的内置特化规则 > 'default'
- */
 export function matchSpecializationByKeywords(tableName, config) {
     const name = String(tableName || '').trim();
     if (!name) return 'default';
     const lowerName = name.toLowerCase();
     const { rules, customTemplates } = getNormalizedSpecializations(config);
 
-    // 1. 用户自定义特化模板优先
     for (const tpl of customTemplates) {
         if (!tpl.enabled || !Array.isArray(tpl.keywords) || tpl.keywords.length === 0) continue;
         if (tpl.keywords.some(kw => kw && lowerName.includes(kw.toLowerCase()))) {
@@ -324,7 +571,6 @@ export function matchSpecializationByKeywords(tableName, config) {
         }
     }
 
-    // 2. 内置关键词规则（兼容旧版 optionTable 配置）
     const legacyOpt = typeof config?.optionTable === 'string' ? config.optionTable.trim() : 'auto';
     for (const def of SPECIALIZATION_DEFS) {
         const rule = rules[def.id];
@@ -341,10 +587,6 @@ export function matchSpecializationByKeywords(tableName, config) {
     return 'default';
 }
 
-/**
- * 解析单张表的最终特化视图类型：
- * 优先级：按表手动指定 (tableOverrides) > 关键词规则自动匹配 > 默认卡片 ('default')
- */
 export function resolveTableSpecialization(tableName, config) {
     const name = String(tableName || '').trim();
     if (!name) return 'default';
@@ -412,7 +654,7 @@ function findColByKeywordsOrPattern(headers, visibleCols, keywords, fallbackPatt
     return -1;
 }
 
-function findColsByKeywordsOrPattern(headers, visibleCols, keywords, fallbackPattern, excludeSet, maxCount = 4) {
+function findColsByKeywordsOrPattern(headers, visibleCols, keywords, fallbackPattern, excludeSet, maxCount = 6) {
     const matched = [];
     const seen = new Set();
     if (Array.isArray(keywords) && keywords.length > 0) {
@@ -441,6 +683,34 @@ function findColsByKeywordsOrPattern(headers, visibleCols, keywords, fallbackPat
     return matched;
 }
 
+function parseProgressValue(rawVal) {
+    const s = String(rawVal || '').trim();
+    if (!s) return null;
+    const ratio = s.match(/(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+    if (ratio) {
+        const cur = Number(ratio[1]);
+        const max = Number(ratio[2]);
+        if (Number.isFinite(cur) && Number.isFinite(max) && max > 0) {
+            return { percent: clamp((cur / max) * 100, 0, 100), display: s };
+        }
+    }
+    const pct = s.match(/(-?\d+(?:\.\d+)?)\s*%/);
+    if (pct) {
+        const v = Number(pct[1]);
+        if (Number.isFinite(v)) {
+            return { percent: clamp(v, 0, 100), display: s };
+        }
+    }
+    const num = s.match(/^(-?\d+(?:\.\d+)?)$/);
+    if (num) {
+        const v = Number(num[1]);
+        if (Number.isFinite(v)) {
+            return { percent: clamp(v, 0, 100), display: s };
+        }
+    }
+    return null;
+}
+
 function buildCellAttrs(table, row, cIdx) {
     return `data-key="${escapeAttr(table.key)}" data-tname="${escapeAttr(table.name)}" data-row="${row.dataRowIdx}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
 }
@@ -453,9 +723,50 @@ function isCellHighlighted(table, row, cIdx, state, config, isRowNew) {
     );
 }
 
-function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked, isGridMode = false) {
+function renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew) {
+    if (!progressCols || progressCols.length === 0) return '';
+    const headers = table.headers || [];
+    const blocks = [];
+    for (const cIdx of progressCols) {
+        const rawVal = normalizeCellValue(row.cells[cIdx]).trim();
+        if (!rawVal || rawVal === 'auto_merged' || rawVal === '暂无' || rawVal === '无') continue;
+        const parsed = parseProgressValue(rawVal);
+        const hName = normalizeCellValue(headers[cIdx]).trim() || `数值${cIdx}`;
+        const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
+        if (parsed) {
+            blocks.push(`
+                <div class="acu-cell acu-spec-progress-row ${hlCls}" ${buildCellAttrs(table, row, cIdx)}>
+                    <div class="acu-spec-progress-head">
+                        <span class="acu-spec-progress-label">${escapeHtml(hName)}</span>
+                        <span class="acu-spec-progress-val">${escapeHtml(parsed.display)}</span>
+                    </div>
+                    <div class="acu-spec-progress-track">
+                        <div class="acu-spec-progress-fill" style="width:${parsed.percent}%;"></div>
+                    </div>
+                </div>
+            `);
+        } else {
+            blocks.push(`
+                <div class="acu-cell acu-spec-progress-row ${hlCls}" ${buildCellAttrs(table, row, cIdx)}>
+                    <div class="acu-spec-progress-head">
+                        <span class="acu-spec-progress-label">${escapeHtml(hName)}</span>
+                        <span class="acu-spec-progress-val">${escapeHtml(rawVal)}</span>
+                    </div>
+                </div>
+            `);
+        }
+    }
+    if (blocks.length === 0) return '';
+    return `<div class="acu-spec-progress-group">${blocks.join('')}</div>`;
+}
+
+function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet) {
     const headers = table.headers || [];
     const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
+    const bodyLayout = style?.bodyLayout || 'list';
+    const isGridMode = bodyLayout === 'grid';
+    const isChipsMode = bodyLayout === 'chips';
+    const showLabels = style?.showLabels !== false;
     const prepared = [];
 
     for (const cIdx of colIndices) {
@@ -474,19 +785,32 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
         });
         if (!rendered.shouldRender) continue;
         const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
-        const isFullWidth = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || hasBreak;
-        prepared.push({ cIdx, rendered, isFullWidth });
+        const isHighlightedCol = Boolean(highlightColSet && highlightColSet.has(cIdx));
+        const isFullWidth = isHighlightedCol || rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || hasBreak;
+        prepared.push({ cIdx, rendered, isFullWidth, isHighlightedCol });
     }
 
     const rows = [];
     let gridColCount = 0;
     for (let i = 0; i < prepared.length; i++) {
-        const { cIdx, rendered, isFullWidth } = prepared[i];
+        const { cIdx, rendered, isFullWidth, isHighlightedCol } = prepared[i];
         const cellLocked = isCellLocked(table, row.dataRowIdx, cIdx);
         const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
         const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
         const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
-        const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
+        const hideLabelCls = (!showLabels || rendered.hideLabel) ? 'acu-hide-label' : '';
+        const emphCls = isHighlightedCol ? 'acu-spec-field-emphasis' : '';
+
+        if (isChipsMode && !isFullWidth) {
+            rows.push(`
+                <div class="acu-cell acu-spec-chip-item ${emphCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
+                    ${showLabels ? `<span class="acu-spec-chip-key">${escapeHtml(rendered.headerName)}${lockTag}</span>` : ''}
+                    <span class="acu-spec-chip-val ${hlCls}">${rendered.contentHtml}</span>
+                </div>
+            `);
+            continue;
+        }
+
         let spanFull = false;
         if (isGridMode) {
             if (isFullWidth) {
@@ -502,7 +826,7 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
             }
         }
         rows.push(`
-            <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
+            <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${emphCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
                 <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
                 <div class="acu-card-value ${hlCls}">${rendered.contentHtml}</div>
             </div>
@@ -557,19 +881,41 @@ function renderHeaderLeadingBadge(table, rawTitle, displayTitle, realIndex, head
     });
 }
 
-/**
- * 渲染通用或自定义特化数据区 HTML（timeline / checklist / catalog / character / card）
- * 返回 null 时由调用方回退默认卡片渲染
- */
-export function renderSpecializedRowsHtml(specId, table, slicedRows, state, config) {
-    if (!specId || specId === 'default' || specId === 'option') return null;
+function buildSpecContainerMeta(specDef) {
+    const style = sanitizeSpecStyle(specDef.style, specDef.mapping?.bodyStyle);
+    const scopeCls = getSpecScopeClass(specDef.id);
+    const classes = [
+        scopeCls,
+        `acu-spec-density-${style.density}`,
+        `acu-spec-hdr-${style.headerAccent}`,
+    ];
+    if (style.arrangement && style.arrangement !== 'auto') {
+        classes.push(`acu-spec-arrange-${style.arrangement}`);
+    }
+    const inlineParts = [
+        `--acu-spec-radius:${RADIUS_PX_MAP[style.radius] || '8px'}`,
+    ];
+    if (style.accentColor) {
+        inlineParts.push(`--acu-accent:${style.accentColor}`);
+        inlineParts.push(`--acu-spec-accent:${style.accentColor}`);
+    }
+    if (style.cardWidth > 0) {
+        inlineParts.push(`--acu-card-width:${style.cardWidth}px`);
+    }
+    return {
+        style,
+        classStr: classes.join(' '),
+        inlineStyle: inlineParts.join('; '),
+    };
+}
 
-    const specDef = getSpecializationDef(specId, config);
+function renderBySpecDef(specDef, table, slicedRows, state, config) {
     if (!specDef) return null;
-    const layout = specDef.baseLayout || specId;
+    const layout = specDef.baseLayout || specDef.id;
     if (layout === 'option') return null;
 
     const mapping = sanitizeMapping(specDef.mapping);
+    const { style, classStr, inlineStyle } = buildSpecContainerMeta(specDef);
     const headers = table.headers || [];
     const rawVisibleCols = table.visibleColIndices || [];
     const visibleCols = mapping.hiddenCols.length > 0
@@ -580,11 +926,25 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
     const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
     const attrTableName = escapeAttr(table.name);
     const iconClass = specDef.icon || getIconForTableName(table.name);
-    const isGridBody = mapping.bodyStyle === 'grid';
-    const bodyViewCls = isGridBody ? 'view-grid' : 'view-list';
+    const bodyViewCls = style.bodyLayout === 'grid'
+        ? 'view-grid'
+        : (style.bodyLayout === 'chips' ? 'view-chips' : 'view-list');
+
+    const highlightColSet = new Set(
+        mapping.highlightCols.length > 0
+            ? visibleCols.filter(cIdx => headerMatchesKeywords(normalizeCellValue(headers[cIdx]), mapping.highlightCols))
+            : []
+    );
+
+    const resolveProgressCols = usedSet => {
+        if (mapping.progressCols.length === 0) return [];
+        const cols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.progressCols, null, usedSet, 6);
+        cols.forEach(c => usedSet.add(c));
+        return cols;
+    };
 
     // ===== 1. 纪要时间线 (timeline) =====
-    if (layout === 'timeline') {
+    if (layout === 'timeline' || style.arrangement === 'timeline') {
         const used = new Set();
         const headlineCol = findColByKeywordsOrPattern(
             headers,
@@ -597,7 +957,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
 
         let metaCols = [];
         if (mapping.badgeCols.length > 0) {
-            metaCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 4);
+            metaCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
             metaCols.forEach(c => used.add(c));
         } else {
             const codeCol = findColByKeywordsOrPattern(headers, visibleCols, null, /编码|索引|编号|am码|am_code|序号/i, used);
@@ -616,6 +976,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
             used
         );
         if (quoteCol > 0) used.add(quoteCol);
+        const progressCols = resolveProgressCols(used);
         const bodyCols = visibleCols.filter(c => !used.has(c));
 
         const itemsHtml = slicedRows.map(({ row }) => {
@@ -658,6 +1019,8 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 }
             }
 
+            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
+
             const bodyHtml = bodyCols.map(cIdx => {
                 const val = normalizeCellValue(row.cells[cIdx]).trim();
                 if (!val || val === 'auto_merged') return '';
@@ -672,9 +1035,10 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 });
                 if (!rendered.shouldRender) return '';
                 const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
+                const emphCls = highlightColSet.has(cIdx) ? 'acu-spec-field-emphasis' : '';
                 return `
-                    <div class="acu-cell acu-spec-tl-body-block ${hlCls}" ${buildCellAttrs(table, row, cIdx)}>
-                        ${bodyCols.length > 1 ? `<span class="acu-spec-inline-label">${escapeHtml(rendered.headerName)}：</span>` : ''}
+                    <div class="acu-cell acu-spec-tl-body-block ${emphCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)}>
+                        ${(style.showLabels && bodyCols.length > 1) ? `<span class="acu-spec-inline-label">${escapeHtml(rendered.headerName)}：</span>` : ''}
                         <span class="acu-spec-tl-text">${rendered.contentHtml}</span>
                     </div>
                 `;
@@ -705,6 +1069,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                             </div>
                         </div>
                         ${headlineHtml}
+                        ${progressHtml}
                         <div class="acu-spec-tl-body">${bodyHtml || '<div class="acu-empty-hint">暂无记录</div>'}</div>
                         ${quoteHtml}
                     </div>
@@ -712,7 +1077,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
             `;
         }).join('');
 
-        return `<div class="acu-spec-timeline-list">${itemsHtml}</div>`;
+        return `<div class="acu-spec-timeline-list ${classStr}" style="${escapeAttr(inlineStyle)}">${itemsHtml}</div>`;
     }
 
     // ===== 2. 任务备忘清单 (checklist) =====
@@ -732,7 +1097,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
 
         let extraBadges = [];
         if (mapping.badgeCols.length > 0) {
-            extraBadges = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 4);
+            extraBadges = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
             extraBadges.forEach(c => used.add(c));
         } else {
             const priorityCol = findColByKeywordsOrPattern(headers, visibleCols, null, /重要|优先|紧急|级别|等级|难度|类型|priority|importance|type/i, used);
@@ -742,6 +1107,7 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
         }
         const subCol = findColByKeywordsOrPattern(headers, visibleCols, mapping.subtitleCols, null, used);
         if (subCol > 0) used.add(subCol);
+        const progressCols = resolveProgressCols(used);
         const restCols = visibleCols.filter(c => !used.has(c));
 
         const cardsHtml = slicedRows.map(({ row }) => {
@@ -775,7 +1141,8 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 }
             }
 
-            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, isGridBody);
+            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
+            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
 
             return `
                 <div class="acu-data-card acu-spec-task-card ${isDone ? 'is-done' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
@@ -794,12 +1161,13 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                     </div>
                     ${badges.length > 0 ? `<div class="acu-spec-subbar">${badges.join('')}</div>` : ''}
                     ${introHtml}
+                    ${progressHtml}
                     <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
                 </div>
             `;
         }).join('');
 
-        return `<div class="acu-card-grid acu-spec-checklist-grid">${cardsHtml}</div>`;
+        return `<div class="acu-card-grid acu-spec-checklist-grid ${classStr}" style="${escapeAttr(inlineStyle)}">${cardsHtml}</div>`;
     }
 
     // ===== 3. 人物档案卡 (character) =====
@@ -828,9 +1196,10 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
             mapping.badgeCols,
             /性别|年龄|在场|状态|地点|位置|职业|阵营|种族|等级|gender|age|status|location/i,
             used,
-            4
+            5
         );
         metaCols.forEach(c => used.add(c));
+        const progressCols = resolveProgressCols(used);
         const restCols = visibleCols.filter(c => !used.has(c));
 
         const cardsHtml = slicedRows.map(({ row }) => {
@@ -860,7 +1229,8 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 }
             }
 
-            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, isGridBody);
+            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
+            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
             const leadingStyle = mapping.headerStyle === 'auto' ? 'avatar' : mapping.headerStyle;
 
             return `
@@ -875,15 +1245,16 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                     </div>
                     ${metaPills.length > 0 ? `<div class="acu-spec-subbar">${metaPills.join('')}</div>` : ''}
                     ${introHtml}
+                    ${progressHtml}
                     <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
                 </div>
             `;
         }).join('');
 
-        return `<div class="acu-card-grid acu-spec-char-grid">${cardsHtml}</div>`;
+        return `<div class="acu-card-grid acu-spec-char-grid ${classStr}" style="${escapeAttr(inlineStyle)}">${cardsHtml}</div>`;
     }
 
-    // ===== 4. 物品图鉴格 (catalog) & 5. 自定义信息卡 (card) =====
+    // ===== 4. 物品图鉴格 (catalog) & 5. 自由信息卡 (card) =====
     if (layout === 'catalog' || layout === 'card') {
         const used = new Set();
         const foundName = findColByKeywordsOrPattern(
@@ -901,11 +1272,12 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
             mapping.badgeCols,
             layout === 'catalog' ? /类型|分类|品质|稀有|等级|熟练|数量|状态|type|category|rarity|status|count|level/i : null,
             used,
-            4
+            5
         );
         badgeCols.forEach(c => used.add(c));
         const subCol = findColByKeywordsOrPattern(headers, visibleCols, mapping.subtitleCols, null, used);
         if (subCol > 0) used.add(subCol);
+        const progressCols = resolveProgressCols(used);
         const restCols = visibleCols.filter(c => !used.has(c));
         const leadingStyle = mapping.headerStyle === 'auto' ? 'icon' : mapping.headerStyle;
 
@@ -934,7 +1306,8 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                 }
             }
 
-            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, isGridBody);
+            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
+            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
 
             return `
                 <div class="acu-data-card acu-spec-catalog-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
@@ -948,13 +1321,76 @@ export function renderSpecializedRowsHtml(specId, table, slicedRows, state, conf
                     </div>
                     ${badgePills.length > 0 ? `<div class="acu-spec-subbar">${badgePills.join('')}</div>` : ''}
                     ${introHtml}
+                    ${progressHtml}
                     <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
                 </div>
             `;
         }).join('');
 
-        return `<div class="acu-card-grid acu-spec-catalog-grid">${cardsHtml}</div>`;
+        return `<div class="acu-card-grid acu-spec-catalog-grid ${classStr}" style="${escapeAttr(inlineStyle)}">${cardsHtml}</div>`;
     }
 
     return null;
+}
+
+export function renderSpecializedRowsHtml(specId, table, slicedRows, state, config) {
+    if (!specId || specId === 'default' || specId === 'option') return null;
+    const specDef = getSpecializationDef(specId, config);
+    return renderBySpecDef(specDef, table, slicedRows, state, config);
+}
+
+const FALLBACK_PREVIEW_TABLE = {
+    key: 'sheet_preview',
+    name: '示例数据表',
+    headers: ['row_id', '名称', '类型', '状态', '简介', '进度', '详细描述', '备注'],
+    visibleColIndices: [1, 2, 3, 4, 5, 6, 7],
+    rows: [
+        {
+            rowId: '1',
+            dataRowIdx: 0,
+            cells: ['1', '江心洲渡口', '地点', '开放中', '傍晚吹风看灯的小岛码头', '78/100', '每半小时一班渡船，沿河有老榕树与路灯', '示例内部备注'],
+        },
+    ],
+    locks: { rows: new Set(), cols: new Set(), cells: new Set() },
+};
+
+/**
+ * 为「特化配置工作室」生成实时预览 HTML（可绑定当前聊天真实表的首行，所见即所得）
+ */
+export function renderSpecializationPreviewHtml(draftDef, sampleTable, config) {
+    const table = sampleTable && Array.isArray(sampleTable.rows) && sampleTable.rows.length > 0
+        ? sampleTable
+        : FALLBACK_PREVIEW_TABLE;
+    const previewDef = {
+        id: draftDef?.id || 'custom_preview',
+        name: draftDef?.name || '预览特化',
+        icon: sanitizeIconClass(draftDef?.icon, 'fa-wand-magic-sparkles'),
+        baseLayout: draftDef?.baseLayout || 'card',
+        mapping: sanitizeMapping(draftDef?.mapping),
+        style: sanitizeSpecStyle(draftDef?.style, draftDef?.mapping?.bodyStyle),
+    };
+    const scopedCss = buildScopedSpecCustomCss(previewDef.id, previewDef.style.customCss);
+    const styleTag = scopedCss ? `<style>${scopedCss}</style>` : '';
+
+    if (previewDef.baseLayout === 'option') {
+        const firstRow = table.rows[0];
+        const sampleOpts = table.visibleColIndices
+            .map(c => normalizeCellValue(firstRow.cells[c]).trim())
+            .filter(v => v && v !== 'auto_merged')
+            .slice(0, 3);
+        const items = sampleOpts.length > 0 ? sampleOpts : ['沿着江边石阶散步', '去老码头看夜景', '转身回家休息'];
+        return `${styleTag}<div class="acu-option-panel acu-option-table-panel ${getSpecScopeClass(previewDef.id)}">${items.map((txt, i) => `
+            <div class="acu-opt-btn acu-option-table-row"><span class="acu-option-table-index">#${i + 1}</span><span class="acu-option-table-text">${escapeHtml(txt)}</span></div>
+        `).join('')}</div>`;
+    }
+
+    const previewRows = table.rows.slice(0, 1).map(row => ({ row, hasChange: false }));
+    const html = renderBySpecDef(
+        previewDef,
+        table,
+        previewRows,
+        { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {} },
+        config || {}
+    );
+    return `${styleTag}${html || '<div class="acu-empty-hint">暂无可预览内容</div>'}`;
 }

@@ -223,7 +223,7 @@ export function renderTablePanelHtml(table, state, config) {
                     </div>
                 </div>
             </div>
-            <div class="acu-panel-content ${specDef?.baseLayout === 'timeline' ? 'acu-panel-scroll-y' : ''}">
+            <div class="acu-panel-content ${(specDef && (specDef.baseLayout === 'timeline' || specDef.style?.arrangement === 'timeline' || specDef.style?.arrangement === 'full' || specDef.style?.arrangement === 'grid')) ? 'acu-panel-scroll-y' : ''}">
                 <div class="acu-empty-state">
                     <i class="fa-regular fa-folder-open"></i>
                     <span>暂无数据，点击右上角「+」可直接新增记录</span>
@@ -339,7 +339,7 @@ export function renderTablePanelHtml(table, state, config) {
                 </div>
             </div>
         </div>
-        <div class="acu-panel-content ${specDef?.baseLayout === 'timeline' ? 'acu-panel-scroll-y' : ''}">
+        <div class="acu-panel-content ${(specDef && (specDef.baseLayout === 'timeline' || specDef.style?.arrangement === 'timeline' || specDef.style?.arrangement === 'full' || specDef.style?.arrangement === 'grid')) ? 'acu-panel-scroll-y' : ''}">
     `;
 
     const specializedHtml = (slicedRows.length > 0 && specId !== 'default')

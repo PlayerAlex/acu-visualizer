@@ -18,14 +18,20 @@ import {
     TAB_VARIABLES,
 } from './constants.js';
 import {
+    applyAcceptedChangesToSnapshot,
     collectDetailedChanges,
     renderChangesPanelHtml,
     revertChangeBatch,
-    revertSingleChange,
+    showChangeCompareEditModal,
 } from './changesPanel.js';
+import { clearCustomThemesCacheForTests } from './customThemes.js';
 import {
+    clearAllDashboardSlots,
+    deleteDashboardSlot,
     mountEmbeddedDashboard,
     renderDashboardHtml,
+    setDashboardColumnMode,
+    swapDashboardSlots,
     toggleEmbeddedDashboardCollapse,
 } from './dashboard.js';
 import {
@@ -79,6 +85,7 @@ import {
     computeOptionGridColumns,
     extractOptionItems,
     mountEmbeddedOptions,
+    syncViewportOptionsBounds,
     toggleEmbeddedOptionsCollapse,
 } from './optionsPanel.js';
 import {
@@ -86,6 +93,11 @@ import {
     renderVariablesPanelHtml,
 } from './variablesPanel.js';
 import {
+    getSillyTavernSettingsHandle,
+    syncLegacyLocalStorageToServer,
+} from './kvStore.js';
+import {
+    clearStorageCacheForTests,
     getActiveTabState,
     getConfig,
     getHiddenTables,
@@ -139,8 +151,7 @@ export function createVisualizerApp() {
         optionTables: [],
         diffMap: new Set(),
         changesList: [],
-        changesFilter: 'all',
-        changesFilterTable: '',
+        changesCollapsedTables: [],
         changesSearchTerm: '',
         favActiveTag: '',
         favSearchTerm: '',
@@ -175,6 +186,7 @@ export function createVisualizerApp() {
     let eventsBound = false;
     let suppressFloatingExpandClick = false;
     let resizeBoundWin = null;
+    let boundStEvents = null;
 
     const isSystemTab = key =>
         key === TAB_DASHBOARD || key === TAB_CHANGES || key === TAB_VARIABLES || key === TAB_FAVORITES;
@@ -223,7 +235,7 @@ export function createVisualizerApp() {
         state.rawData = null;
         state.diffMap.clear();
         state.changesList = [];
-        state.changesFilterTable = '';
+        state.changesCollapsedTables = [];
         state.changesSearchTerm = '';
         state.favSearchTerm = '';
         state.varSearchTerm = '';
@@ -398,6 +410,7 @@ export function createVisualizerApp() {
     const onViewportResize = rafThrottle(() => {
         if (state.disposed) return;
         syncViewportWrapperBounds();
+        syncViewportOptionsBounds();
     });
 
     const getAnchorContainer = config => {
@@ -469,8 +482,8 @@ export function createVisualizerApp() {
             }));
         } else if (activeTab === TAB_CHANGES) {
             $area.html(renderChangesPanelHtml(state.changesList, {
-                filterType: state.changesFilter,
-                filterTable: state.changesFilterTable,
+                layout: config.layout || 'horizontal',
+                collapsedTables: state.changesCollapsedTables,
                 searchTerm: state.changesSearchTerm,
             }));
         } else if (activeTab === TAB_VARIABLES) {
@@ -554,7 +567,8 @@ export function createVisualizerApp() {
                 });
             } else if (currentTabName === TAB_CHANGES) {
                 panelHtml = renderChangesPanelHtml(state.changesList, {
-                    filterType: state.changesFilter,
+                    layout: config.layout || 'horizontal',
+                    collapsedTables: state.changesCollapsedTables,
                     searchTerm: state.changesSearchTerm,
                 });
             } else if (currentTabName === TAB_VARIABLES) {
@@ -575,7 +589,7 @@ export function createVisualizerApp() {
 
             const orderControlsHtml = state.isEditingOrder
                 ? `<div class="acu-order-controls visible" id="acu-order-hint">
-                        <span style="color:var(--acu-accent); font-weight:700; font-size:12px;">依次点击两个按钮调整位置</span>
+                        <span style="color:var(--acu-accent); font-weight:700; font-size:12px;">按住按钮拖动调整位置（也可点击两个按钮交换）</span>
                         <div style="display:flex; gap:6px;">
                             <button type="button" id="acu-btn-cancel-mode" style="background:var(--acu-btn-bg); border:1px solid var(--acu-border); color:var(--acu-text-main);">取消</button>
                             <button type="button" id="acu-btn-save-mode" style="background:var(--acu-btn-active-bg); border:none; color:var(--acu-btn-active-text); font-weight:700;">保存排序</button>
@@ -639,7 +653,8 @@ export function createVisualizerApp() {
             $('.acu-wrapper').not(`.${ROOT_CLASS}`).remove();
 
             let $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
-            const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls}`.trim();
+            const hideHScrollCls = config.showHorizontalScrollbar === false ? 'acu-hide-horizontal-scrollbar' : '';
+            const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls} ${hideHScrollCls}`.trim();
             if ($wrapper.length) {
                 $wrapper
                     .attr('class', wrapperClassStr)
@@ -672,6 +687,8 @@ export function createVisualizerApp() {
             if (config.showOptionPanel && optionItems.length > 0) {
                 mountEmbeddedOptions(optionItems, themeClass, cssVarsInline, {
                     hidden: state.hideOptionsUntilUpdate,
+                    position: config.optionPanelPosition || 'message',
+                    isNavViewport: isViewportMode,
                 });
             } else {
                 $('.acu-embedded-options-container').remove();
@@ -741,8 +758,8 @@ export function createVisualizerApp() {
         } else if (tableName === TAB_CHANGES) {
             state.changesSearchTerm = '';
             $area.html(renderChangesPanelHtml(state.changesList, {
-                filterType: state.changesFilter,
-                filterTable: state.changesFilterTable,
+                layout: config.layout || 'horizontal',
+                collapsedTables: state.changesCollapsedTables,
                 searchTerm: state.changesSearchTerm,
             }));
         } else if (tableName === TAB_VARIABLES) {
@@ -1000,9 +1017,10 @@ export function createVisualizerApp() {
     const debouncedChangesSearchUpdate = debounce(() => {
         const $ = getJQ();
         if (!$ || getActiveTabState() !== TAB_CHANGES) return;
+        const cfg = getConfig();
         const fullHtml = renderChangesPanelHtml(state.changesList, {
-            filterType: state.changesFilter,
-            filterTable: state.changesFilterTable,
+            layout: cfg.layout || 'horizontal',
+            collapsedTables: state.changesCollapsedTables,
             searchTerm: state.changesSearchTerm,
         });
         const $temp = $('<div>').html(fullHtml);
@@ -1048,6 +1066,7 @@ export function createVisualizerApp() {
                 },
                 onResetOrder: () => renderInterface(false),
                 onClearCache: () => {
+                    clearCustomThemesCacheForTests();
                     clearIconPresetCacheForTests();
                     clearRegexPresetCacheForTests();
                     clearFavoritesCacheForTests();
@@ -1125,10 +1144,70 @@ export function createVisualizerApp() {
             closePanel();
         });
 
+        let suppressSortClickAfterDrag = false;
+
+        // 导航栏排序模式：支持按住按钮直接 2D 拖拽重排（桌面鼠标 + 手机触屏全兼容，轻点则仍走点选交换）
+        $body.on(`pointerdown${EVENT_NS}`, `${rootSel} .acu-nav-container.editing-order .acu-nav-btn, ${rootSel} .acu-nav-container.editing-order .acu-action-btn`, function (e) {
+            if (!state.isEditingOrder) return;
+            const pe = e.originalEvent || e;
+            if (!pe || (pe.pointerType === 'mouse' && pe.button !== 0)) return;
+            const $drag = $(this);
+            const dragEl = this;
+            const $parent = $drag.parent();
+            const itemSel = $drag.hasClass('acu-action-btn') ? '.acu-action-btn' : '.acu-nav-btn';
+            const startX = pe.clientX;
+            const startY = pe.clientY;
+            let dragging = false;
+            const ns = `${EVENT_NS}_navdrag_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+
+            const onMove = moveEv => {
+                const m = moveEv.originalEvent || moveEv;
+                if (!m || typeof m.clientX !== 'number' || typeof m.clientY !== 'number') return;
+                if (!dragging) {
+                    if (Math.hypot(m.clientX - startX, m.clientY - startY) < 6) return;
+                    dragging = true;
+                    if (state.sortSelectedEl) {
+                        $(state.sortSelectedEl).removeClass('acu-sort-selected');
+                        state.sortSelectedEl = null;
+                    }
+                    $drag.addClass('acu-sort-dragging');
+                }
+                moveEv.preventDefault();
+                const siblings = $parent.children(itemSel).toArray();
+                for (const sib of siblings) {
+                    if (sib === dragEl || typeof sib.getBoundingClientRect !== 'function') continue;
+                    const rect = sib.getBoundingClientRect();
+                    if (m.clientX >= rect.left && m.clientX <= rect.right && m.clientY >= rect.top && m.clientY <= rect.bottom) {
+                        const before = m.clientX < rect.left + rect.width / 2;
+                        if (before) {
+                            if (dragEl.nextElementSibling !== sib) $(sib).before($drag);
+                        } else if (sib.nextElementSibling !== dragEl) {
+                            $(sib).after($drag);
+                        }
+                        break;
+                    }
+                }
+            };
+
+            const onUp = () => {
+                $(doc).off(`pointermove${ns} pointerup${ns} pointercancel${ns}`);
+                $drag.removeClass('acu-sort-dragging');
+                if (dragging) {
+                    suppressSortClickAfterDrag = true;
+                    setTimeout(() => { suppressSortClickAfterDrag = false; }, 160);
+                }
+            };
+
+            $(doc)
+                .on(`pointermove${ns}`, onMove)
+                .on(`pointerup${ns} pointercancel${ns}`, onUp);
+        });
+
         // 导航标签点击（切换或排序）
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-nav-btn`, function (e) {
             e.stopPropagation();
             if (state.isEditingOrder) {
+                if (suppressSortClickAfterDrag) return;
                 handleSortClick($(this));
                 return;
             }
@@ -1205,6 +1284,7 @@ export function createVisualizerApp() {
             e.preventDefault();
             e.stopPropagation();
             if (state.isEditingOrder) {
+                if (suppressSortClickAfterDrag) return;
                 handleSortClick($(this));
                 return;
             }
@@ -1512,16 +1592,27 @@ export function createVisualizerApp() {
             renderActiveTablePanelOnly();
         });
 
-        // 更新审核面板交互
-        $body.on(`click${EVENT_NS}`, `${rootSel} [data-change-filter]`, function (e) {
+        // 更新审核面板交互（1:1 骰子前端完整审核：分组折叠、单条接受/拒绝/对比编辑、批量接受/拒绝）
+        const resolveChangeTargets = rawIds => {
+            const ids = String(rawIds || '').split('||').filter(Boolean);
+            return ids.map(id => state.changesList.find(c => c.id === id)).filter(Boolean);
+        };
+        $body.on(`click${EVENT_NS}`, `${rootSel} [data-group-toggle]`, function (e) {
             e.stopPropagation();
-            state.changesFilter = String($(this).attr('data-change-filter') || 'all');
-            renderActiveTablePanelOnly();
-        });
-        $body.on(`click${EVENT_NS}`, `${rootSel} [data-change-table]`, function (e) {
-            e.stopPropagation();
-            state.changesFilterTable = String($(this).attr('data-change-table') || '');
-            renderActiveTablePanelOnly();
+            const tName = String($(this).attr('data-group-toggle') || '');
+            if (!tName) return;
+            if (state.changesCollapsedTables.includes(tName)) {
+                state.changesCollapsedTables = state.changesCollapsedTables.filter(n => n !== tName);
+            } else {
+                state.changesCollapsedTables.push(tName);
+            }
+            const $grp = $(this).closest('.acu-changes-group');
+            const isNowCollapsed = state.changesCollapsedTables.includes(tName);
+            $grp.toggleClass('collapsed', isNowCollapsed);
+            $grp.find('.acu-changes-group-body').prop('hidden', isNowCollapsed);
+            $grp.find('.acu-collapse-icon')
+                .toggleClass('fa-chevron-right', isNowCollapsed)
+                .toggleClass('fa-chevron-down', !isNowCollapsed);
         });
         $body.on(`input${EVENT_NS}`, `${rootSel} #acu-changes-search-input`, function () {
             state.changesSearchTerm = String($(this).val() || '');
@@ -1532,46 +1623,89 @@ export function createVisualizerApp() {
             saveContextSnapshot(state.contextKey, state.rawData);
             state.diffMap.clear();
             state.changesList = [];
-            state.changesFilterTable = '';
-            showToast('success', '已确认全部变更');
-            pushDebugLog('info', '已在审核面板确认全部变更');
+            showToast('success', '已接受全部变更');
+            pushDebugLog('info', '已在审核面板接受全部变更');
             renderInterface(false);
         });
-        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-revert-btn`, async function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-reject-all-changes`, async function (e) {
             e.stopPropagation();
-            const changeId = String($(this).attr('data-change-id') || '');
-            const target = state.changesList.find(c => c.id === changeId);
-            if (!target) return;
+            if (!state.changesList.length) return;
             const api = getDB();
-            const res = await runWithWriteGuard(() => revertSingleChange(api, target, state.tablesByKey));
+            const res = await runWithWriteGuard(() => revertChangeBatch(api, state.changesList, state.tablesByKey));
             if (!res.ok) {
-                showToast('error', res.message || '还原失败');
-                pushDebugLog('error', `还原变更失败 (${target.tableName})`, res.message || '');
+                showToast('error', res.message || '拒绝全部变更失败');
                 return;
             }
-            showToast('success', `已还原「${target.tableName} · ${target.header || target.title}」`);
-            pushDebugLog('info', `已还原变更：${target.tableName} · ${target.title}`);
+            const skipNote = res.skipped > 0 ? `（跳过 ${res.skipped} 处已锁定）` : '';
+            showToast('success', `已还原 ${res.reverted} 处变更${skipNote}`);
+            pushDebugLog('info', `已拒绝全部变更：还原 ${res.reverted} 处`);
             state.rawData = null;
             renderInterface(true);
         });
-        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-revert-group-btn`, async function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-accept`, function (e) {
             e.stopPropagation();
-            const rawIds = String($(this).attr('data-change-ids') || '');
-            const ids = rawIds.split('||').filter(Boolean);
-            const targets = ids.map(id => state.changesList.find(c => c.id === id)).filter(Boolean);
+            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
+            if (targets.length === 0) return;
+            const prevSnap = loadContextSnapshot(state.contextKey);
+            if (!prevSnap || !state.rawData) {
+                saveContextSnapshot(state.contextKey, state.rawData);
+                renderInterface(false);
+                return;
+            }
+            const nextSnap = applyAcceptedChangesToSnapshot(prevSnap, state.rawData, targets);
+            saveContextSnapshot(state.contextKey, nextSnap);
+            state.diffMap = computeDiffMap(nextSnap, state.rawData);
+            state.changesList = collectDetailedChanges(nextSnap, state.rawData);
+            showToast('success', `已接受 ${targets.length} 处变更`);
+            renderInterface(false);
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-reject, ${rootSel} .acu-action-restore`, async function (e) {
+            e.stopPropagation();
+            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
             if (targets.length === 0) return;
             const api = getDB();
             const res = await runWithWriteGuard(() => revertChangeBatch(api, targets, state.tablesByKey));
             if (!res.ok) {
-                showToast('error', res.message || '整行还原失败');
-                pushDebugLog('error', `整行还原失败 (${targets[0].tableName})`, res.message || '');
+                showToast('error', res.message || '还原失败');
+                pushDebugLog('error', `还原变更失败 (${targets[0].tableName})`, res.message || '');
                 return;
             }
             const skipNote = res.skipped > 0 ? `（跳过 ${res.skipped} 处已锁定）` : '';
-            showToast('success', `已整行还原 ${res.reverted} 处字段${skipNote}`);
-            pushDebugLog('info', `整行还原：${targets[0].tableName} · ${targets[0].title} (${res.reverted})`);
+            showToast('success', `已还原「${targets[0].tableName}」${res.reverted} 处变更${skipNote}`);
+            pushDebugLog('info', `已还原变更：${targets[0].tableName} (${res.reverted})`);
             state.rawData = null;
             renderInterface(true);
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-edit`, function (e) {
+            e.stopPropagation();
+            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
+            if (targets.length === 0) return;
+            const table = state.tablesByKey[targets[0].sheetKey] || state.tablesByName[targets[0].tableName] || null;
+            showChangeCompareEditModal(targets, {
+                table,
+                api: getDB(),
+                onSaved: () => {
+                    state.rawData = null;
+                    renderInterface(true);
+                },
+            });
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-item`, function (e) {
+            if ($(e.target).closest('button').length) return;
+            e.stopPropagation();
+            const kind = String($(this).attr('data-change-kind') || '');
+            if (kind === 'row_deleted') return;
+            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
+            if (targets.length === 0) return;
+            const table = state.tablesByKey[targets[0].sheetKey] || state.tablesByName[targets[0].tableName] || null;
+            showChangeCompareEditModal(targets, {
+                table,
+                api: getDB(),
+                onSaved: () => {
+                    state.rawData = null;
+                    renderInterface(true);
+                },
+            });
         });
 
         // 变量面板交互
@@ -1755,6 +1889,60 @@ export function createVisualizerApp() {
             showToast('info', '已恢复仪表盘自动布局');
             renderInterface(false);
         });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} #acu-btn-dash-clear-all`, function (e) {
+            e.stopPropagation();
+            clearAllDashboardSlots();
+            state.dashActiveTabs = {};
+            showToast('info', '已清空全部仪表盘槽位');
+            renderInterface(false);
+        });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-col-btn[data-dash-cols]`, function (e) {
+            e.stopPropagation();
+            const cols = Number($(this).attr('data-dash-cols')) || 0;
+            setDashboardColumnMode(cols);
+            renderInterface(false);
+        });
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-slot-delete-mini`, function (e) {
+            e.stopPropagation();
+            const slotId = String($(this).attr('data-slot') || '');
+            if (!slotId) return;
+            deleteDashboardSlot(slotId, state.regularTables, state.regularOrderedNames, getConfig());
+            showToast('info', '已移除该槽位');
+            renderInterface(false);
+        });
+        let dashDragFromSlot = '';
+        $body.on(`dragstart${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function (e) {
+            if (!state.isDashEditing) return;
+            dashDragFromSlot = String($(this).attr('data-dash-slot') || '');
+            try {
+                e.originalEvent?.dataTransfer?.setData('text/plain', dashDragFromSlot);
+            } catch { /* ignore */ }
+        });
+        $body.on(`dragover${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function (e) {
+            if (!state.isDashEditing || !dashDragFromSlot) return;
+            e.preventDefault();
+            $(this).addClass('is-drop-target');
+        });
+        $body.on(`dragleave${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function () {
+            $(this).removeClass('is-drop-target');
+        });
+        $body.on(`drop${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function (e) {
+            if (!state.isDashEditing || !dashDragFromSlot) return;
+            e.preventDefault();
+            $(this).removeClass('is-drop-target');
+            const toSlot = String($(this).attr('data-dash-slot') || '');
+            const fromSlot = dashDragFromSlot;
+            dashDragFromSlot = '';
+            if (toSlot && fromSlot && toSlot !== fromSlot) {
+                swapDashboardSlots(fromSlot, toSlot, state.regularTables, state.regularOrderedNames, getConfig());
+                showToast('success', '已互换槽位顺序');
+                renderInterface(false);
+            }
+        });
+        $body.on(`dragend${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-tab-item[data-dash-slot]`, function () {
+            dashDragFromSlot = '';
+            $(`.${ROOT_CLASS} .acu-dash-tab-item.is-drop-target`).removeClass('is-drop-target');
+        });
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-slot-setting-btn`, function (e) {
             e.stopPropagation();
             const slotId = $(this).attr('data-slot');
@@ -1867,7 +2055,11 @@ export function createVisualizerApp() {
             mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, { isEditing: state.isDashEditing });
         }
         if (config.showOptionPanel && optionItems.length > 0 && !state.hideOptionsUntilUpdate) {
-            mountEmbeddedOptions(optionItems, themeClass, cssVarsInline, { hidden: false });
+            mountEmbeddedOptions(optionItems, themeClass, cssVarsInline, {
+                hidden: false,
+                position: config.optionPanelPosition || 'message',
+                isNavViewport: !isFloatingCollapseActive(config) && config.frontendPosition === 'viewport',
+            });
         }
     });
 
@@ -1952,6 +2144,17 @@ export function createVisualizerApp() {
             chatObserver = null;
         }
 
+        if (boundStEvents && boundStEvents.eventSource && typeof boundStEvents.eventSource.removeListener === 'function') {
+            try {
+                for (const evName of boundStEvents.events) {
+                    boundStEvents.eventSource.removeListener(evName, boundStEvents.handler);
+                }
+            } catch {
+                // ignore
+            }
+            boundStEvents = null;
+        }
+
         if (boundApi) {
             try {
                 if (typeof boundApi.unregisterTableUpdateCallback === 'function') {
@@ -1997,8 +2200,39 @@ export function createVisualizerApp() {
             hostWin[INSTANCE_KEY] = { mount, dispose, renderInterface, state };
         }
 
+        syncLegacyLocalStorageToServer();
         installMainStyles();
         applyConfigStyles(getConfig());
+
+        // 监听酒馆服务端设置就绪/同步事件，确保跨端加载 settings.json 后立即热刷新前端配置
+        const stHandle = getSillyTavernSettingsHandle();
+        if (stHandle && stHandle.eventSource && typeof stHandle.eventSource.on === 'function') {
+            const evTypes = stHandle.eventTypes || {};
+            const targetEvents = [evTypes.APP_READY, evTypes.SETTINGS_UPDATED].filter(Boolean);
+            if (targetEvents.length > 0) {
+                const onStSettingsSynced = () => {
+                    if (state.disposed) return;
+                    clearStorageCacheForTests();
+                    clearCustomThemesCacheForTests();
+                    clearIconPresetCacheForTests();
+                    clearRegexPresetCacheForTests();
+                    clearFavoritesCacheForTests();
+                    syncLegacyLocalStorageToServer();
+                    const syncedCfg = getConfig();
+                    applyConfigStyles(syncedCfg);
+                    injectDatabaseStyles(syncedCfg);
+                    if (state.initialized) renderInterface(false);
+                };
+                try {
+                    for (const evName of targetEvents) {
+                        stHandle.eventSource.on(evName, onStSettingsSynced);
+                    }
+                    boundStEvents = { eventSource: stHandle.eventSource, events: targetEvents, handler: onStSettingsSynced };
+                } catch {
+                    // ignore
+                }
+            }
+        }
 
         const waitForReady = () => {
             if (state.disposed) return;

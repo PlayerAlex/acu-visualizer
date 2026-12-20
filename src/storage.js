@@ -7,33 +7,23 @@
 import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } from './constants.js';
 import { isValidThemeId } from './customThemes.js';
 import { getHostWindow } from './host.js';
+import {
+    kvClearAllFrontendKeys,
+    kvGetItem,
+    kvRemoveItem,
+    kvSetItem,
+    resetKvStoreForTests,
+} from './kvStore.js';
 import { deepClone } from './utils.js';
 
 const memCache = new Map();
 const snapshotByContext = new Map();
 const MAX_SNAPSHOT_CONTEXTS = 8;
 
-function getStorageBackend() {
-    try {
-        const hostWin = getHostWindow();
-        if (hostWin && hostWin.localStorage) return hostWin.localStorage;
-    } catch {
-        // ignore
-    }
-    try {
-        if (typeof localStorage !== 'undefined') return localStorage;
-    } catch {
-        // ignore
-    }
-    return null;
-}
-
 function readRaw(key) {
     if (memCache.has(key)) return memCache.get(key);
-    const store = getStorageBackend();
-    if (!store) return undefined;
     try {
-        const raw = store.getItem(key);
+        const raw = kvGetItem(key);
         memCache.set(key, raw);
         return raw;
     } catch {
@@ -43,16 +33,14 @@ function readRaw(key) {
 
 function writeRaw(key, rawValue) {
     memCache.set(key, rawValue);
-    const store = getStorageBackend();
-    if (!store) return;
     try {
         if (rawValue === null || rawValue === undefined) {
-            store.removeItem(key);
+            kvRemoveItem(key);
         } else {
-            store.setItem(key, String(rawValue));
+            kvSetItem(key, String(rawValue));
         }
     } catch (err) {
-        console.warn(`[ACU-FE] localStorage 写入失败 (${key}):`, err);
+        console.warn(`[ACU-FE] 配置写入失败 (${key}):`, err);
     }
 }
 
@@ -78,6 +66,7 @@ function writeJson(key, value) {
 export function clearStorageCacheForTests() {
     memCache.clear();
     snapshotByContext.clear();
+    resetKvStoreForTests();
 }
 
 export function getConfig() {
@@ -139,6 +128,14 @@ export function getConfig() {
     }
     if (typeof merged.syncDbPopup !== 'boolean') {
         merged.syncDbPopup = true;
+    }
+    if (!['bottom', 'message', 'viewport'].includes(merged.optionPanelPosition)) {
+        merged.optionPanelPosition = DEFAULT_CONFIG.optionPanelPosition;
+    }
+    const rawNavFs = Number(merged.navFontSize);
+    merged.navFontSize = Number.isFinite(rawNavFs) ? Math.max(10, Math.min(20, Math.round(rawNavFs))) : DEFAULT_CONFIG.navFontSize;
+    if (typeof merged.showHorizontalScrollbar !== 'boolean') {
+        merged.showHorizontalScrollbar = true;
     }
     return merged;
 }
@@ -298,25 +295,11 @@ export function saveContextSnapshot(contextKey, rawTableData) {
 }
 
 /**
- * 清空本可视化前端的全部本地缓存（仅清理 STORAGE_KEYS 及内存快照，绝不触碰酒馆或数据库数据）
+ * 清空本可视化前端的全部缓存（同步清理酒馆服务端配置与本机缓存，绝不触碰酒馆或数据库数据）
  */
 export function clearLocalFrontendCache() {
-    const store = getStorageBackend();
-    const keys = Object.values(STORAGE_KEYS);
-    let removedKeys = 0;
-    if (store) {
-        for (const key of keys) {
-            try {
-                if (store.getItem(key) !== null) {
-                    store.removeItem(key);
-                    removedKeys++;
-                }
-            } catch {
-                // ignore
-            }
-        }
-    }
+    const res = kvClearAllFrontendKeys();
     memCache.clear();
     snapshotByContext.clear();
-    return { removedKeys };
+    return res;
 }

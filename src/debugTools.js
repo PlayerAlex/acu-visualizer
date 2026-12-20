@@ -8,6 +8,7 @@ import { ROOT_CLASS, SCRIPT_VERSION } from './constants.js';
 import { getAllFavorites } from './favorites.js';
 import { getDB, getDBv2, getHistoryContextKey, getHostWindow, getJQ, showToast } from './host.js';
 import { getAllIconPresets } from './iconPresets.js';
+import { getStorageModeLabel } from './kvStore.js';
 import { getConfig } from './storage.js';
 import { buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
 import { getActiveRegexPreset, isRegexAutoApplyEnabled } from './tableRegex.js';
@@ -61,6 +62,7 @@ export function collectRuntimeDiagnostics(tablesByName = null) {
         totalRows,
         theme: config.theme,
         dbTheme: config.dbTheme,
+        storageMode: getStorageModeLabel(),
         favoritesCount: getAllFavorites().length,
         iconPresetsCount: getAllIconPresets().length,
         activeRegexPreset: activeRegex?.name || '无',
@@ -87,6 +89,7 @@ export function showDebugConsoleModal(tablesByName = null) {
                 <div class="acu-debug-diag-chip"><span>浮动气泡 API</span><strong>${d.hasNoticeBubble ? '支持' : '无'}</strong></div>
                 <div class="acu-debug-diag-chip"><span>当前数据</span><strong>${d.tableCount} 表 / ${d.totalRows} 行</strong></div>
                 <div class="acu-debug-diag-chip"><span>主题 / 数据库</span><strong>${escapeHtml(d.theme)} / ${escapeHtml(d.dbTheme)}</strong></div>
+                <div class="acu-debug-diag-chip"><span>配置存放</span><strong title="${escapeAttr(d.storageMode)}">${escapeHtml(d.storageMode)}</strong></div>
                 <div class="acu-debug-diag-chip"><span>收藏 / 图标</span><strong>${d.favoritesCount} / ${d.iconPresetsCount}</strong></div>
                 <div class="acu-debug-diag-chip"><span>正则预设</span><strong>${escapeHtml(d.activeRegexPreset)} (${d.regexAutoApply ? '自动' : '手动'})</strong></div>
                 <div class="acu-debug-diag-chip"><span>上下文键</span><strong title="${escapeAttr(d.contextKey)}">${escapeHtml(d.contextKey.slice(0, 26))}</strong></div>

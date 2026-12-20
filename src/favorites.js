@@ -7,26 +7,11 @@
 
 import { STORAGE_KEYS, TAB_FAVORITES } from './constants.js';
 import { formatCardTitleDisplay, renderDiceCellContent } from './diceCompat.js';
-import { getHostWindow } from './host.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
+import { kvGetItem, kvSetItem } from './kvStore.js';
 import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
 
 let favStoreCache = null;
-
-function getStorageBackend() {
-    try {
-        const win = getHostWindow();
-        if (win && win.localStorage) return win.localStorage;
-    } catch {
-        // ignore
-    }
-    try {
-        if (typeof localStorage !== 'undefined') return localStorage;
-    } catch {
-        // ignore
-    }
-    return null;
-}
 
 export function buildFavoriteKey(tableName, rowId) {
     return `${String(tableName || '').trim()}::${String(rowId ?? '').trim()}`;
@@ -34,15 +19,12 @@ export function buildFavoriteKey(tableName, rowId) {
 
 function readFavStore() {
     if (favStoreCache) return favStoreCache;
-    const store = getStorageBackend();
     let parsed = null;
-    if (store) {
-        try {
-            const raw = store.getItem(STORAGE_KEYS.FAVORITES);
-            if (raw) parsed = JSON.parse(raw);
-        } catch {
-            parsed = null;
-        }
+    try {
+        const raw = kvGetItem(STORAGE_KEYS.FAVORITES);
+        if (raw) parsed = JSON.parse(raw);
+    } catch {
+        parsed = null;
     }
     const items = Array.isArray(parsed?.items)
         ? parsed.items
@@ -70,10 +52,8 @@ function readFavStore() {
 
 function writeFavStore(next) {
     favStoreCache = next;
-    const store = getStorageBackend();
-    if (!store) return;
     try {
-        store.setItem(STORAGE_KEYS.FAVORITES, JSON.stringify(next));
+        kvSetItem(STORAGE_KEYS.FAVORITES, JSON.stringify(next));
     } catch (err) {
         console.warn('[ACU-FE] 保存收藏夹失败:', err);
     }

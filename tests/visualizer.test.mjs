@@ -31,10 +31,20 @@ import {
     buildNoticeBubbleAppearance,
     discoverNoticeBubbleDotSelectors,
     discoverNoticeBubbleWhiteBevelSelectors,
+    getNavigationFontMetrics,
     resolveEffectiveDbThemeId,
     softenBubbleAccentColor,
     syncDatabaseNoticeBubble,
 } from '../src/styles.js';
+import {
+    EXTENSION_SETTINGS_NAMESPACE,
+    getStorageModeLabel,
+    isServerSettingsAvailable,
+    kvGetItem,
+    kvSetItem,
+    resetKvStoreForTests,
+    syncLegacyLocalStorageToServer,
+} from '../src/kvStore.js';
 import {
     buildCustomThemesCss,
     clearCustomThemesCacheForTests,
@@ -82,6 +92,7 @@ import {
     toggleFavoriteRow,
 } from '../src/favorites.js';
 import {
+    applyAcceptedChangesToSnapshot,
     collectDetailedChanges,
     renderChangesPanelHtml,
     revertChangeBatch,
@@ -106,6 +117,7 @@ import {
     saveCurrentAsProfile,
 } from '../src/configBackup.js';
 import {
+    buildScopedSpecCustomCss,
     createDefaultSpecializationsClone,
     deleteCustomSpecialization,
     exportSpecializationsData,
@@ -113,6 +125,7 @@ import {
     isTableOptionSpecialized,
     matchSpecializationByKeywords,
     parseKeywordInput,
+    renderSpecializationPreviewHtml,
     renderSpecializedRowsHtml,
     resolveTableSpecialization,
     upsertSpecializationConfig,
@@ -129,10 +142,17 @@ import {
     renderDiceCellContent,
 } from '../src/diceCompat.js';
 import { renderTablePanelHtml } from '../src/tableView.js';
-import { renderDashboardHtml } from '../src/dashboard.js';
+import {
+    clearAllDashboardSlots,
+    deleteDashboardSlot,
+    renderDashboardHtml,
+    resolveEffectiveDashSlots,
+    setDashboardColumnMode,
+    swapDashboardSlots,
+} from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
 import { showCellContextMenu, showSettingsModal } from '../src/modals.js';
-import { clearLocalFrontendCache, clearStorageCacheForTests, getConfig } from '../src/storage.js';
+import { clearLocalFrontendCache, clearStorageCacheForTests, getConfig, getDashConfig } from '../src/storage.js';
 import { resetHostCacheForTests } from '../src/host.js';
 import {
     ACTION_BUTTON_DEFS,
@@ -973,6 +993,9 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
 });
 
 test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、跟随酒馆与 #acu-app-v2 / noticeBubble 弹窗夺舍', () => {
+    assert.equal(THEMES[0].id, 'native', '「跟随酒馆」应排在主题下拉列表最上方');
+    assert.ok(THEMES.some(t => t.id === 'night-sky' && t.name === '夜幕深空'), '应还原原 V13.50 经典深空紫配色为“夜幕深空”');
+    assert.equal(THEME_VARS['night-sky'].uiColor, '#6a5acd', '夜幕深空应保留原 V13.50 的 #6a5acd 主色调');
     assert.ok(THEMES.some(t => t.id === 'default-dark' && t.name === '玄墨深色'), '应内置数据库官方深色配色“玄墨深色”');
     assert.ok(THEMES.some(t => t.id === 'default-light' && t.name === '素笺浅色'), '应内置数据库官方浅色配色“素笺浅色”');
     assert.equal(THEME_VARS['default-dark'].v2Bg0, '#1F2428');
@@ -1029,7 +1052,9 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
         assert.equal(syncDatabaseNoticeBubble({ theme: 'default-dark', dbTheme: 'sync', syncDbPopup: true, fontFamily: 'default' }), true);
         assert.equal(bubbleUpdates.length, 1);
         const darkColors = bubbleUpdates[0].colors;
-        assert.equal(darkColors.background, '#24292E');
+        assert.equal(darkColors.background, '#2e3337', '深色气泡应采用比底层面板略微抬升的纯哑光表面色');
+        assert.equal(bubbleUpdates[0].borderRadius, 10, '圆角应与当前主题风格匹配');
+        assert.ok(dbCss.includes('background-image: none !important'), '应剥离数据库气泡浅色顶部白雾渐变层');
         assert.notEqual(darkColors.info.toLowerCase(), '#7fd6ca', '气泡强调色应自动去荧光柔化，避免刺眼荧光青');
         assert.equal(/^#[0-9a-f]{6}$/i.test(darkColors.info), true, '柔化后的气泡强调色应为合法十六进制色值');
         assert.notEqual(softenBubbleAccentColor('#00f3ff', true).toLowerCase(), '#00f3ff');
@@ -1418,8 +1443,8 @@ test('端到端打包产物: IIFE 语法合法、可干净挂载、支持设置/
     assert.ok(createdStyles.size >= 2, '应注入主样式与动态字体样式');
 
     // 验证通过动作按钮委托点击“设置”与“手动更新”
-    const actionHandler = delegatedHandlers.find(h => h.sel.includes('.acu-action-btn'));
-    assert.ok(actionHandler, '必须注册 .acu-action-btn 事件委托');
+    const actionHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-action-btn'));
+    assert.ok(actionHandler, '必须注册 .acu-action-btn click 事件委托');
 
     await actionHandler.fn.call(
         { id: 'acu-fe-btn-settings', dataAction: 'acu-btn-settings' },
@@ -1883,7 +1908,7 @@ test('V14.80 新增能力: 自定义背景主题、自定义表格特化、按�
         const reimportedSpecs = importSpecializationsData(DEFAULT_CONFIG, exportedSpecs);
         assert.equal(reimportedSpecs.customCount, 2);
 
-        // 3. 更新审核按行聚合与整行还原
+        // 3. 更新审核 1:1 复刻骰子前端（按表分组折叠 + 同行多字段汇总 + 水平/纵向自动适配 + 单条接受写入快照）
         const prevOpt = {
             sheet_opt: { name: '选项表', content: [['row_id', '选项一', '选项二'], ['1', '旧选项A', '旧选项B']] },
             sheet_inv: { name: '物品表', content: [['row_id', '名称', '状态'], ['1', '钥匙', '旧状态']] },
@@ -1894,9 +1919,17 @@ test('V14.80 新增能力: 自定义背景主题、自定义表格特化、按�
         };
         const multiChanges = collectDetailedChanges(prevOpt, currOpt);
         assert.equal(multiChanges.length, 3);
-        const groupedHtml = renderChangesPanelHtml(multiChanges);
-        assert.ok(groupedHtml.includes('2 处字段') && groupedHtml.includes('整行还原'), '同行多处修改应聚合成单张卡片并提供整行还原');
-        assert.ok(groupedHtml.includes('acu-panel-scroll-y') && groupedHtml.includes('data-change-table="选项表"'), '更新审核应支持纵向滚轮与按表筛选');
+        const groupedHorizHtml = renderChangesPanelHtml(multiChanges, { layout: 'horizontal' });
+        assert.ok(groupedHorizHtml.includes('acu-changes-horizontal') && groupedHorizHtml.includes('acu-changes-group') && groupedHorizHtml.includes('data-group-toggle="选项表"'), '水平布局下应按表分组横向卡片展示');
+        assert.ok(groupedHorizHtml.includes('选项一、选项二') && groupedHorizHtml.includes('acu-badge-modified'), '同行多字段修改应汇总为紧凑单条');
+        const groupedVertHtml = renderChangesPanelHtml(multiChanges, { layout: 'vertical' });
+        assert.ok(groupedVertHtml.includes('acu-panel-scroll-y'), '纵向布局下应支持垂直滚动');
+
+        // 验证单条接受将变更写入快照，后续不再重复检出
+        const acceptedSnap = applyAcceptedChangesToSnapshot(prevOpt, currOpt, multiChanges.filter(c => c.tableName === '选项表'));
+        const remainingChanges = collectDetailedChanges(acceptedSnap, currOpt);
+        assert.equal(remainingChanges.length, 1, '已接受的选项表变更不应再重复出现在待审列表');
+        assert.equal(remainingChanges[0].tableName, '物品表');
 
         const batchCalls = [];
         const { tablesByKey: optTablesByKey } = processJsonData(currOpt);
@@ -1912,5 +1945,202 @@ test('V14.80 新增能力: 自定义背景主题、自定义表格特化、按�
         resetHostCacheForTests();
         clearStorageCacheForTests();
         clearCustomThemesCacheForTests();
+    }
+});
+
+test('V14.81 新增能力: 选项面板位置、仪表盘删除槽位/清空/拖拽互换、可视化特化自由样式与安全CSS、手机3x2设置导航', () => {
+    const map = new Map();
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: { head: null, body: null, querySelector: () => null },
+        localStorage: {
+            getItem: k => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: k => map.delete(k),
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+
+    try {
+        // 1. 选项面板位置配置校验（bottom / message / viewport）
+        assert.equal(DEFAULT_CONFIG.optionPanelPosition, 'message');
+        map.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ optionPanelPosition: 'viewport' }));
+        clearStorageCacheForTests();
+        assert.equal(getConfig().optionPanelPosition, 'viewport');
+        map.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ optionPanelPosition: 'invalid_pos' }));
+        clearStorageCacheForTests();
+        assert.equal(getConfig().optionPanelPosition, 'message');
+
+        // 2. 仪表盘直接删除槽位、清空全部（_customMode 不回弹自动填满）、互换槽位与列数模式
+        const sampleTables = {
+            '全局数据表': { key: 's1', name: '全局数据表', headers: ['row_id', '时间'], visibleColIndices: [1], rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '清晨'] }], locks: { rows: new Set(), cols: new Set(), cells: new Set() } },
+            '物品表': { key: 's2', name: '物品表', headers: ['row_id', '名称'], visibleColIndices: [1], rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '钥匙'] }], locks: { rows: new Set(), cols: new Set(), cells: new Set() } },
+        };
+        const orderedNames = ['全局数据表', '物品表'];
+
+        // 自动模式下删除 slot_1_1 会保留其余有效自动槽位且开启 _customMode
+        assert.equal(deleteDashboardSlot('slot_1_1', sampleTables, orderedNames, DEFAULT_CONFIG), true);
+        const afterDel = getDashConfig();
+        assert.equal(afterDel._customMode, true);
+        assert.equal(Boolean(afterDel.slot_1_1), false);
+        assert.equal(afterDel.slot_3_1.tableName, '物品表');
+
+        // 互换槽位
+        assert.equal(swapDashboardSlots('slot_3_1', 'slot_1_1', sampleTables, orderedNames, DEFAULT_CONFIG), true);
+        const afterSwap = getDashConfig();
+        assert.equal(afterSwap.slot_1_1.tableName, '物品表');
+        assert.equal(Boolean(afterSwap.slot_3_1), false);
+
+        // 列数模式
+        setDashboardColumnMode(2);
+        const editHtml = renderDashboardHtml(sampleTables, {
+            isEmbedded: false,
+            orderedNames,
+            config: DEFAULT_CONFIG,
+            isEditing: true,
+        });
+        assert.ok(editHtml.includes('acu-slot-delete-mini'), '仪表盘编辑态必须提供直接删除槽位按钮');
+        assert.ok(editHtml.includes('acu-dash-edit-banner') && editHtml.includes('acu-btn-dash-clear-all'), '编辑态应提供清空全部与列数切换工具条');
+        assert.ok(editHtml.includes('acu-dash-grid-flat') && editHtml.includes('repeat(2, minmax(0, 1fr))'), '选择 2 列模式应采用扁平 2 列网格');
+
+        // 清空全部后不回弹自动填充
+        clearAllDashboardSlots();
+        const { slots: resolvedSlots, isAutoGenerated } = resolveEffectiveDashSlots(sampleTables, orderedNames, DEFAULT_CONFIG);
+        assert.equal(isAutoGenerated, false);
+        assert.equal(Object.values(resolvedSlots).filter(s => !s.isEmpty).length, 0, '清空全部槽位后应保持空白而非自动回填');
+
+        // 3. 可视化表格特化升级：自由样式 + 进度条识别 + 高亮列 + 安全隔离 CSS + 实时预览渲染器
+        const richSpecRes = upsertSpecializationConfig(DEFAULT_CONFIG, {
+            name: '角色属性板',
+            icon: 'fa-chart-simple',
+            keywords: '属性, 角色',
+            baseLayout: 'card',
+            enabled: true,
+            mapping: {
+                titleCols: '名称',
+                badgeCols: '类型',
+                progressCols: '好感度, 体力',
+                highlightCols: '特长',
+                headerStyle: 'icon',
+            },
+            style: {
+                arrangement: 'grid',
+                accentColor: '#58b89b',
+                cardWidth: 300,
+                radius: 'lg',
+                density: 'compact',
+                headerAccent: 'top-bar',
+                bodyLayout: 'chips',
+                showLabels: false,
+                customCss: '.acu-data-card { letter-spacing: 0.5px; } @import url("https://evil.test/x.css");',
+            },
+        });
+        assert.equal(richSpecRes.ok, true);
+        const cfgRich = { ...DEFAULT_CONFIG, specializations: richSpecRes.specializations };
+        const statTable = {
+            key: 's_stat',
+            name: '角色属性表',
+            headers: ['row_id', '名称', '类型', '好感度', '体力', '特长'],
+            visibleColIndices: [1, 2, 3, 4, 5],
+            rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '林雾', '同伴', '78/100', '85%', '剑术'] }],
+            locks: { rows: new Set(), cols: new Set(), cells: new Set() },
+        };
+        const richHtml = renderSpecializedRowsHtml(
+            richSpecRes.id,
+            statTable,
+            [{ row: statTable.rows[0], hasChange: false }],
+            { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {} },
+            cfgRich
+        );
+        assert.ok(richHtml.includes('acu-spec-arrange-grid') && richHtml.includes('acu-spec-density-compact') && richHtml.includes('acu-spec-hdr-top-bar'));
+        assert.ok(richHtml.includes('view-chips') && richHtml.includes('acu-spec-progress-fill') && richHtml.includes('width:78%') && richHtml.includes('width:85%'));
+        assert.ok(richHtml.includes('acu-spec-field-emphasis') && richHtml.includes('--acu-accent:#58b89b'));
+
+        const scopedCss = buildScopedSpecCustomCss(richSpecRes.id, '.acu-data-card { border-width: 2px; } @import url(https://evil.test); a { background: url(javascript:alert(1)); }');
+        assert.ok(scopedCss.includes(`.acu-spec-scope-${richSpecRes.id} .acu-data-card`));
+        assert.equal(/@import|javascript:|url\(/i.test(scopedCss), false, '自定义 CSS 必须彻底过滤 @import/url()/javascript:');
+
+        const previewHtml = renderSpecializationPreviewHtml({
+            id: richSpecRes.id,
+            name: '角色属性板',
+            baseLayout: 'card',
+            mapping: { progressCols: '进度' },
+            style: { arrangement: 'grid', radius: 'lg' },
+        }, null, DEFAULT_CONFIG);
+        assert.ok(previewHtml.includes('江心洲渡口') && previewHtml.includes('width:78%'), '实时预览器在无真表时应自动降级到示例表并渲染进度条');
+
+        // 4. 窄屏设置分类栏 3x2 网格（无需横向滑动即可完整点选 6 个分类） + 骰子前端导航兼容严格限定仅电脑端 + 导航栏字号与横向滚动条
+        const mainCss = buildMainStylesText();
+        assert.ok(mainCss.includes('grid-template-columns: repeat(3, minmax(0, 1fr)) !important;'), '窄屏设置顶栏应采用 3x2 网格确保所有 6 个分类可见可点');
+        assert.ok(mainCss.includes('@media (min-width: 769px)') && mainCss.includes('acu-hide-horizontal-scrollbar'), '兼容骰子前端导航应仅在电脑端 (>=769px) 生效，并支持隐藏横向滚动条');
+        const desktopOnlyIdx = mainCss.indexOf('@media (min-width: 769px)');
+        const bottomRightIdx = mainCss.indexOf('.acu-nav-container.acu-actions-bottom-right:not(.collapsed)');
+        assert.ok(desktopOnlyIdx > 0 && bottomRightIdx > desktopOnlyIdx, '兼容骰子前端导航 CSS 必须位于 @media (min-width: 769px) 电脑端媒体查询内');
+
+        const navMetrics = getNavigationFontMetrics(16);
+        assert.equal(navMetrics.fontSize, 16);
+        assert.equal(navMetrics.buttonSize, 39);
+        const cssVars = buildCssVarsObject({ ...DEFAULT_CONFIG, navFontSize: 16, gridColumns: 3 });
+        assert.equal(cssVars['--acu-nav-font-size'], '16px');
+        assert.equal(cssVars['--acu-nav-button-size'], '39px');
+        assert.equal(cssVars['--acu-mobile-nav-cols'], 'repeat(3, minmax(0, 1fr))');
+
+        // 5. 酒馆服务端跨端配置存储（对齐 龙血玄黄·数据库：extensionSettings + saveSettingsDebounced）
+        // 5a. 首次升级自动迁移电脑旧 localStorage -> 酒馆服务端 extensionSettings
+        map.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({ theme: 'night-sky', navFontSize: 15, showHorizontalScrollbar: false, configVersion: CONFIG_VERSION }));
+        map.set(STORAGE_KEYS.ACTIVE_TAB, JSON.stringify('物品表'));
+        let serverSaveCalls = 0;
+        const serverExtSettings = {};
+        globalThis.window.SillyTavern = {
+            getContext: () => ({
+                extensionSettings: serverExtSettings,
+                saveSettingsDebounced: () => { serverSaveCalls++; },
+            }),
+        };
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        resetKvStoreForTests();
+
+        assert.equal(isServerSettingsAvailable(), true);
+        assert.ok(getStorageModeLabel().includes('酒馆服务端'));
+        const migRes = syncLegacyLocalStorageToServer();
+        assert.equal(migRes.migrated, true, '电脑端首次升级应自动把旧 localStorage 配置迁移到酒馆服务端');
+        assert.equal(serverSaveCalls, 1, '迁移完成后应立即调用 saveSettingsDebounced 落盘');
+        assert.ok(serverExtSettings[EXTENSION_SETTINGS_NAMESPACE]?.store?.[STORAGE_KEYS.UI_CONFIG], 'UI_CONFIG 应已写入酒馆服务端');
+        assert.equal(Boolean(serverExtSettings[EXTENSION_SETTINGS_NAMESPACE]?.store?.[STORAGE_KEYS.ACTIVE_TAB]), false, '纯本机瞬时状态 ACTIVE_TAB 不应污染服务端跨端配置');
+
+        // 5b. 换到手机端（本机 localStorage 全空）打开，直接从服务端还原电脑端全部设置
+        const phoneLocalMap = new Map();
+        globalThis.window.localStorage = {
+            getItem: k => (phoneLocalMap.has(k) ? phoneLocalMap.get(k) : null),
+            setItem: (k, v) => phoneLocalMap.set(k, String(v)),
+            removeItem: k => phoneLocalMap.delete(k),
+        };
+        clearStorageCacheForTests();
+        resetKvStoreForTests();
+        const phoneCfg = getConfig();
+        assert.equal(phoneCfg.theme, 'night-sky', '手机端应自动同步到电脑端设置的主题');
+        assert.equal(phoneCfg.navFontSize, 15, '手机端应自动同步到电脑端设置的导航栏字号');
+        assert.equal(phoneCfg.showHorizontalScrollbar, false, '手机端应自动同步横向滚动条开关');
+
+        // 5c. 手机端修改设置会写回服务端并触发 saveSettingsDebounced
+        kvSetItem(STORAGE_KEYS.TABLE_ORDER, JSON.stringify(['仪表盘', '物品表']));
+        assert.equal(serverSaveCalls, 2);
+        assert.equal(kvGetItem(STORAGE_KEYS.TABLE_ORDER), JSON.stringify(['仪表盘', '物品表']));
+
+        // 5d. 清空缓存会同步清空服务端槽位并保持 initialized 标记，防止旧设备回魂
+        clearLocalFrontendCache();
+        assert.equal(serverSaveCalls, 3);
+        assert.deepEqual(serverExtSettings[EXTENSION_SETTINGS_NAMESPACE].store, {});
+        assert.equal(serverExtSettings[EXTENSION_SETTINGS_NAMESPACE].initialized, true);
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        resetKvStoreForTests();
     }
 });

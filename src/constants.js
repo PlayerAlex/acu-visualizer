@@ -3,7 +3,7 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.80';
+export const SCRIPT_VERSION = '14.81';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const EVENT_NS = '.acu_fe';
@@ -101,11 +101,13 @@ export const DEFAULT_CONFIG = {
     cardWidth: 280,
     fontSize: 13,
     optionFontSize: 12,
+    navFontSize: 13,
     dashboardFontSize: 13,
     itemsPerPage: 20,
     highlightNew: true,
     highlightColor: 'cyan',
     layout: 'horizontal',
+    showHorizontalScrollbar: true,
     limitLongText: false,
     showDashboard: true,
     showChangesTab: true,
@@ -115,6 +117,7 @@ export const DEFAULT_CONFIG = {
     titleColor: 'orange',
     gridColumns: 0,
     showOptionPanel: true,
+    optionPanelPosition: 'message',
     optionTable: 'auto',
     specializations: DEFAULT_SPECIALIZATIONS,
     clickOptionToAutoSend: false,
@@ -135,8 +138,9 @@ export const DEFAULT_CONFIG = {
 };
 
 export const THEMES = [
-    { id: 'dark', name: '极夜深空' },
     { id: 'native', name: '跟随酒馆' },
+    { id: 'dark', name: '极夜深空' },
+    { id: 'night-sky', name: '夜幕深空' },
     { id: 'default-dark', name: '玄墨深色' },
     { id: 'default-light', name: '素笺浅色' },
     { id: 'milk-dragon', name: '奶龙配色' },
@@ -220,6 +224,48 @@ export const THEME_VARS = {
         v2SidebarBg: '#2b2b2b',
         v2Accent: '#9b8cd9',
         v2Accent2: '#6a5acd',
+        v2OnAccent: '#ffffff',
+    },
+    'night-sky': {
+        colorScheme: 'dark',
+        uiColor: '#6a5acd',
+        accent: '#6a5acd',
+        bgNav: 'rgba(30, 30, 30, 0.95)',
+        bgPanel: 'rgba(25, 25, 25, 0.95)',
+        dialogBg: '#1d1d1d',
+        border: '#555555',
+        textMain: '#f5f5f5',
+        textSub: '#bbbbbb',
+        btnBg: '#3a3a3a',
+        btnHover: '#4a4a4a',
+        btnActiveBg: '#6a5acd',
+        btnActiveText: '#ffffff',
+        tableHead: 'rgba(40, 40, 40, 0.92)',
+        tableHover: 'rgba(58, 58, 58, 0.55)',
+        optBg: 'rgba(255, 255, 255, 0.05)',
+        shadow: 'rgba(0, 0, 0, 0.62)',
+        cardBg: 'rgba(35, 35, 35, 0.92)',
+        badgeBg: '#3a3f4b',
+        menuBg: '#333333',
+        menuText: '#f5f5f5',
+        inputBg: 'rgba(0, 0, 0, 0.34)',
+        overlayBg: 'rgba(0, 0, 0, 0.75)',
+        hlDiff: '#00d2d3',
+        hlDiffBg: 'rgba(0, 210, 211, 0.2)',
+        successText: '#4cd964',
+        successBg: 'rgba(76, 217, 100, 0.18)',
+        warningText: '#ffa726',
+        warningBg: 'rgba(255, 167, 38, 0.18)',
+        errorText: '#ff6b6b',
+        errorBg: 'rgba(255, 107, 107, 0.18)',
+        scrollbarTrack: '#1e1e1e',
+        scrollbarThumb: '#555555',
+        v2Bg0: '#191919',
+        v2Bg1: '#232323',
+        v2Bg2: '#333333',
+        v2SidebarBg: '#1e1e1e',
+        v2Accent: '#6a5acd',
+        v2Accent2: '#5a4abd',
         v2OnAccent: '#ffffff',
     },
     native: {

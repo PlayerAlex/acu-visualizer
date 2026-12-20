@@ -8,7 +8,7 @@
 
 import { STORAGE_KEYS } from './constants.js';
 import { crudService, isCellLocked } from './data.js';
-import { getHostWindow } from './host.js';
+import { kvGetItem, kvSetItem } from './kvStore.js';
 import { deepClone, normalizeCellValue } from './utils.js';
 
 export const REGEX_PRESET_VERSION = '1.8.4';
@@ -58,21 +58,6 @@ export const BUILTIN_REGEX_RULES = [
         builtin: true,
     },
 ];
-
-function getStorageBackend() {
-    try {
-        const win = getHostWindow();
-        if (win && win.localStorage) return win.localStorage;
-    } catch {
-        // ignore
-    }
-    try {
-        if (typeof localStorage !== 'undefined') return localStorage;
-    } catch {
-        // ignore
-    }
-    return null;
-}
 
 function makeDefaultPreset() {
     return {
@@ -174,15 +159,12 @@ export function normalizeRegexRule(raw) {
 
 function readRegexStore() {
     if (regexStoreCache) return regexStoreCache;
-    const store = getStorageBackend();
     let parsed = null;
-    if (store) {
-        try {
-            const raw = store.getItem(STORAGE_KEYS.REGEX_PRESETS);
-            if (raw) parsed = JSON.parse(raw);
-        } catch {
-            parsed = null;
-        }
+    try {
+        const raw = kvGetItem(STORAGE_KEYS.REGEX_PRESETS);
+        if (raw) parsed = JSON.parse(raw);
+    } catch {
+        parsed = null;
     }
 
     let presets = Array.isArray(parsed?.presets)
@@ -216,10 +198,8 @@ function readRegexStore() {
 
 function writeRegexStore(nextStore) {
     regexStoreCache = nextStore;
-    const store = getStorageBackend();
-    if (!store) return;
     try {
-        store.setItem(STORAGE_KEYS.REGEX_PRESETS, JSON.stringify(nextStore));
+        kvSetItem(STORAGE_KEYS.REGEX_PRESETS, JSON.stringify(nextStore));
     } catch (err) {
         console.warn('[ACU-FE] 保存表格正则预设失败:', err);
     }

@@ -1,11 +1,11 @@
 /**
  * 行动选项面板（骰子前端叙事条风）：
- * 从选项表提取有效选项，安全转义渲染并嵌入最新 AI 消息底部
+ * 从选项表提取有效选项，安全转义渲染并支持 3 种独立位置（跟随消息 / 悬浮底部 / 固定底部）
  */
 
 import { ROOT_CLASS } from './constants.js';
 import { findLastAiMessageBlock } from './dashboard.js';
-import { getJQ } from './host.js';
+import { getHostDocument, getHostWindow, getJQ } from './host.js';
 import { getOptCollapsed, saveOptCollapsed } from './storage.js';
 import {
     escapeAttr,
@@ -58,7 +58,61 @@ export function buildOptionsHtml(items) {
         .join('');
 }
 
-export function mountEmbeddedOptions(items, themeClass, cssVarsInline, { hidden = false } = {}) {
+/**
+ * 同步固定底部模式（position === 'viewport' 且未并入 .acu-wrapper）下选项面板的精确屏幕边界
+ */
+export function syncViewportOptionsBounds() {
+    const $ = getJQ();
+    const doc = getHostDocument();
+    const hostWin = getHostWindow();
+    if (!$ || !doc) return;
+    const $container = $(`.acu-embedded-options-container.${ROOT_CLASS}`);
+    if (!$container.length) return;
+    const el = $container[0];
+    if (!el || !el.style) return;
+
+    if (!$container.hasClass('acu-opt-mode-viewport')) {
+        el.style.removeProperty('left');
+        el.style.removeProperty('width');
+        el.style.removeProperty('bottom');
+        return;
+    }
+
+    const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
+    const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
+    const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
+    let left = 0;
+    let width = vw;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+        const r = anchorEl.getBoundingClientRect();
+        if (r.width > 120) {
+            left = Math.max(0, Math.round(r.left));
+            width = Math.max(260, Math.min(vw - left, Math.round(r.width)));
+        }
+    }
+    let bottomOffset = 10;
+    const sendForm = doc.querySelector('#send_form');
+    if (sendForm && typeof sendForm.getBoundingClientRect === 'function') {
+        const sr = sendForm.getBoundingClientRect();
+        if (sr.height > 10 && sr.top > vh * 0.45 && sr.top < vh) {
+            bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(vh - sr.top + 8)));
+        }
+    }
+    el.style.setProperty('left', `${left}px`, 'important');
+    el.style.setProperty('width', `${width}px`, 'important');
+    el.style.setProperty('bottom', `${bottomOffset}px`, 'important');
+}
+
+export function mountEmbeddedOptions(
+    items,
+    themeClass,
+    cssVarsInline,
+    {
+        hidden = false,
+        position = 'message',
+        isNavViewport = false,
+    } = {}
+) {
     const $ = getJQ();
     if (!$) return;
     if (!items || items.length === 0 || hidden) {
@@ -66,47 +120,89 @@ export function mountEmbeddedOptions(items, themeClass, cssVarsInline, { hidden 
         return;
     }
 
-    const $target = findLastAiMessageBlock($);
-    if (!$target || !$target.length) {
-        $('.acu-embedded-options-container').remove();
-        return;
+    const pos = ['bottom', 'message', 'viewport'].includes(position) ? position : 'message';
+    const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
+
+    let $target = null;
+    let insertBeforeWrapper = false;
+    let mountInsideWrapper = false;
+    let modeCls = '';
+
+    if (pos === 'viewport') {
+        if (isNavViewport && $wrapper.length) {
+            // 导航盘也在固定底部时，将选项面板叠放在导航条正上方，杜绝重叠并共享同一固定视口边界
+            $target = $wrapper;
+            mountInsideWrapper = true;
+            modeCls = 'acu-opt-in-wrapper';
+        } else {
+            $target = $('body');
+            modeCls = 'acu-opt-mode-viewport';
+        }
+    } else if (pos === 'bottom') {
+        const $chat = $('#chat');
+        $target = $chat.length ? $chat : $('body');
+        insertBeforeWrapper = Boolean($wrapper.length && $wrapper.parent()[0] === $target[0]);
+        modeCls = 'acu-opt-mode-bottom';
+    } else {
+        $target = findLastAiMessageBlock($);
+        if (!$target || !$target.length) {
+            $('.acu-embedded-options-container').remove();
+            return;
+        }
+        insertBeforeWrapper = Boolean($wrapper.length && $wrapper.parent()[0] === $target[0]);
     }
 
     const btnsHtml = buildOptionsHtml(items);
     const isCollapsed = getOptCollapsed();
-    let $container = $('.acu-embedded-options-container');
+    const fullClassStr = `acu-embedded-options-container ${ROOT_CLASS} ${themeClass} ${modeCls}`.replace(/\s+/g, ' ').trim();
+    const innerHtml = `
+        <div class="acu-opt-header">
+            <span><i class="fa-solid fa-list-check"></i> 行动选项 (${items.length})</span>
+            <span class="acu-opt-chevron" aria-hidden="true"></span>
+        </div>
+        ${btnsHtml}
+    `;
 
-    if ($container.length && $container.parent()[0] === $target[0]) {
+    let $container = $('.acu-embedded-options-container');
+    if ($container.length > 1) {
+        $container.slice(1).remove();
+        $container = $container.first();
+    }
+
+    if (!$container.length) {
+        $container = $(`
+            <div class="${escapeAttr(fullClassStr)}" style="${escapeAttr(cssVarsInline)}">
+                <div class="acu-option-panel ${isCollapsed ? 'collapsed' : ''}">
+                    ${innerHtml}
+                </div>
+            </div>
+        `.trim());
+    } else {
         $container
-            .attr('class', `acu-embedded-options-container ${ROOT_CLASS} ${themeClass}`)
+            .attr('class', fullClassStr)
             .attr('style', cssVarsInline)
             .show();
         $container.find('.acu-option-panel')
             .toggleClass('collapsed', isCollapsed)
-            .html(`
-                <div class="acu-opt-header">
-                    <span><i class="fa-solid fa-list-check"></i> 行动选项 (${items.length})</span>
-                    <span class="acu-opt-chevron" aria-hidden="true"></span>
-                </div>
-                ${btnsHtml}
-            `);
-        return;
+            .html(innerHtml);
     }
 
-    $container.remove();
-    $container = $(`
-        <div class="acu-embedded-options-container ${ROOT_CLASS} ${escapeAttr(themeClass)}" style="${escapeAttr(cssVarsInline)}">
-            <div class="acu-option-panel ${isCollapsed ? 'collapsed' : ''}">
-                <div class="acu-opt-header">
-                    <span><i class="fa-solid fa-list-check"></i> 行动选项 (${items.length})</span>
-                    <span class="acu-opt-chevron" aria-hidden="true"></span>
-                </div>
-                ${btnsHtml}
-            </div>
-        </div>
-    `.trim());
+    if (mountInsideWrapper) {
+        const $navBar = $wrapper.find('#acu-nav-bar');
+        if ($navBar.length) {
+            if ($container.next()[0] !== $navBar[0]) $navBar.before($container);
+        } else if ($container.parent()[0] !== $wrapper[0]) {
+            $wrapper.append($container);
+        }
+    } else if (insertBeforeWrapper) {
+        if ($container.next()[0] !== $wrapper[0]) {
+            $wrapper.before($container);
+        }
+    } else if ($container.parent()[0] !== $target[0]) {
+        $target.append($container);
+    }
 
-    $target.append($container);
+    syncViewportOptionsBounds();
 }
 
 export function toggleEmbeddedOptionsCollapse($container) {

@@ -59,6 +59,7 @@ import {
 import {
     SPEC_BASE_LAYOUTS,
     SPEC_ICON_PRESETS,
+    SPEC_STYLE_PRESETS,
     createDefaultSpecializationsClone,
     deleteCustomSpecialization,
     exportSpecializationsData,
@@ -69,6 +70,7 @@ import {
     isTableOptionSpecialized,
     matchSpecializationByKeywords,
     parseKeywordInput,
+    renderSpecializationPreviewHtml,
     upsertSpecializationConfig,
 } from './specialize.js';
 import {
@@ -2056,6 +2058,14 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                         </div>
                                     </div>
                                     <div class="acu-setting-row">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">字体大小（导航栏）</span></div>
+                                        <div class="acu-stepper" data-key="navFontSize" data-min="10" data-max="20" data-step="1" data-unit="px">
+                                            <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
+                                            <span class="acu-stepper-value" id="val-navFontSize">${config.navFontSize || 13}px</span>
+                                            <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
+                                        </div>
+                                    </div>
+                                    <div class="acu-setting-row">
                                         <div class="acu-setting-info"><span class="acu-setting-label">长文本限高折叠</span></div>
                                         ${renderSegmented('cfg-limit-height', '长文本限高折叠', enableDisableOpts, config.limitLongText ? 'enabled' : 'disabled')}
                                     </div>
@@ -2092,12 +2102,27 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             <div class="acu-set-section">
                                 <div class="acu-set-section-title">浏览与卡片</div>
                                 <div class="acu-set-card">
+                                    <div class="acu-set-block">
+                                        <div class="acu-setting-row">
+                                            <div class="acu-setting-info"><span class="acu-setting-label">布局模式</span></div>
+                                            ${renderSegmented('cfg-layout', '布局模式', [
+                                                { value: 'horizontal', label: '横向滚动' },
+                                                { value: 'vertical', label: '竖向滚动' },
+                                            ], config.layout === 'vertical' ? 'vertical' : 'horizontal')}
+                                        </div>
+                                        <div class="acu-set-subpanel" id="row-horizontal-scrollbar" ${config.layout === 'vertical' ? 'hidden' : ''}>
+                                            <div class="acu-setting-row">
+                                                <div class="acu-setting-info"><span class="acu-setting-label">横向滚动条</span></div>
+                                                ${renderSegmented('cfg-horizontal-scrollbar', '横向滚动条', enableDisableOpts, config.showHorizontalScrollbar !== false ? 'enabled' : 'disabled')}
+                                            </div>
+                                        </div>
+                                    </div>
                                     <div class="acu-setting-row">
-                                        <div class="acu-setting-info"><span class="acu-setting-label">布局模式</span></div>
-                                        ${renderSegmented('cfg-layout', '布局模式', [
-                                            { value: 'horizontal', label: '横向滚动' },
-                                            { value: 'vertical', label: '竖向滚动' },
-                                        ], config.layout === 'vertical' ? 'vertical' : 'horizontal')}
+                                        <div class="acu-setting-info"><span class="acu-setting-label">卡片顺序</span></div>
+                                        ${renderSegmented('cfg-display-order', '卡片顺序', [
+                                            { value: 'normal', label: '正序' },
+                                            { value: 'reverse', label: '倒序' },
+                                        ], (safeTableNames.length > 0 && safeTableNames.every(n => getReverseOrderTables().includes(n))) ? 'reverse' : 'normal')}
                                     </div>
                                     <div class="acu-setting-row">
                                         <div class="acu-setting-info"><span class="acu-setting-label">卡片宽度</span></div>
@@ -2116,14 +2141,13 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                         </div>
                                     </div>
                                     <div class="acu-setting-row">
-                                        <div class="acu-setting-info"><span class="acu-setting-label">导航栏列数</span></div>
-                                        ${renderSegmented('cfg-grid-cols', '导航栏列数', [
-                                            { value: '0', label: '自动' },
+                                        <div class="acu-setting-info"><span class="acu-setting-label">移动端导航栏列数</span></div>
+                                        ${renderSegmented('cfg-grid-cols', '移动端导航栏列数', [
+                                            { value: '2', label: '2列' },
                                             { value: '3', label: '3列' },
                                             { value: '4', label: '4列' },
-                                            { value: '5', label: '5列' },
-                                            { value: '6', label: '6列' },
-                                        ], String(config.gridColumns || 0))}
+                                            { value: '0', label: '自动' },
+                                        ], ['2', '3', '4'].includes(String(config.gridColumns || 0)) ? String(config.gridColumns) : '0')}
                                     </div>
                                 </div>
                             </div>
@@ -2146,9 +2170,21 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                             </div>
                                         </div>
                                     </div>
-                                    <div class="acu-setting-row">
-                                        <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
-                                        ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                                    <div class="acu-set-block">
+                                        <div class="acu-setting-row">
+                                            <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
+                                            ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                                        </div>
+                                        <div class="acu-set-subpanel" id="row-option-pos" ${config.showOptionPanel ? '' : 'hidden'}>
+                                            <div class="acu-setting-row">
+                                                <div class="acu-setting-info"><span class="acu-setting-label">选项面板位置</span></div>
+                                                ${renderSegmented('cfg-option-pos', '选项面板位置', [
+                                                    { value: 'bottom', label: '悬浮底部' },
+                                                    { value: 'message', label: '跟随消息' },
+                                                    { value: 'viewport', label: '固定底部' },
+                                                ], config.optionPanelPosition === 'bottom' ? 'bottom' : (config.optionPanelPosition === 'viewport' ? 'viewport' : 'message'))}
+                                            </div>
+                                        </div>
                                     </div>
                                     <div class="acu-setting-row" id="row-auto-send">
                                         <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
@@ -2294,7 +2330,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             </div>
 
                             <div class="acu-set-section">
-                                <div class="acu-set-section-title">骰子前端导航兼容</div>
+                                <div class="acu-set-section-title">骰子前端导航兼容（仅电脑端）</div>
                                 <div class="acu-set-card">
                                     <div class="acu-set-block">
                                         <div class="acu-setting-row">
@@ -2303,8 +2339,8 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                         </div>
                                         <div class="acu-set-subpanel" id="row-dice-nav-aligned" ${config.actionsBottomRight ? '' : 'hidden'}>
                                             <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">导航按钮排布</span></div>
-                                                ${renderSegmented('cfg-dice-nav-aligned', '导航按钮排布', [
+                                                <div class="acu-setting-info"><span class="acu-setting-label">电脑端按钮排布</span></div>
+                                                ${renderSegmented('cfg-dice-nav-aligned', '电脑端按钮排布', [
                                                     { value: 'compact', label: '紧凑' },
                                                     { value: 'aligned', label: '对齐' },
                                                 ], config.diceNavAligned ? 'aligned' : 'compact')}
@@ -2564,7 +2600,16 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
 
     // 布局与浏览控件
-    bindSegmented('cfg-layout', val => updateCfg({ layout: val }, true));
+    bindSegmented('cfg-layout', val => {
+        $dialog.find('#row-horizontal-scrollbar').prop('hidden', val === 'vertical');
+        updateCfg({ layout: val }, true);
+    });
+    bindSegmented('cfg-horizontal-scrollbar', val => updateCfg({ showHorizontalScrollbar: val === 'enabled' }, true));
+    bindSegmented('cfg-display-order', val => {
+        saveReverseOrderTables(val === 'reverse' ? [...safeTableNames] : []);
+        refreshTableManagerList();
+        if (onRender) onRender(false);
+    });
     bindSegmented('cfg-grid-cols', val => updateCfg({ gridColumns: Number(val) || 0 }, true));
     bindSegmented('cfg-show-dash', val => {
         const enabled = val === 'enabled';
@@ -2583,8 +2628,11 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
     bindSegmented('cfg-collapse-pos', val => updateCfg({ collapsePosition: val }, true));
     bindSegmented('cfg-show-option', val => {
-        updateCfg({ showOptionPanel: val === 'enabled' }, true);
+        const enabled = val === 'enabled';
+        $dialog.find('#row-option-pos').prop('hidden', !enabled);
+        updateCfg({ showOptionPanel: enabled }, true);
     });
+    bindSegmented('cfg-option-pos', val => updateCfg({ optionPanelPosition: val }, true));
     bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
 
     // 确认弹窗开关控制与工具入口
@@ -2629,16 +2677,51 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         closeSubModals();
     });
 
-    // 表格特化编辑器弹窗（支持新建/编辑自定义特化与覆盖内置特化的列映射、图标和布局）
+    // 可视化表格特化工作室（实时真数据预览 + 3大直观分页 + 一键风格配方 + 真实表列名一键点选 + 进阶安全CSS）
     const openSpecEditorModal = editingSpecId => {
         $('.acu-spec-editor-overlay').remove();
         const currCfg = getConfig();
         const existingDef = editingSpecId ? getSpecializationDef(editingSpecId, currCfg) : null;
         const isEditingBuiltin = Boolean(existingDef && !existingDef.isCustom);
         const mapping = existingDef?.mapping || {};
+        const style = existingDef?.style || {};
         const selectedIcon = existingDef?.icon || 'fa-wand-magic-sparkles';
         const selectedLayout = existingDef?.baseLayout || 'card';
         const currThemeCls = `acu-theme-${escapeAttr(currCfg.theme)}`;
+        const accentPalette = ['#7c6fd4', '#58b89b', '#e0a94c', '#e07a7a', '#5da5e8', '#d482b8', '#7ac77a'];
+
+        // 筛选真实预览表列表，默认优先选中当前匹配关键词的真实表
+        const realTables = safeTableNames
+            .map(n => tablesByName[n])
+            .filter(t => t && Array.isArray(t.headers) && t.headers.length > 1);
+        const initKws = Array.isArray(existingDef?.keywords) ? existingDef.keywords : [];
+        let defaultPreviewTableName = '__sample__';
+        if (realTables.length > 0) {
+            const matchedTable = realTables.find(t =>
+                Array.isArray(t.rows) && t.rows.length > 0 && initKws.some(kw => kw && t.name.toLowerCase().includes(kw.toLowerCase()))
+            ) || realTables.find(t => Array.isArray(t.rows) && t.rows.length > 0) || realTables[0];
+            if (matchedTable) defaultPreviewTableName = matchedTable.name;
+        }
+
+        const initWidth = Number.isFinite(Number(style.cardWidth)) ? Number(style.cardWidth) : 0;
+        const initAccent = String(style.accentColor || '').trim();
+        const initBodyLayout = style.bodyLayout || mapping.bodyStyle || 'list';
+        const initShowLabels = style.showLabels !== false;
+
+        const fieldSlots = [
+            { id: 'acu-se-title-cols', label: '卡片大标题', placeholder: '留空自动取首列，或点选下方列名', value: (mapping.titleCols || []).join(', ') },
+            { id: 'acu-se-badge-cols', label: '顶部小标签（胶囊）', placeholder: '如：类型, 状态, 品质, 等级', value: (mapping.badgeCols || []).join(', ') },
+            { id: 'acu-se-sub-cols', label: '简介 / 引言条', placeholder: '如：简介, 一句话介绍, 台词', value: (mapping.subtitleCols || []).join(', ') },
+            { id: 'acu-se-progress-cols', label: '进度条 / 数值条（自动识别 78/100 或 75%）', placeholder: '如：好感度, 进度, 生命值, 熟练度', value: (mapping.progressCols || []).join(', ') },
+            { id: 'acu-se-highlight-cols', label: '正文高亮强调列', placeholder: '如：核心效果, 关键提示, 特殊能力', value: (mapping.highlightCols || []).join(', ') },
+            { id: 'acu-se-hide-cols', label: '不展示（隐藏列）', placeholder: '如：内部备注, 索引码', value: (mapping.hiddenCols || []).join(', ') },
+        ];
+
+        const cssSnippets = [
+            { label: '圆润柔和阴影', css: '.acu-data-card { box-shadow: 0 6px 18px rgba(0,0,0,0.22); }' },
+            { label: '彩色大号标题', css: '.acu-editable-title { font-size: 15px; font-weight: 700; color: var(--acu-accent); }' },
+            { label: '隐藏顶栏书签', css: '.acu-bookmark-btn { display: none; }' },
+        ];
 
         const $edOverlay = $(`
             <div class="acu-edit-overlay acu-sub-overlay acu-spec-editor-overlay ${ROOT_CLASS} ${currThemeCls}" style="${getOverlayStyleAttr(currCfg)}">
@@ -2646,79 +2729,183 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                     <div class="acu-settings-header">
                         <div class="acu-settings-title">
                             <span class="acu-settings-title-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
-                            <span>${existingDef ? `配置特化：${escapeHtml(existingDef.name)}` : '新建自定义特化'}</span>
+                            <span>${existingDef ? `特化工作室：${escapeHtml(existingDef.name)}` : '新建自定义特化'}</span>
                         </div>
                         <button type="button" class="acu-close-btn" id="acu-se-close" title="关闭"><i class="fa-solid fa-times"></i></button>
                     </div>
+
+                    <div class="acu-se-preview-strip">
+                        <div class="acu-se-preview-bar">
+                            <span class="acu-se-preview-title"><i class="fa-solid fa-eye"></i> 实时效果预览</span>
+                            <select id="acu-se-preview-table" class="acu-setting-select" style="min-width:140px !important;max-width:220px !important;">
+                                ${realTables.map(t => `<option value="${escapeAttr(t.name)}" ${defaultPreviewTableName === t.name ? 'selected' : ''}>${escapeHtml(t.name)}（${t.rows.length}条）</option>`).join('')}
+                                <option value="__sample__" ${defaultPreviewTableName === '__sample__' ? 'selected' : ''}>内置示例表</option>
+                            </select>
+                        </div>
+                        <div class="acu-se-preview-stage" id="acu-se-preview-stage"></div>
+                    </div>
+
+                    <div class="acu-se-tabs" role="tablist">
+                        <button type="button" class="acu-se-tab-btn active" data-se-tab="appearance"><i class="fa-solid fa-palette"></i><span>① 外观风格</span></button>
+                        <button type="button" class="acu-se-tab-btn" data-se-tab="fields"><i class="fa-solid fa-table-columns"></i><span>② 字段排布</span></button>
+                        <button type="button" class="acu-se-tab-btn" data-se-tab="css"><i class="fa-solid fa-code"></i><span>③ 进阶 CSS</span></button>
+                    </div>
+
                     <div class="acu-spec-editor-body">
-                        <div class="acu-spec-form-grid">
+                        <div class="acu-se-tab-pane" data-se-pane="appearance">
                             <div class="acu-theme-form-field">
-                                <label>特化名称</label>
-                                <input type="text" id="acu-se-name" class="acu-card-edit-input" maxlength="28" value="${escapeAttr(existingDef ? existingDef.name : '')}" placeholder="如：世界地点卡 / 技能格" />
+                                <label>一键风格配方（点击即套用，可继续自由微调）</label>
+                                <div class="acu-se-presets-row" id="acu-se-presets-row">
+                                    ${SPEC_STYLE_PRESETS.map(p => `
+                                        <button type="button" class="acu-se-preset-chip" data-preset-id="${escapeAttr(p.id)}">
+                                            <i class="fa-solid ${escapeAttr(p.icon)}"></i><span>${escapeHtml(p.name)}</span>
+                                        </button>
+                                    `).join('')}
+                                </div>
                             </div>
+
+                            <div class="acu-spec-form-grid">
+                                <div class="acu-theme-form-field">
+                                    <label>特化名称</label>
+                                    <input type="text" id="acu-se-name" class="acu-card-edit-input" maxlength="28" value="${escapeAttr(existingDef ? existingDef.name : '')}" placeholder="如：世界地点卡 / 技能板" />
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>基础骨架</label>
+                                    <select id="acu-se-layout" class="acu-setting-select" style="width:100% !important;" ${isEditingBuiltin ? 'disabled' : ''}>
+                                        ${isEditingBuiltin && existingDef.id === 'character'
+                                            ? '<option value="character" selected>人物档案卡</option>'
+                                            : SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+
                             <div class="acu-theme-form-field">
-                                <label>布局骨架</label>
-                                <select id="acu-se-layout" class="acu-setting-select" style="width:100% !important;" ${isEditingBuiltin ? 'disabled' : ''}>
-                                    ${isEditingBuiltin && existingDef.id === 'character'
-                                        ? '<option value="character" selected>人物档案卡</option>'
-                                        : SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
-                                </select>
+                                <label>自动匹配表名关键词（逗号分隔，可点击下方表名快速添加）</label>
+                                <input type="text" id="acu-se-keywords" class="acu-card-edit-input" value="${escapeAttr(initKws.join(', '))}" placeholder="如：地点, 地图, 区域, location" />
+                                ${safeTableNames.length > 0 ? `
+                                    <div class="acu-se-col-chips" id="acu-se-table-kw-chips">
+                                        ${safeTableNames.slice(0, 12).map(tn => `<button type="button" class="acu-se-col-chip" data-kw-table="${escapeAttr(tn)}">${escapeHtml(tn)}</button>`).join('')}
+                                    </div>
+                                ` : ''}
+                            </div>
+
+                            <div class="acu-spec-form-grid" id="acu-se-card-opts">
+                                <div class="acu-theme-form-field">
+                                    <label>卡片排列方式</label>
+                                    <select id="acu-se-arrangement" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="auto" ${(style.arrangement || 'auto') === 'auto' ? 'selected' : ''}>跟随全局布局</option>
+                                        <option value="scroll" ${style.arrangement === 'scroll' ? 'selected' : ''}>横向滚动多卡</option>
+                                        <option value="grid" ${style.arrangement === 'grid' ? 'selected' : ''}>自适应多列网格</option>
+                                        <option value="full" ${style.arrangement === 'full' ? 'selected' : ''}>单列通栏阅读</option>
+                                        <option value="timeline" ${style.arrangement === 'timeline' ? 'selected' : ''}>竖排时间线</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>正文排布</label>
+                                    <select id="acu-se-body-style" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="list" ${initBodyLayout === 'list' ? 'selected' : ''}>单列列表</option>
+                                        <option value="grid" ${initBodyLayout === 'grid' ? 'selected' : ''}>双列网格</option>
+                                        <option value="chips" ${initBodyLayout === 'chips' ? 'selected' : ''}>流式胶囊</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>卡片顶标</label>
+                                    <select id="acu-se-header-style" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="auto" ${(mapping.headerStyle || 'auto') === 'auto' ? 'selected' : ''}>自动默认</option>
+                                        <option value="icon" ${mapping.headerStyle === 'icon' ? 'selected' : ''}>图标方框</option>
+                                        <option value="avatar" ${mapping.headerStyle === 'avatar' ? 'selected' : ''}>首字头像</option>
+                                        <option value="index" ${mapping.headerStyle === 'index' ? 'selected' : ''}>序号徽标</option>
+                                        <option value="none" ${mapping.headerStyle === 'none' ? 'selected' : ''}>无顶标</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>顶栏装饰</label>
+                                    <select id="acu-se-header-accent" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="none" ${(style.headerAccent || 'none') === 'none' ? 'selected' : ''}>极简无装饰</option>
+                                        <option value="top-bar" ${style.headerAccent === 'top-bar' ? 'selected' : ''}>顶部细彩条</option>
+                                        <option value="tinted" ${style.headerAccent === 'tinted' ? 'selected' : ''}>柔和染色顶栏</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>卡片圆角</label>
+                                    <select id="acu-se-radius" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="sm" ${style.radius === 'sm' ? 'selected' : ''}>锐利小圆角 (4px)</option>
+                                        <option value="md" ${(style.radius || 'md') === 'md' ? 'selected' : ''}>标准圆角 (8px)</option>
+                                        <option value="lg" ${style.radius === 'lg' ? 'selected' : ''}>圆润卡片 (14px)</option>
+                                        <option value="xl" ${style.radius === 'xl' ? 'selected' : ''}>大圆角胶囊 (20px)</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>排布密度</label>
+                                    <select id="acu-se-density" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="compact" ${style.density === 'compact' ? 'selected' : ''}>紧凑信息</option>
+                                        <option value="normal" ${(style.density || 'normal') === 'normal' ? 'selected' : ''}>标准舒适</option>
+                                        <option value="spacious" ${style.density === 'spacious' ? 'selected' : ''}>宽松阅读</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>字段名显示</label>
+                                    <select id="acu-se-show-labels" class="acu-setting-select" style="width:100% !important;">
+                                        <option value="true" ${initShowLabels ? 'selected' : ''}>显示字段名</option>
+                                        <option value="false" ${!initShowLabels ? 'selected' : ''}>极简纯值（隐藏字段名）</option>
+                                    </select>
+                                </div>
+                                <div class="acu-theme-form-field">
+                                    <label>独立卡片宽度：<strong id="acu-se-width-val">${initWidth > 0 ? `${initWidth}px` : '跟随全局'}</strong></label>
+                                    <input type="range" id="acu-se-card-width" min="0" max="560" step="20" value="${initWidth >= 180 ? initWidth : 0}" />
+                                </div>
+                            </div>
+
+                            <div class="acu-theme-form-field" id="acu-se-accent-field">
+                                <label>专属强调色</label>
+                                <div class="acu-se-accent-row">
+                                    <button type="button" class="acu-se-col-chip ${!initAccent ? 'active' : ''}" id="acu-se-accent-auto">跟随主题</button>
+                                    ${accentPalette.map(hex => `<button type="button" class="acu-se-swatch ${initAccent.toLowerCase() === hex ? 'active' : ''}" data-se-accent="${hex}" style="background:${hex} !important;" title="${hex}"></button>`).join('')}
+                                    <input type="color" id="acu-se-accent-picker" class="acu-theme-color-picker" value="${/^#[0-9a-f]{6}$/i.test(initAccent) ? initAccent : '#7c6fd4'}" title="自由取色" />
+                                </div>
+                            </div>
+
+                            <div class="acu-theme-form-field">
+                                <label>图标选择</label>
+                                <div class="acu-spec-icon-grid" id="acu-se-icon-grid">
+                                    ${SPEC_ICON_PRESETS.map(ic => `
+                                        <button type="button" class="acu-spec-icon-pick ${selectedIcon === ic ? 'active' : ''}" data-icon="${escapeAttr(ic)}" title="${escapeAttr(ic)}">
+                                            <i class="fa-solid ${escapeAttr(ic)}"></i>
+                                        </button>
+                                    `).join('')}
+                                </div>
+                                <input type="text" id="acu-se-icon-input" class="acu-card-edit-input" value="${escapeAttr(selectedIcon)}" placeholder="或填写 FontAwesome 类名，如 fa-dragon" style="margin-top:6px;" />
                             </div>
                         </div>
 
-                        <div class="acu-theme-form-field">
-                            <label>自动匹配表名关键词（逗号分隔）</label>
-                            <input type="text" id="acu-se-keywords" class="acu-card-edit-input" value="${escapeAttr((existingDef?.keywords || []).join(', '))}" placeholder="如：地点, 地图, 区域, location" />
-                        </div>
-
-                        <div class="acu-theme-form-field">
-                            <label>图标选择</label>
-                            <div class="acu-spec-icon-grid" id="acu-se-icon-grid">
-                                ${SPEC_ICON_PRESETS.map(ic => `
-                                    <button type="button" class="acu-spec-icon-pick ${selectedIcon === ic ? 'active' : ''}" data-icon="${escapeAttr(ic)}" title="${escapeAttr(ic)}">
-                                        <i class="fa-solid ${escapeAttr(ic)}"></i>
-                                    </button>
+                        <div class="acu-se-tab-pane" data-se-pane="fields" hidden>
+                            <div id="acu-se-fields-option-tip" class="acu-empty-hint" hidden>当前骨架为「选项列表」，所有可见列均直接渲染为可点击行动选项，无需额外映射字段。</div>
+                            <div id="acu-se-fields-grid" style="display:flex;flex-direction:column;gap:10px;">
+                                ${fieldSlots.map(slot => `
+                                    <div class="acu-theme-form-field" data-slot-wrap="${escapeAttr(slot.id)}">
+                                        <label>${escapeHtml(slot.label)}</label>
+                                        <input type="text" id="${escapeAttr(slot.id)}" class="acu-card-edit-input" value="${escapeAttr(slot.value)}" placeholder="${escapeAttr(slot.placeholder)}" />
+                                        <div class="acu-se-col-chips" data-col-chips-for="${escapeAttr(slot.id)}"></div>
+                                    </div>
                                 `).join('')}
                             </div>
-                            <input type="text" id="acu-se-icon-input" class="acu-card-edit-input" value="${escapeAttr(selectedIcon)}" placeholder="或填写 FontAwesome 类名，如 fa-dragon" style="margin-top:6px;" />
                         </div>
 
-                        <div class="acu-spec-form-grid" id="acu-se-card-opts">
+                        <div class="acu-se-tab-pane" data-se-pane="css" hidden>
                             <div class="acu-theme-form-field">
-                                <label>卡片顶标样式</label>
-                                <select id="acu-se-header-style" class="acu-setting-select" style="width:100% !important;">
-                                    <option value="auto" ${(mapping.headerStyle || 'auto') === 'auto' ? 'selected' : ''}>自动默认</option>
-                                    <option value="icon" ${mapping.headerStyle === 'icon' ? 'selected' : ''}>图标方框</option>
-                                    <option value="avatar" ${mapping.headerStyle === 'avatar' ? 'selected' : ''}>首字头像</option>
-                                    <option value="index" ${mapping.headerStyle === 'index' ? 'selected' : ''}>序号徽标</option>
-                                    <option value="none" ${mapping.headerStyle === 'none' ? 'selected' : ''}>无顶标</option>
-                                </select>
+                                <label>快捷样式片段（自动隔离在当前特化表内，不影响其他表与酒馆）</label>
+                                <div class="acu-se-presets-row" id="acu-se-css-snippets">
+                                    ${cssSnippets.map((sn, i) => `<button type="button" class="acu-se-preset-chip" data-css-snippet="${i}"><i class="fa-solid fa-plus"></i><span>${escapeHtml(sn.label)}</span></button>`).join('')}
+                                    <button type="button" class="acu-se-preset-chip" id="acu-se-css-clear"><i class="fa-solid fa-eraser"></i><span>清空 CSS</span></button>
+                                </div>
                             </div>
                             <div class="acu-theme-form-field">
-                                <label>正文排布</label>
-                                <select id="acu-se-body-style" class="acu-setting-select" style="width:100% !important;">
-                                    <option value="list" ${(mapping.bodyStyle || 'list') === 'list' ? 'selected' : ''}>单列列表</option>
-                                    <option value="grid" ${mapping.bodyStyle === 'grid' ? 'selected' : ''}>双列网格</option>
-                                </select>
-                            </div>
-                            <div class="acu-theme-form-field">
-                                <label>标题列关键词（留空自动识别）</label>
-                                <input type="text" id="acu-se-title-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.titleCols || []).join(', '))}" placeholder="如：名称, 姓名, 地点名" />
-                            </div>
-                            <div class="acu-theme-form-field">
-                                <label>顶栏胶囊标签列关键词</label>
-                                <input type="text" id="acu-se-badge-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.badgeCols || []).join(', '))}" placeholder="如：类型, 状态, 品质, 等级" />
-                            </div>
-                            <div class="acu-theme-form-field">
-                                <label>副标题 / 引语列关键词</label>
-                                <input type="text" id="acu-se-sub-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.subtitleCols || []).join(', '))}" placeholder="如：简介, 一句话介绍, 台词" />
-                            </div>
-                            <div class="acu-theme-form-field">
-                                <label>隐藏不展示列关键词</label>
-                                <input type="text" id="acu-se-hide-cols" class="acu-card-edit-input" value="${escapeAttr((mapping.hiddenCols || []).join(', '))}" placeholder="如：内部备注, 索引码" />
+                                <label>自定义 CSS（可用 .acu-data-card / .acu-card-header / .acu-editable-title / .acu-field-row）</label>
+                                <textarea id="acu-se-custom-css" class="acu-card-edit-textarea" rows="7" placeholder=".acu-data-card { border-radius: 14px; }"></textarea>
                             </div>
                         </div>
                     </div>
+
                     <div class="acu-dialog-btns">
                         <button type="button" class="acu-dialog-btn" id="acu-se-cancel">取消</button>
                         <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-se-save"><i class="fa-solid fa-check"></i> 保存配置</button>
@@ -2728,28 +2915,32 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         `.trim());
 
         $('body').append($edOverlay);
-        const closeEd = () => $edOverlay.remove();
+        $edOverlay.find('#acu-se-custom-css').val(String(style.customCss || ''));
 
-        const syncLayoutOptsVisibility = () => {
-            const lay = String($edOverlay.find('#acu-se-layout').val() || 'card');
-            $edOverlay.find('#acu-se-card-opts').prop('hidden', lay === 'option');
+        let activeAccent = initAccent;
+
+        const getSelectedPreviewTable = () => {
+            const sel = String($edOverlay.find('#acu-se-preview-table').val() || '__sample__');
+            if (sel !== '__sample__' && tablesByName[sel]) return tablesByName[sel];
+            return null;
         };
-        syncLayoutOptsVisibility();
-        $edOverlay.find('#acu-se-layout').on('change', syncLayoutOptsVisibility);
 
-        $edOverlay.find('#acu-se-close, #acu-se-cancel').on('click', closeEd);
-        $edOverlay.on('click', e => {
-            if ($(e.target).hasClass('acu-spec-editor-overlay')) closeEd();
-        });
-        $edOverlay.find('#acu-se-icon-grid').on('click', '.acu-spec-icon-pick', function () {
-            const ic = String($(this).attr('data-icon') || '');
-            if (!ic) return;
-            $edOverlay.find('.acu-spec-icon-pick').removeClass('active');
-            $(this).addClass('active');
-            $edOverlay.find('#acu-se-icon-input').val(ic);
-        });
-        $edOverlay.find('#acu-se-save').on('click', () => {
-            const res = upsertSpecializationConfig(getConfig(), {
+        const getPreviewHeaders = () => {
+            const tbl = getSelectedPreviewTable();
+            if (tbl && Array.isArray(tbl.visibleColIndices)) {
+                return tbl.visibleColIndices
+                    .map(c => String(tbl.headers?.[c] || '').trim())
+                    .filter(Boolean);
+            }
+            return ['名称', '类型', '状态', '简介', '进度', '详细描述', '备注'];
+        };
+
+        const collectDraft = () => {
+            const rawWidth = Number($edOverlay.find('#acu-se-card-width').val() || 0);
+            const cardWidth = rawWidth >= 180 ? rawWidth : 0;
+            const bodyLayout = String($edOverlay.find('#acu-se-body-style').val() || 'list');
+            return {
+                id: editingSpecId || 'custom_preview',
                 name: String($edOverlay.find('#acu-se-name').val() || '').trim(),
                 icon: String($edOverlay.find('#acu-se-icon-input').val() || '').trim(),
                 keywords: String($edOverlay.find('#acu-se-keywords').val() || ''),
@@ -2757,13 +2948,205 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                 enabled: existingDef ? existingDef.enabled : true,
                 mapping: {
                     headerStyle: String($edOverlay.find('#acu-se-header-style').val() || 'auto'),
-                    bodyStyle: String($edOverlay.find('#acu-se-body-style').val() || 'list'),
+                    bodyStyle: bodyLayout,
                     titleCols: String($edOverlay.find('#acu-se-title-cols').val() || ''),
                     badgeCols: String($edOverlay.find('#acu-se-badge-cols').val() || ''),
                     subtitleCols: String($edOverlay.find('#acu-se-sub-cols').val() || ''),
+                    progressCols: String($edOverlay.find('#acu-se-progress-cols').val() || ''),
+                    highlightCols: String($edOverlay.find('#acu-se-highlight-cols').val() || ''),
                     hiddenCols: String($edOverlay.find('#acu-se-hide-cols').val() || ''),
                 },
-            }, editingSpecId || null);
+                style: {
+                    arrangement: String($edOverlay.find('#acu-se-arrangement').val() || 'auto'),
+                    accentColor: activeAccent,
+                    cardWidth,
+                    radius: String($edOverlay.find('#acu-se-radius').val() || 'md'),
+                    density: String($edOverlay.find('#acu-se-density').val() || 'normal'),
+                    headerAccent: String($edOverlay.find('#acu-se-header-accent').val() || 'none'),
+                    bodyLayout,
+                    showLabels: String($edOverlay.find('#acu-se-show-labels').val() || 'true') !== 'false',
+                    customCss: String($edOverlay.find('#acu-se-custom-css').val() || ''),
+                },
+            };
+        };
+
+        const syncAccentUi = () => {
+            $edOverlay.find('#acu-se-accent-auto').toggleClass('active', !activeAccent);
+            $edOverlay.find('.acu-se-swatch').each(function () {
+                const hex = String($(this).attr('data-se-accent') || '').toLowerCase();
+                $(this).toggleClass('active', Boolean(activeAccent) && activeAccent.toLowerCase() === hex);
+            });
+            if (/^#[0-9a-f]{6}$/i.test(activeAccent)) {
+                $edOverlay.find('#acu-se-accent-picker').val(activeAccent);
+            }
+        };
+
+        const refreshTableKwChips = () => {
+            const kws = new Set(parseKeywordInput(String($edOverlay.find('#acu-se-keywords').val() || '')).map(k => k.toLowerCase()));
+            $edOverlay.find('#acu-se-table-kw-chips .acu-se-col-chip').each(function () {
+                const tn = String($(this).attr('data-kw-table') || '');
+                $(this).toggleClass('active', kws.has(tn.toLowerCase()));
+            });
+        };
+
+        const refreshFieldChips = () => {
+            const hdrs = getPreviewHeaders();
+            $edOverlay.find('[data-col-chips-for]').each(function () {
+                const $box = $(this);
+                const inputId = String($box.attr('data-col-chips-for') || '');
+                const selected = new Set(parseKeywordInput(String($edOverlay.find(`#${inputId}`).val() || '')).map(k => k.toLowerCase()));
+                $box.html(hdrs.map(h => `
+                    <button type="button" class="acu-se-col-chip ${selected.has(h.toLowerCase()) ? 'active' : ''}" data-slot-input="${escapeAttr(inputId)}" data-col-name="${escapeAttr(h)}">${escapeHtml(h)}</button>
+                `).join(''));
+            });
+        };
+
+        const updateLivePreview = () => {
+            const draft = collectDraft();
+            const rawWidth = Number($edOverlay.find('#acu-se-card-width').val() || 0);
+            $edOverlay.find('#acu-se-width-val').text(rawWidth >= 180 ? `${rawWidth}px` : '跟随全局');
+            const isOpt = draft.baseLayout === 'option';
+            $edOverlay.find('#acu-se-card-opts, #acu-se-accent-field').prop('hidden', isOpt);
+            $edOverlay.find('#acu-se-fields-grid').prop('hidden', isOpt);
+            $edOverlay.find('#acu-se-fields-option-tip').prop('hidden', !isOpt);
+            const html = renderSpecializationPreviewHtml(draft, getSelectedPreviewTable(), getConfig());
+            $edOverlay.find('#acu-se-preview-stage').html(html);
+        };
+
+        const toggleTokenInInput = ($input, token) => {
+            const list = parseKeywordInput(String($input.val() || ''));
+            const lower = token.toLowerCase();
+            const idx = list.findIndex(item => item.toLowerCase() === lower);
+            if (idx >= 0) list.splice(idx, 1);
+            else list.push(token);
+            $input.val(list.join(', '));
+        };
+
+        const closeEd = () => $edOverlay.remove();
+        $edOverlay.find('#acu-se-close, #acu-se-cancel').on('click', closeEd);
+        $edOverlay.on('click', e => {
+            if ($(e.target).hasClass('acu-spec-editor-overlay')) closeEd();
+        });
+
+        // 顶部 3 页签切换
+        $edOverlay.find('.acu-se-tab-btn').on('click', function () {
+            const tab = String($(this).attr('data-se-tab') || 'appearance');
+            $edOverlay.find('.acu-se-tab-btn').removeClass('active');
+            $(this).addClass('active');
+            $edOverlay.find('.acu-se-tab-pane').prop('hidden', true);
+            $edOverlay.find(`.acu-se-tab-pane[data-se-pane="${tab}"]`).prop('hidden', false);
+        });
+
+        // 一键风格配方
+        $edOverlay.find('#acu-se-presets-row').on('click', '.acu-se-preset-chip', function () {
+            const pid = String($(this).attr('data-preset-id') || '');
+            const preset = SPEC_STYLE_PRESETS.find(p => p.id === pid);
+            if (!preset) return;
+            if (!isEditingBuiltin) {
+                $edOverlay.find('#acu-se-layout').val(preset.baseLayout || 'card');
+            }
+            const ps = preset.style || {};
+            $edOverlay.find('#acu-se-arrangement').val(ps.arrangement || 'auto');
+            $edOverlay.find('#acu-se-body-style').val(ps.bodyLayout || 'list');
+            $edOverlay.find('#acu-se-header-style').val(preset.headerStyle || 'auto');
+            $edOverlay.find('#acu-se-header-accent').val(ps.headerAccent || 'none');
+            $edOverlay.find('#acu-se-radius').val(ps.radius || 'md');
+            $edOverlay.find('#acu-se-density').val(ps.density || 'normal');
+            $edOverlay.find('#acu-se-show-labels').val(ps.showLabels === false ? 'false' : 'true');
+            $edOverlay.find('#acu-se-card-width').val(ps.cardWidth >= 180 ? ps.cardWidth : 0);
+            activeAccent = String(ps.accentColor || '').trim();
+            if (preset.icon) {
+                $edOverlay.find('#acu-se-icon-input').val(preset.icon);
+                $edOverlay.find('.acu-spec-icon-pick').removeClass('active');
+                $edOverlay.find(`.acu-spec-icon-pick[data-icon="${preset.icon}"]`).addClass('active');
+            }
+            syncAccentUi();
+            updateLivePreview();
+            showToast('info', `已套用配方：${preset.name}`);
+        });
+
+        // 图标点选
+        $edOverlay.find('#acu-se-icon-grid').on('click', '.acu-spec-icon-pick', function () {
+            const ic = String($(this).attr('data-icon') || '');
+            if (!ic) return;
+            $edOverlay.find('.acu-spec-icon-pick').removeClass('active');
+            $(this).addClass('active');
+            $edOverlay.find('#acu-se-icon-input').val(ic);
+            updateLivePreview();
+        });
+
+        // 专属强调色选择
+        $edOverlay.find('#acu-se-accent-auto').on('click', () => {
+            activeAccent = '';
+            syncAccentUi();
+            updateLivePreview();
+        });
+        $edOverlay.find('.acu-se-swatch').on('click', function () {
+            activeAccent = String($(this).attr('data-se-accent') || '').trim();
+            syncAccentUi();
+            updateLivePreview();
+        });
+        $edOverlay.find('#acu-se-accent-picker').on('input change', function () {
+            activeAccent = String($(this).val() || '').trim();
+            syncAccentUi();
+            updateLivePreview();
+        });
+
+        // 表名关键词快速点选
+        $edOverlay.find('#acu-se-table-kw-chips').on('click', '.acu-se-col-chip', function () {
+            const tn = String($(this).attr('data-kw-table') || '').trim();
+            if (!tn) return;
+            toggleTokenInInput($edOverlay.find('#acu-se-keywords'), tn);
+            refreshTableKwChips();
+        });
+        $edOverlay.find('#acu-se-keywords').on('input', refreshTableKwChips);
+
+        // 字段映射列名点选
+        $edOverlay.on('click', '[data-slot-input][data-col-name]', function () {
+            const inputId = String($(this).attr('data-slot-input') || '');
+            const colName = String($(this).attr('data-col-name') || '').trim();
+            if (!inputId || !colName) return;
+            toggleTokenInInput($edOverlay.find(`#${inputId}`), colName);
+            refreshFieldChips();
+            updateLivePreview();
+        });
+
+        // 进阶 CSS 快捷片段
+        $edOverlay.find('#acu-se-css-snippets').on('click', '[data-css-snippet]', function () {
+            const idx = Number($(this).attr('data-css-snippet'));
+            const sn = cssSnippets[idx];
+            if (!sn) return;
+            const $ta = $edOverlay.find('#acu-se-custom-css');
+            const prev = String($ta.val() || '').trim();
+            $ta.val(prev ? `${prev}\n${sn.css}` : sn.css);
+            updateLivePreview();
+        });
+        $edOverlay.find('#acu-se-css-clear').on('click', () => {
+            $edOverlay.find('#acu-se-custom-css').val('');
+            updateLivePreview();
+        });
+
+        // 切换预览表与任意表单控件变动实时刷新预览
+        $edOverlay.find('#acu-se-preview-table').on('change', () => {
+            refreshFieldChips();
+            updateLivePreview();
+        });
+        $edOverlay.on('input change', 'input[type="text"], input[type="range"], select, textarea', function () {
+            const id = String(this.id || '');
+            if (id === 'acu-se-preview-table') return;
+            if (id.startsWith('acu-se-') && id.endsWith('-cols')) refreshFieldChips();
+            updateLivePreview();
+        });
+
+        // 初始化同步与首次渲染预览
+        syncAccentUi();
+        refreshTableKwChips();
+        refreshFieldChips();
+        updateLivePreview();
+
+        $edOverlay.find('#acu-se-save').on('click', () => {
+            const draft = collectDraft();
+            const res = upsertSpecializationConfig(getConfig(), draft, editingSpecId || null);
             if (!res.ok) {
                 showToast('warning', res.message || '保存失败');
                 return;

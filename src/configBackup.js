@@ -7,8 +7,9 @@
 import { ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS } from './constants.js';
 import { clearCustomThemesCacheForTests } from './customThemes.js';
 import { clearFavoritesCacheForTests } from './favorites.js';
-import { getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
+import { getHostDocument, getJQ, showToast } from './host.js';
 import { clearIconPresetCacheForTests, safeFileReadAsText } from './iconPresets.js';
+import { kvGetItem, kvRemoveItem, kvSetItem } from './kvStore.js';
 import { clearStorageCacheForTests, getConfig } from './storage.js';
 import { buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
 import { clearRegexPresetCacheForTests } from './tableRegex.js';
@@ -21,34 +22,16 @@ const BACKUP_KEYS = Object.values(STORAGE_KEYS).filter(k =>
     k !== STORAGE_KEYS.CONFIG_PROFILES && k !== STORAGE_KEYS.DB_BUBBLE_SYNCED
 );
 
-function getStorageBackend() {
-    try {
-        const win = getHostWindow();
-        if (win && win.localStorage) return win.localStorage;
-    } catch {
-        // ignore
-    }
-    try {
-        if (typeof localStorage !== 'undefined') return localStorage;
-    } catch {
-        // ignore
-    }
-    return null;
-}
-
 export function exportFullConfigBackup() {
-    const store = getStorageBackend();
     const data = {};
-    if (store) {
-        for (const key of BACKUP_KEYS) {
-            try {
-                const raw = store.getItem(key);
-                if (raw !== null && raw !== undefined) {
-                    data[key] = raw;
-                }
-            } catch {
-                // ignore
+    for (const key of BACKUP_KEYS) {
+        try {
+            const raw = kvGetItem(key);
+            if (raw !== null && raw !== undefined) {
+                data[key] = raw;
             }
+        } catch {
+            // ignore
         }
     }
     return {
@@ -67,22 +50,19 @@ export function importFullConfigBackup(payload) {
     if (payload.format !== BACKUP_FORMAT_ID || !payload.data || typeof payload.data !== 'object') {
         throw new Error('不是有效的可视化前端配置备份文件');
     }
-    const store = getStorageBackend();
     const allowedSet = new Set(BACKUP_KEYS);
     let restoredKeys = 0;
 
-    if (store) {
-        for (const key of BACKUP_KEYS) {
-            try {
-                if (Object.prototype.hasOwnProperty.call(payload.data, key)) {
-                    const val = payload.data[key];
-                    if (val === null || val === undefined) store.removeItem(key);
-                    else store.setItem(key, typeof val === 'string' ? val : JSON.stringify(val));
-                    restoredKeys++;
-                }
-            } catch {
-                // ignore
+    for (const key of BACKUP_KEYS) {
+        try {
+            if (Object.prototype.hasOwnProperty.call(payload.data, key)) {
+                const val = payload.data[key];
+                if (val === null || val === undefined) kvRemoveItem(key);
+                else kvSetItem(key, typeof val === 'string' ? val : JSON.stringify(val));
+                restoredKeys++;
             }
+        } catch {
+            // ignore
         }
     }
     // 忽略未知键防止污染第三方存储
@@ -96,10 +76,8 @@ export function importFullConfigBackup(payload) {
 }
 
 export function getSavedConfigProfiles() {
-    const store = getStorageBackend();
-    if (!store) return [];
     try {
-        const raw = store.getItem(STORAGE_KEYS.CONFIG_PROFILES);
+        const raw = kvGetItem(STORAGE_KEYS.CONFIG_PROFILES);
         const parsed = raw ? JSON.parse(raw) : [];
         return Array.isArray(parsed) ? parsed.filter(p => p && p.id && p.name && p.backup) : [];
     } catch {
@@ -108,10 +86,8 @@ export function getSavedConfigProfiles() {
 }
 
 function writeConfigProfiles(list) {
-    const store = getStorageBackend();
-    if (!store) return;
     try {
-        store.setItem(STORAGE_KEYS.CONFIG_PROFILES, JSON.stringify(list));
+        kvSetItem(STORAGE_KEYS.CONFIG_PROFILES, JSON.stringify(list));
     } catch (err) {
         console.warn('[ACU-FE] 保存配置方案失败:', err);
     }
