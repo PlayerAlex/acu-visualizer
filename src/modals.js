@@ -27,6 +27,12 @@ import {
     isRowDeleteBlockedByLock,
     isRowLocked,
 } from './data.js';
+import {
+    buildCharacterRefIndex,
+    formatCardTitleDisplay,
+    isDiceDisplayCompatEnabled,
+    renderDiceCellContent,
+} from './diceCompat.js';
 import { getDB, getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
 import {
     getActiveTabState,
@@ -87,7 +93,7 @@ function renderSegmented(id, label, options, selectedValue) {
     `;
 }
 
-export function showQuickViewModal(row, table, titleColIdx) {
+export function showQuickViewModal(row, table, titleColIdx, allTables = null) {
     const $ = getJQ();
     if (!$ || !row || !table) return;
     const config = getConfig();
@@ -99,22 +105,43 @@ export function showQuickViewModal(row, table, titleColIdx) {
     const resolvedTitleCol = (Number.isInteger(titleColIdx) && titleColIdx > 0)
         ? titleColIdx
         : (table.visibleColIndices[0] || 1);
-    const titleVal = normalizeCellValue(row.cells[resolvedTitleCol]).trim() || table.name;
+    const rawTitleVal = normalizeCellValue(row.cells[resolvedTitleCol]).trim() || table.name;
+    const titleVal = formatCardTitleDisplay(table.name, rawTitleVal, config);
+    const diceCompat = isDiceDisplayCompatEnabled(config);
+    const charRefIndex = diceCompat && allTables ? buildCharacterRefIndex(allTables) : null;
+    const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
 
     const bodyCols = table.visibleColIndices.filter(cIdx => {
         const trimmed = normalizeCellValue(row.cells[cIdx]).trim();
         return trimmed !== 'auto_merged';
     });
 
-    const rowsHtml = bodyCols.map((cIdx, i) => {
-        const headerName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
-        const val = normalizeCellValue(row.cells[cIdx]).trim() || '—';
-        const isLastOdd = isGridMode && i === bodyCols.length - 1 && bodyCols.length % 2 === 1;
-        const isLong = isGridMode && (val.length > 42 || val.includes('\n'));
+    const preparedRows = [];
+    for (const cIdx of bodyCols) {
+        const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
+        const rawCell = normalizeCellValue(row.cells[cIdx]);
+        const rendered = renderDiceCellContent({
+            rawHeaderName,
+            cell: rawCell,
+            config,
+            charRefIndex,
+            selfContext,
+            allowHideLabel: true,
+            hideInvalid: true,
+        });
+        if (!rendered.shouldRender) continue;
+        const trimmed = rawCell.trim();
+        const isFull = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || trimmed.includes('\n');
+        preparedRows.push({ rendered, isFull });
+    }
+
+    const rowsHtml = preparedRows.map(({ rendered, isFull }, i) => {
+        const isLastOdd = isGridMode && i === preparedRows.length - 1 && preparedRows.length % 2 === 1;
+        const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
         return `
-            <div class="acu-card-row ${isLastOdd || isLong ? 'acu-grid-span-full' : ''}" style="cursor:default;">
-                <div class="acu-card-label"><span>${escapeHtml(headerName)}</span></div>
-                <div class="acu-card-value">${escapeHtml(val)}</div>
+            <div class="acu-card-row ${isLastOdd || isFull ? 'acu-grid-span-full' : ''} ${hideLabelCls}" style="cursor:default;">
+                <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}</span></div>
+                <div class="acu-card-value">${rendered.contentHtml}</div>
             </div>
         `;
     }).join('');
@@ -125,7 +152,7 @@ export function showQuickViewModal(row, table, titleColIdx) {
             <div class="acu-data-card">
                 <div class="acu-card-header">
                     <span class="acu-card-index"><i class="fa-solid ${escapeAttr(getIconForTableName(table.name))}"></i> ${escapeHtml(table.name)}</span>
-                    <span class="acu-editable-title" style="cursor:default;">${escapeHtml(titleVal)}</span>
+                    <span class="acu-editable-title" style="cursor:default;" title="${escapeAttr(rawTitleVal)}">${escapeHtml(titleVal)}</span>
                     <button type="button" class="acu-card-preview-close" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
                 </div>
                 <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
@@ -143,6 +170,21 @@ export function showQuickViewModal(row, table, titleColIdx) {
     };
     unbindEsc = bindEscToClose(close);
 
+    $overlay.on('click', '.acu-char-ref-link', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!allTables) return;
+        const refTableName = $(this).attr('data-ref-table');
+        const refRowIdx = Number($(this).attr('data-ref-row'));
+        const refColAttr = $(this).attr('data-ref-col');
+        const refColIdx = refColAttr !== undefined && refColAttr !== '' ? Number(refColAttr) : undefined;
+        const targetTable = refTableName && allTables[refTableName];
+        const targetRow = targetTable && targetTable.rows[refRowIdx];
+        if (targetTable && targetRow) {
+            unbindEsc();
+            showQuickViewModal(targetRow, targetTable, refColIdx, allTables);
+        }
+    });
     $overlay.find('#qv-close').on('click', close);
     $overlay.on('click', e => {
         if ($(e.target).hasClass('acu-preview-overlay')) close();
@@ -1121,6 +1163,23 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             </div>
                         </div>
                     </div>
+
+                    <!-- 6. 兼容选项 -->
+                    <div class="acu-settings-group ${isExpanded('compat') ? '' : 'collapsed'}" data-group="compat">
+                        <div class="acu-settings-group-title">
+                            <span class="acu-settings-group-title-main">
+                                <i class="fa-solid ${chevronOf('compat')} acu-group-chevron"></i>
+                                <i class="fa-solid fa-puzzle-piece"></i>
+                                <span>兼容选项</span>
+                            </span>
+                        </div>
+                        <div class="acu-settings-group-body">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端显示</span></div>
+                                ${renderSegmented('cfg-dice-compat', '兼容骰子前端显示', enableDisableOpts, config.diceDisplayCompat !== false ? 'enabled' : 'disabled')}
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1292,6 +1351,8 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
 
     // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
     bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
+    // 兼容选项
+    bindSegmented('cfg-dice-compat', val => updateCfg({ diceDisplayCompat: val === 'enabled' }, true));
     $dialog.find('#acu-nav-order-list')
         .on('click', '.acu-nav-toggle-vis', function () {
             const navKey = $(this).attr('data-nav-key');

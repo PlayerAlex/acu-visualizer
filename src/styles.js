@@ -1171,6 +1171,147 @@ export function buildMainStylesText() {
             display: inline-block;
             animation: acuPulseHighlight 2s infinite;
         }
+        .acu-highlight-changed .acu-badge,
+        .acu-highlight-changed .acu-relation-badge {
+            border-color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+            color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+            background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+        }
+
+        /* ========== 骰子前端显示兼容样式（徽章 / 短标签 / 关联角色 / 人际关系 / 属性网格） ========== */
+        .acu-wrapper${R} .acu-hide-label .acu-card-label,
+        .acu-preview-overlay${R} .acu-hide-label .acu-card-label {
+            display: none !important;
+        }
+        .acu-wrapper${R} .acu-hide-label .acu-card-value,
+        .acu-preview-overlay${R} .acu-hide-label .acu-card-value {
+            width: 100% !important;
+        }
+        ${R} .acu-tag-container {
+            display: flex !important;
+            flex-wrap: wrap !important;
+            gap: 4px !important;
+            align-items: center !important;
+            margin-top: 2px;
+        }
+        ${R} .acu-badge {
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 4px !important;
+            padding: 1px 8px !important;
+            border-radius: 12px !important;
+            font-size: 0.9em !important;
+            font-weight: 500 !important;
+            line-height: 1.35 !important;
+            vertical-align: middle;
+            max-width: 100%;
+        }
+        ${R} .acu-badge-green {
+            background: var(--acu-success-bg) !important;
+            color: var(--acu-success-text) !important;
+            border: 1px solid transparent !important;
+        }
+        ${R} .acu-badge-neutral {
+            background: var(--acu-badge-bg) !important;
+            color: var(--acu-text-main) !important;
+            border: 1px solid var(--acu-border) !important;
+        }
+        ${R} button.acu-char-ref-link {
+            width: auto !important;
+            min-width: 0 !important;
+            min-height: 0 !important;
+            height: auto !important;
+            margin: 0 !important;
+            cursor: pointer !important;
+            box-shadow: none !important;
+            transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard), color var(--acu-motion-fast) var(--acu-ease-standard) !important;
+        }
+        ${R} button.acu-badge.acu-char-ref-link {
+            border-color: color-mix(in srgb, var(--acu-accent) 48%, var(--acu-border)) !important;
+        }
+        ${R} button.acu-badge.acu-char-ref-link i {
+            font-size: 0.78em !important;
+            color: var(--acu-accent) !important;
+            opacity: 0.9;
+        }
+        ${R} button.acu-badge.acu-char-ref-link:hover {
+            background: color-mix(in srgb, var(--acu-accent) 20%, var(--acu-badge-bg)) !important;
+            border-color: var(--acu-accent) !important;
+            color: var(--acu-text-main) !important;
+        }
+        ${R} .acu-relation-container {
+            display: flex !important;
+            flex-direction: column !important;
+            width: 100% !important;
+        }
+        ${R} .acu-relation-item {
+            display: flex !important;
+            align-items: center !important;
+            flex-wrap: wrap !important;
+            gap: 6px 8px !important;
+            padding: 3px 0 !important;
+        }
+        ${R} .acu-relation-item.acu-relation-divider {
+            border-bottom: 1px dashed color-mix(in srgb, var(--acu-border) 75%, transparent) !important;
+        }
+        ${R} .acu-relation-name {
+            color: var(--acu-text-sub) !important;
+            font-size: 0.94em !important;
+            font-weight: 500 !important;
+        }
+        ${R} button.acu-char-ref-inline {
+            padding: 0 2px !important;
+            border: none !important;
+            border-bottom: 1px dashed color-mix(in srgb, var(--acu-accent) 65%, transparent) !important;
+            border-radius: 0 !important;
+            background: transparent !important;
+            color: var(--acu-accent) !important;
+            font-size: 0.94em !important;
+            font-weight: 600 !important;
+            line-height: 1.35 !important;
+        }
+        ${R} button.acu-char-ref-inline:hover {
+            border-bottom-style: solid !important;
+            color: var(--acu-text-main) !important;
+        }
+        ${R} .acu-relation-badge {
+            display: inline-block;
+            color: var(--acu-text-main);
+            font-size: 0.85em;
+            background: var(--acu-badge-bg);
+            border: 1px solid color-mix(in srgb, var(--acu-border) 80%, transparent);
+            padding: 1px 7px;
+            border-radius: 8px;
+            line-height: 1.35;
+        }
+        ${R} .acu-multi-attr-container {
+            display: grid !important;
+            grid-template-columns: 1fr 1fr !important;
+            gap: 2px 10px !important;
+            width: 100% !important;
+        }
+        ${R} .acu-attr-item,
+        ${R} .acu-attr-single {
+            display: flex !important;
+            justify-content: space-between !important;
+            align-items: center !important;
+            gap: 6px !important;
+            padding: 2px 0 !important;
+            min-width: 0 !important;
+        }
+        ${R} .acu-attr-name {
+            color: var(--acu-text-sub) !important;
+            font-size: 0.9em !important;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        ${R} .acu-attr-val {
+            color: var(--acu-text-main) !important;
+            font-weight: 700 !important;
+            font-size: 0.95em !important;
+            flex-shrink: 0;
+        }
 
         /* 统一复选框 */
         ${R} .acu-card-checkbox {
@@ -1463,6 +1604,11 @@ export function buildMainStylesText() {
             -webkit-line-clamp: 2;
             -webkit-box-orient: vertical;
             overflow: hidden;
+        }
+        ${R} .acu-dash-kv-val.acu-dash-kv-rich {
+            display: block;
+            -webkit-line-clamp: unset;
+            overflow: visible;
         }
         ${R} .acu-dash-capsule-grid {
             display: grid;

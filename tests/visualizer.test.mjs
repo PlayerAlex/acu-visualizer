@@ -21,6 +21,15 @@ import {
     normalizeCellValue,
 } from '../src/utils.js';
 import { buildCssVarsObject, buildDatabaseThemeCss, buildMainStylesText } from '../src/styles.js';
+import {
+    buildCharacterRefIndex,
+    formatCardTitleDisplay,
+    formatDisplayHeader,
+    parseAttributeString,
+    parseCharacterName,
+    parseRelationshipString,
+    renderDiceCellContent,
+} from '../src/diceCompat.js';
 import { renderTablePanelHtml } from '../src/tableView.js';
 import { renderDashboardHtml } from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
@@ -261,6 +270,104 @@ test('选项表特化与自定义绑定: 仅特化选项表，支持在设置内
     // 禁用选项表特化后，所有表均按普通卡片渲染
     const disabledOptCfg = { ...DEFAULT_CONFIG, optionTable: 'none' };
     assert.equal(renderTablePanelHtml(tablesByName['选项表'], state, disabledOptCfg).includes('acu-option-table-panel'), false);
+});
+
+test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系拆分、属性网格、别名主名与开关切换', () => {
+    const raw = {
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_protag: {
+            uid: 'sheet_protag',
+            name: '主角信息表',
+            orderNo: 0,
+            content: [
+                ['row_id', '姓名', '年龄', '外貌特征（给AI看）', '属性'],
+                ['1', '周砚', '25', '黑发', '{"力量":80,"敏捷":70}'],
+            ],
+        },
+        sheet_core: {
+            uid: 'sheet_core',
+            name: '核心人物表',
+            orderNo: 1,
+            content: [
+                ['row_id', '姓名', '在场状态', '人际关系', '备注'],
+                ['1', '千早爱音,千早,爱音', '在场', '周砚:旧友,搭档; 赵师傅:老板', '无'],
+            ],
+        },
+        sheet_net: {
+            uid: 'sheet_net',
+            name: '关系网络表',
+            orderNo: 2,
+            content: [
+                ['row_id', '网络名称', '关联角色', '关系说明', '标签'],
+                ['1', '城东修理厂', '周砚;千早;赵师傅', '周砚日常工作的小型修理厂', '线索;活跃'],
+            ],
+        },
+    };
+    const { tablesByName } = processJsonData(raw);
+    const refIndex = buildCharacterRefIndex(tablesByName, '周砚');
+
+    assert.equal(parseCharacterName('千早爱音,千早,爱音').displayName, '千早爱音');
+    assert.equal(formatCardTitleDisplay('核心人物表', '千早爱音,千早,爱音', DEFAULT_CONFIG), '千早爱音');
+    assert.equal(formatDisplayHeader('外貌特征（给AI看）', true), '外貌特征');
+    assert.deepEqual(parseAttributeString('力量:80; 敏捷:70'), [
+        { name: '力量', value: '80' },
+        { name: '敏捷', value: '70' },
+    ]);
+    assert.deepEqual(parseAttributeString('2025-10-14 09:00'), [], '时间戳绝不应被误拆为属性键值对');
+    assert.deepEqual(parseRelationshipString('周砚:旧友,搭档; 赵师傅:老板'), [
+        { name: '周砚', relation: '旧友,搭档' },
+        { name: '赵师傅', relation: '老板' },
+    ]);
+
+    const state = {
+        regularTables: tablesByName,
+        diffMap: new Set(),
+        pendingDeletes: new Map(),
+        isMultiSelectMode: false,
+        currentPage: 1,
+        searchTerm: '',
+    };
+
+    // 1. 启用兼容模式（默认）：关联角色拆成胶囊，命中的角色（含逗号别名“千早”）带直览引用属性，关系说明保留标题
+    const netHtml = renderTablePanelHtml(tablesByName['关系网络表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true });
+    assert.ok(netHtml.includes('acu-tag-container'), '关联角色应渲染为胶囊标签容器');
+    assert.ok(netHtml.includes('acu-char-ref-link'), '已建档的关联角色应生成可点击直览芯片');
+    assert.ok(netHtml.includes('data-ref-table="主角信息表"'), '“周砚”应命中主角信息表');
+    assert.ok(netHtml.includes('data-ref-table="核心人物表"'), '别名“千早”应命中核心人物表中的“千早爱音”');
+    assert.ok(netHtml.includes('>赵师傅<'), '未建档角色应保留普通胶囊展示');
+    assert.ok(netHtml.includes('>关系说明<') && netHtml.includes('周砚日常工作的小型修理厂'), '纯叙述“关系说明”不应被关系拆分规则吞掉标签');
+
+    // 2. 核心人物表：别名主名、人际关系对齐行、隐藏无效占位值“无”
+    const coreHtml = renderTablePanelHtml(tablesByName['核心人物表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true });
+    assert.ok(coreHtml.includes('>千早爱音<'), '逗号别名角色标题应显示主名称');
+    assert.ok(coreHtml.includes('acu-relation-container') && coreHtml.includes('acu-hide-label'), '人际关系应按骰子前端关系列表拆分并隐藏重复标签');
+    assert.ok(coreHtml.includes('acu-relation-badge') && coreHtml.includes('旧友,搭档'));
+    assert.equal(coreHtml.includes('>备注<'), false, '无效占位值“无”在兼容模式下应隐藏该行');
+
+    // 3. 主角信息表：列名括号清理 + JSON 双列属性网格 + 数值绿色徽章
+    const protagHtml = renderTablePanelHtml(tablesByName['主角信息表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: true });
+    assert.ok(protagHtml.includes('>外貌特征<') && !protagHtml.includes('给AI看'), '列名括号注释应自动清理');
+    assert.ok(protagHtml.includes('acu-multi-attr-container') && protagHtml.includes('>力量<') && protagHtml.includes('>80<'));
+    assert.ok(protagHtml.includes('acu-badge-green') && protagHtml.includes('>25<'));
+
+    // 4. <user> / {{user}} 占位符展示替换与 XSS 防护
+    const userCell = renderDiceCellContent({
+        rawHeaderName: '关联角色',
+        cell: '<user>;<img src=x onerror=alert(1)>',
+        config: { diceDisplayCompat: true },
+        charRefIndex: refIndex,
+        playerName: '周砚',
+    });
+    assert.ok(userCell.contentHtml.includes('周砚'), '应将 <user> 替换为当前玩家名称');
+    assert.equal(userCell.contentHtml.includes('<img src=x'), false, '恶意脚本载荷必须完整转义');
+
+    // 5. 关闭兼容开关后，彻底还原原始文本与原表头
+    const rawNetHtml = renderTablePanelHtml(tablesByName['关系网络表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: false });
+    assert.equal(rawNetHtml.includes('acu-char-ref-link'), false, '关闭兼容后不应生成关联角色芯片');
+    assert.equal(rawNetHtml.includes('acu-tag-container'), false, '关闭兼容后不应拆分标签容器');
+    assert.ok(rawNetHtml.includes('周砚;千早;赵师傅'), '关闭兼容后应原样展示原始文本');
+    const rawCoreHtml = renderTablePanelHtml(tablesByName['核心人物表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: false });
+    assert.ok(rawCoreHtml.includes('千早爱音,千早,爱音') && rawCoreHtml.includes('>备注<'), '关闭兼容后应完整显示原始标题与“无”字段');
 });
 
 test('通用三列卡槽仪表盘: 零模板特化，对任意表名自动按单行/多行排版、支持自定义卡槽与更新高亮', () => {
@@ -576,7 +683,9 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.equal(mainCss.includes('.acu-nav-dash-btn i'), false, '仪表盘导航按钮图标应与其他表格按钮保持完全一致的美化样式');
     assert.ok(mainCss.includes('.acu-nav-container.acu-actions-bottom-right:not(.collapsed)'), '应包含骰子前端式右下角操作按钮布局样式');
     assert.ok(mainCss.includes('grid-column: span 2 / -1 !important'), '右下角模式应使用网格对齐贴靠末行右侧');
+    assert.ok(mainCss.includes('.acu-relation-container') && mainCss.includes('.acu-char-ref-link') && mainCss.includes('.acu-multi-attr-container'), '应包含骰子前端显示兼容样式');
     assert.equal(DEFAULT_CONFIG.actionsBottomRight, false, '操作按钮右下角默认关闭，开启后生效');
+    assert.equal(DEFAULT_CONFIG.diceDisplayCompat, true, '兼容骰子前端显示应默认开启且可在兼容选项内关闭');
     assert.equal(mainCss.includes('.acu-color-theme-chip'), false, '高亮色区不应存在“默认”按钮样式');
     assert.equal(mainCss.includes('@import url'), false);
 });
@@ -631,6 +740,8 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.ok(html.includes(`>v${SCRIPT_VERSION}<`), '设置页顶部版本徽章应同步当前 SCRIPT_VERSION');
         assert.ok(html.includes('data-group="tables"'), '设置应包含独立的“表格管理”分组');
         assert.ok(html.includes('data-group="navigation"'), '设置应包含独立的“导航管理”分组');
+        assert.ok(html.includes('data-group="compat"'), '设置应包含独立的“兼容选项”分组');
+        assert.ok(html.includes('id="cfg-dice-compat"'), '兼容选项应提供“兼容骰子前端显示”切换按钮');
         assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
         assert.ok(html.includes('id="cfg-option-table"'), '表格管理应提供唯一的选项表特化自定义下拉');
         assert.ok(html.includes('id="acu-table-manager-list"'), '表格管理应包含数据表列表');

@@ -21,6 +21,7 @@ const MODULE_ORDER = [
     './host.js',
     './storage.js',
     './data.js',
+    './diceCompat.js',
     './styles.js',
     './dashboard.js',
     './tableView.js',

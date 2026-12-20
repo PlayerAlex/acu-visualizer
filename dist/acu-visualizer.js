@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.20 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.30 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.20';
+    const SCRIPT_VERSION = '14.30';
     const CONFIG_VERSION = 5;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -66,6 +66,7 @@
         frontendPosition: 'bottom',
         dashboardPosition: 'panel',
         actionsBottomRight: false,
+        diceDisplayCompat: true,
         dbTheme: 'default',
     };
 
@@ -1119,6 +1120,31 @@
         return (typeof window !== 'undefined' && window.AutoCardUpdaterV2API) || null;
     }
 
+    /**
+     * 读取当前酒馆用户 / Persona 显示名（用于兼容骰子前端 <user> / {{user}} 占位符展示）
+     */
+    function getSillyTavernUserName() {
+        for (const w of collectAccessibleWindows()) {
+            try {
+                const ctx = w.SillyTavern && typeof w.SillyTavern.getContext === 'function'
+                    ? w.SillyTavern.getContext()
+                    : null;
+                const nameFromCtx = ctx && typeof ctx.name1 === 'string' ? ctx.name1.trim() : '';
+                if (nameFromCtx) return nameFromCtx;
+            } catch {
+                // ignore
+            }
+            try {
+                if (typeof w.name1 === 'string' && w.name1.trim()) {
+                    return w.name1.trim();
+                }
+            } catch {
+                // ignore
+            }
+        }
+        return '';
+    }
+
     function showToast(type, message, title = '') {
         try {
             const hostWin = getHostWindow();
@@ -1297,7 +1323,7 @@
         return true;
     }
 
-    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, showToast, getHistoryContextKey, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
+    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
   },
   './storage.js': function (exports, __require) {
     /**
@@ -2094,6 +2120,517 @@
     };
 
     Object.assign(exports, { crudService, readTableDataSnapshot, computeHiddenColIndices, readSheetLockState, isRowLocked, isColLocked, isCellLocked, isRowDeleteBlockedByLock, processJsonData, computeDiffMap });
+  },
+  './diceCompat.js': function (exports, __require) {
+    /**
+     * 骰子前端显示兼容层（通用、零模板硬编码，可通过「设置 → 兼容选项 → 兼容骰子前端显示」随时开关）：
+     * 1. <user> / {{user}} 占位符显示替换为当前酒馆用户/Persona 名称（仅影响展示，绝不改写原始单元格数据）
+     * 2. 列名括号注释清理：移除 () / （） / [] / 【】 中的 AI 说明文本，仅影响显示标签
+     * 3. 角色别名主名称解析：逗号分隔角色名（如 "千早爱音,千早,爱音"）自动提取最长主名显示
+     * 4. 关联角色 / 相关角色 / 短标签拆分渲染：自动将分号/逗号/顿号分隔的角色与短词渲染为紧凑胶囊徽章，
+     *    并动态索引全库角色表，命中的关联角色支持直接点击弹出角色档案卡片预览
+     * 5. 人际关系拆分渲染：将「人名:关系; 人名:关系」或「人名(关系);人名(关系)」拆成对齐关系列表（可点击角色名查看档案）
+     * 6. 属性键值对 / JSON 对象拆分：将 {"力量":80,"敏捷":70} 或 "力量:80; 敏捷:70" 渲染为双列属性网格
+     * 7. 数值/等级/状态短文本徽章（.acu-badge-green / .acu-badge-neutral）与无效占位值（-/null/none/无/空 等）静默隐藏
+     */
+
+    const { getSillyTavernUserName } = __require('./host.js');
+    const { escapeAttr, escapeHtml, normalizeCellValue } = __require('./utils.js');
+
+    const INVALID_VALUES = new Set([
+        '-', '--', '—', 'null', 'none', '无', '空', 'n/a', 'undefined', '/', 'nil',
+    ]);
+
+    const IDENTITY_HEADER_KEYWORDS = ['身份'];
+    const RELATIONSHIP_HEADER_KEYWORDS = ['关系', '人际'];
+    const STATUS_BADGE_VALUES = new Set(['是', '否', '有', '无', '死亡', '存活']);
+
+    const CHARACTER_TABLE_KEYWORDS = [
+        '主角', '角色', '人物', '对象', 'npc', '伙伴', '队友', '宠物', '弟子', '成员', 'player', 'character',
+    ];
+
+    const CHARACTER_NAME_COL_KEYWORDS = [
+        '姓名', '名称', '名字', '角色名', '人物名', '人物名称', 'name',
+    ];
+
+    const LINKED_CHAR_EXACT_KEYWORDS = [
+        '关联角色', '相关角色', '涉及角色', '参与角色', '出场角色', '所属角色', '归属角色', '写作角色',
+        '关联人物', '相关人物', '涉及人物', '参与人物', '关联人员', '相关人员', '持有者', '所有者', '归属者',
+    ];
+
+    const LINKED_CHAR_EXCLUDE_KEYWORDS = [
+        '身份', '介绍', '描述', '说明', '内容', '日记', '想法', '经历', '外貌', '穿着', '打扮', '进展', '影响', '走势', '大纲', '指导',
+    ];
+
+    function isDiceDisplayCompatEnabled(config) {
+        return config?.diceDisplayCompat !== false;
+    }
+
+    function isDiceInvalidValue(value) {
+        const lowered = String(value ?? '').trim().toLowerCase();
+        if (!lowered) return false;
+        return INVALID_VALUES.has(lowered);
+    }
+
+    function formatDisplayHeader(rawHeaderName, diceCompat = true) {
+        const raw = String(rawHeaderName ?? '').trim();
+        if (!raw || !diceCompat) return raw;
+        const stripped = raw.replace(/[\(（\[【][^)）\]】]*[\)）\]】]/g, '').trim();
+        return stripped || raw;
+    }
+
+    function replaceUserPlaceholders(text, playerName) {
+        const str = String(text ?? '');
+        if (!str) return str;
+        const resolvedName = typeof playerName === 'string' ? playerName.trim() : getSillyTavernUserName();
+        if (!resolvedName) return str;
+        return str
+            .replace(/<user>/gi, resolvedName)
+            .replace(/\{\{user\}\}/gi, resolvedName);
+    }
+
+    function isCharacterTableName(tableName) {
+        const lower = String(tableName || '').toLowerCase();
+        return CHARACTER_TABLE_KEYWORDS.some(kw => lower.includes(kw));
+    }
+
+    /**
+     * 解析逗号分隔的角色名别名（与骰子前端一致：最长名称为主 key，同长靠前优先）
+     */
+    function parseCharacterName(rawName) {
+        const trimmed = String(rawName ?? '').trim();
+        if (!trimmed) return { displayName: '', aliases: [] };
+        const parts = trimmed.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+        if (parts.length <= 1) return { displayName: trimmed, aliases: [] };
+
+        let bestIdx = 0;
+        for (let i = 1; i < parts.length; i++) {
+            if (parts[i].length > parts[bestIdx].length) bestIdx = i;
+        }
+        const displayName = parts[bestIdx];
+        const aliases = parts.filter((_, idx) => idx !== bestIdx);
+        return { displayName, aliases };
+    }
+
+    function formatCardTitleDisplay(tableName, rawTitle, config, playerName) {
+        const raw = String(rawTitle ?? '').trim();
+        if (!raw) return '未命名';
+        if (!isDiceDisplayCompatEnabled(config)) return raw;
+        const withUser = replaceUserPlaceholders(raw, playerName);
+        if (isCharacterTableName(tableName)) {
+            return parseCharacterName(withUser).displayName || withUser;
+        }
+        return withUser;
+    }
+
+    function findCharacterNameColIndex(table) {
+        if (!table || !Array.isArray(table.headers)) return 1;
+        const visible = Array.isArray(table.visibleColIndices) && table.visibleColIndices.length > 0
+            ? table.visibleColIndices
+            : table.headers.map((_, i) => i).filter(i => i > 0);
+        for (const cIdx of visible) {
+            const h = String(table.headers[cIdx] || '').trim().toLowerCase();
+            if (!h) continue;
+            if (CHARACTER_NAME_COL_KEYWORDS.some(kw => h.includes(kw))) return cIdx;
+        }
+        return visible[0] || 1;
+    }
+
+    function isLikelyCharacterIndexTable(table) {
+        if (!table || !Array.isArray(table.rows) || table.rows.length === 0) return false;
+        if (isCharacterTableName(table.name)) return true;
+        const firstCol = table.visibleColIndices?.[0] || 1;
+        const firstHeader = String(table.headers?.[firstCol] || '').trim();
+        return /^(姓名|角色名|人物名|人物名称|名字)$/.test(firstHeader);
+    }
+
+    /**
+     * 动态构建通用角色引用索引（不写死任何模板表名）：
+     * 扫描当前数据库中所有角色类表，注册主名与逗号别名，供「关联角色 / 相关角色 / 人际关系」点击直览档案
+     */
+    function buildCharacterRefIndex(allTables, playerName) {
+        const index = new Map();
+        if (!allTables || typeof allTables !== 'object') return index;
+
+        const resolvedPlayer = typeof playerName === 'string' ? playerName.trim() : getSillyTavernUserName();
+        const tablesList = Object.values(allTables).filter(isLikelyCharacterIndexTable);
+
+        // 优先索引名称明确含“主角/核心/重要/角色/人物/NPC”的表
+        tablesList.sort((a, b) => {
+            const score = name => {
+                const s = String(name || '');
+                if (s.includes('主角')) return 0;
+                if (s.includes('核心')) return 1;
+                if (s.includes('重要')) return 2;
+                if (isCharacterTableName(s)) return 3;
+                return 4;
+            };
+            return score(a.name) - score(b.name);
+        });
+
+        const register = (key, entry) => {
+            const normalized = String(key || '').trim();
+            if (!normalized || isDiceInvalidValue(normalized)) return;
+            const lowerKey = normalized.toLowerCase();
+            if (!index.has(lowerKey)) {
+                index.set(lowerKey, entry);
+            }
+        };
+
+        for (const table of tablesList) {
+            const nameColIdx = findCharacterNameColIndex(table);
+            for (const row of table.rows) {
+                const rawVal = normalizeCellValue(row.cells?.[nameColIdx]).trim();
+                if (!rawVal || rawVal === 'auto_merged' || isDiceInvalidValue(rawVal)) continue;
+                const replaced = replaceUserPlaceholders(rawVal, resolvedPlayer);
+                const parsed = parseCharacterName(replaced);
+                const entry = {
+                    tableName: table.name,
+                    dataRowIdx: row.dataRowIdx,
+                    titleColIdx: nameColIdx,
+                    displayName: parsed.displayName || replaced,
+                };
+                register(parsed.displayName, entry);
+                for (const alias of parsed.aliases) register(alias, entry);
+                if (rawVal !== replaced) {
+                    const origParsed = parseCharacterName(rawVal);
+                    register(origParsed.displayName, entry);
+                    for (const alias of origParsed.aliases) register(alias, entry);
+                }
+                if (resolvedPlayer && String(table.name || '').includes('主角')) {
+                    register(resolvedPlayer, entry);
+                    register('<user>', entry);
+                    register('{{user}}', entry);
+                }
+            }
+        }
+
+        return index;
+    }
+
+    function lookupCharacterRef(charRefIndex, name, selfContext = null) {
+        if (!charRefIndex || !(charRefIndex instanceof Map) || charRefIndex.size === 0) return null;
+        const key = String(name || '').trim().toLowerCase();
+        if (!key) return null;
+        const hit = charRefIndex.get(key);
+        if (!hit) return null;
+        if (
+            selfContext &&
+            selfContext.tableName === hit.tableName &&
+            selfContext.dataRowIdx === hit.dataRowIdx
+        ) {
+            return null;
+        }
+        return hit;
+    }
+
+    function getDiceBadgeStyle(text) {
+        const str = String(text ?? '').trim();
+        if (!str) return '';
+        if (/^[0-9]+%?$/.test(str) || /^Lv\.\d+$/i.test(str)) return 'acu-badge-green';
+        if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
+        if (STATUS_BADGE_VALUES.has(str)) return 'acu-badge-neutral';
+        return '';
+    }
+
+    function isIdentityHeader(headerName) {
+        const lower = String(headerName || '').toLowerCase();
+        return IDENTITY_HEADER_KEYWORDS.some(kw => lower.includes(kw));
+    }
+
+    function isLinkedCharacterHeader(headerName) {
+        const raw = String(headerName || '').trim();
+        if (!raw) return false;
+        if (LINKED_CHAR_EXACT_KEYWORDS.some(kw => raw.includes(kw))) return true;
+        if (LINKED_CHAR_EXCLUDE_KEYWORDS.some(kw => raw.includes(kw))) return false;
+        return /(角色|人物|成员|人员)/.test(raw);
+    }
+
+    /**
+     * 解析人际关系字符串：
+     * 支持「人名:关系; 人名:关系」「与人名:关系」「人名(关系);人名(关系)」
+     */
+    function parseRelationshipString(str) {
+        const rawStr = String(str ?? '').trim();
+        if (!rawStr) return [];
+        const results = [];
+        const parts = rawStr.split(/[;；]/);
+
+        for (const part of parts) {
+            const trimmed = part.trim();
+            if (!trimmed) continue;
+
+            const colonMatch = trimmed.match(/^与?(.+?)[:：](.+)$/);
+            if (colonMatch) {
+                const name = colonMatch[1].trim();
+                const relation = colonMatch[2].trim();
+                if (name && relation) {
+                    results.push({ name, relation });
+                    continue;
+                }
+            }
+
+            const parenMatch = trimmed.match(/^([^(（]+)[(（]([^)）]+)[)）]$/);
+            if (parenMatch) {
+                results.push({ name: parenMatch[1].trim(), relation: parenMatch[2].trim() });
+                continue;
+            }
+
+            results.push({ name: trimmed, relation: '' });
+        }
+        return results;
+    }
+
+    function isRelationshipCandidate(value, headerName) {
+        const str = String(value ?? '').trim();
+        if (!str) return false;
+        const lowerHeader = String(headerName || '').toLowerCase();
+        if (RELATIONSHIP_HEADER_KEYWORDS.some(kw => lowerHeader.includes(kw))) return true;
+        return /^[^(（;；]+[(（][^)）]+[)）](?:[;；][^(（;；]+[(（][^)）]+[)）])+$/.test(str);
+    }
+
+    /**
+     * 解析属性键值对 / JSON 对象：
+     * - JSON 对象：{"力量": 80, "敏捷": 70}
+     * - 键值对："力量:80; 敏捷:70" 或 "HP:100/100; MP:50/50"
+     * 严格整段校验，绝不误吞普通句子或时间字段
+     */
+    function parseAttributeString(str) {
+        const rawStr = String(str ?? '').trim();
+        if (!rawStr) return [];
+
+        if (rawStr.startsWith('{') && rawStr.endsWith('}')) {
+            try {
+                const obj = JSON.parse(rawStr);
+                if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+                    const entries = Object.entries(obj);
+                    if (entries.length > 0) {
+                        const parsed = [];
+                        for (const [k, v] of entries) {
+                            if (typeof v === 'number' && Number.isFinite(v)) {
+                                parsed.push({ name: k, value: String(v) });
+                            } else if (typeof v === 'string' && /^-?\d+(?:\.\d+)?%?(?:\/\d+)?$/.test(v.trim())) {
+                                parsed.push({ name: k, value: v.trim() });
+                            } else {
+                                return [];
+                            }
+                        }
+                        return parsed;
+                    }
+                }
+            } catch {
+                // 非合法 JSON，继续检查键值对格式
+            }
+        }
+
+        if (rawStr.includes('http://') || rawStr.includes('https://')) return [];
+        const parts = rawStr.split(/[,;，；\s]+/).map(s => s.trim()).filter(Boolean);
+        if (parts.length === 0) return [];
+
+        const results = [];
+        for (const part of parts) {
+            const m = part.match(/^"?([\u4e00-\u9fa5a-zA-Z_][\u4e00-\u9fa5a-zA-Z0-9_]*)"?\s*[:：]\s*"?(-?\d+(?:\.\d+)?%?(?:\/\d+)?)"?$/);
+            if (!m) return [];
+            results.push({ name: m[1], value: m[2] });
+        }
+        return results;
+    }
+
+    function renderCharacterChipHtml(labelText, refHit, badgeClass = 'acu-badge-neutral', inlineMode = false) {
+        const safeText = escapeHtml(labelText);
+        if (!refHit) {
+            if (inlineMode) return `<span class="acu-relation-name">${safeText}</span>`;
+            return `<span class="acu-badge ${badgeClass}">${safeText}</span>`;
+        }
+        const attrs = `data-ref-table="${escapeAttr(refHit.tableName)}" data-ref-row="${refHit.dataRowIdx}" data-ref-col="${refHit.titleColIdx}" title="点击查看「${escapeAttr(refHit.displayName)}」档案"`;
+        if (inlineMode) {
+            return `<button type="button" class="acu-char-ref-link acu-char-ref-inline" ${attrs}>${safeText}</button>`;
+        }
+        return `<button type="button" class="acu-badge ${badgeClass} acu-char-ref-link" ${attrs}><i class="fa-solid fa-user"></i><span>${safeText}</span></button>`;
+    }
+
+    /**
+     * 渲染单元格内容（兼容骰子前端显示）
+     * @returns {{ headerName: string, contentHtml: string, hideLabel: boolean, shouldRender: boolean, isRichBlock: boolean }}
+     */
+    function renderDiceCellContent({
+        rawHeaderName,
+        cell,
+        config,
+        charRefIndex = null,
+        selfContext = null,
+        playerName,
+        allowHideLabel = true,
+        hideInvalid = true,
+    }) {
+        const diceCompat = isDiceDisplayCompatEnabled(config);
+        const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
+        const headerName = formatDisplayHeader(rawHeader, diceCompat);
+        const rawText = normalizeCellValue(cell).trim();
+
+        if (!diceCompat) {
+            return {
+                headerName: rawHeader,
+                contentHtml: escapeHtml(rawText || '—'),
+                hideLabel: false,
+                shouldRender: true,
+                isRichBlock: false,
+            };
+        }
+
+        const displayStr = replaceUserPlaceholders(rawText, playerName);
+
+        if (hideInvalid && (!displayStr || isDiceInvalidValue(displayStr))) {
+            return { headerName, contentHtml: '', hideLabel: false, shouldRender: false, isRichBlock: false };
+        }
+
+        if (!displayStr) {
+            return { headerName, contentHtml: '—', hideLabel: false, shouldRender: true, isRichBlock: false };
+        }
+
+        const isIdentity = isIdentityHeader(rawHeader) || isIdentityHeader(headerName);
+        if (isIdentity) {
+            const badgeStyle = getDiceBadgeStyle(displayStr);
+            const safe = escapeHtml(displayStr);
+            return {
+                headerName,
+                contentHtml: badgeStyle ? `<span class="acu-badge ${badgeStyle}">${safe}</span>` : safe,
+                hideLabel: false,
+                shouldRender: true,
+                isRichBlock: false,
+            };
+        }
+
+        // 1. 人际关系拆分渲染（须至少含一条有效 "人名:关系" 或 "人名(关系)" 结构，防止误吞“关系说明”等纯叙述列）
+        if (isRelationshipCandidate(displayStr, headerName)) {
+            const relations = parseRelationshipString(displayStr).filter(rel =>
+                !rel.relation || !isDiceInvalidValue(rel.relation)
+            );
+            if (relations.length > 0 && relations.some(rel => rel.relation)) {
+                const relHtml = relations.map((rel, idx) => {
+                    const refHit = lookupCharacterRef(charRefIndex, rel.name, selfContext);
+                    const nameHtml = renderCharacterChipHtml(rel.name, refHit, 'acu-badge-neutral', true);
+                    const relBadge = rel.relation
+                        ? `<span class="acu-relation-badge">${escapeHtml(rel.relation)}</span>`
+                        : '';
+                    const dividerCls = idx < relations.length - 1 ? 'acu-relation-divider' : '';
+                    return `<div class="acu-relation-item ${dividerCls}">${nameHtml}${relBadge}</div>`;
+                }).join('');
+                return {
+                    headerName,
+                    contentHtml: `<div class="acu-relation-container">${relHtml}</div>`,
+                    hideLabel: allowHideLabel,
+                    shouldRender: true,
+                    isRichBlock: true,
+                };
+            }
+        }
+
+        // 2. 属性键值对 / JSON 对象拆分
+        const parsedAttrs = parseAttributeString(displayStr);
+        if (parsedAttrs.length > 1) {
+            const attrsHtml = parsedAttrs.map(attr => {
+                const shortName = attr.name.length > 5 ? attr.name.slice(0, 5) : attr.name;
+                return `
+                    <div class="acu-attr-item">
+                        <span class="acu-attr-name" title="${escapeAttr(attr.name)}">${escapeHtml(shortName)}</span>
+                        <span class="acu-attr-val">${escapeHtml(attr.value)}</span>
+                    </div>
+                `;
+            }).join('');
+            return {
+                headerName,
+                contentHtml: `<div class="acu-multi-attr-container">${attrsHtml}</div>`,
+                hideLabel: allowHideLabel,
+                shouldRender: true,
+                isRichBlock: true,
+            };
+        }
+        if (parsedAttrs.length === 1) {
+            const attr = parsedAttrs[0];
+            return {
+                headerName,
+                contentHtml: `
+                    <div class="acu-attr-single">
+                        <span class="acu-attr-name">${escapeHtml(attr.name)}</span>
+                        <span class="acu-attr-val">${escapeHtml(attr.value)}</span>
+                    </div>
+                `,
+                hideLabel: allowHideLabel,
+                shouldRender: true,
+                isRichBlock: true,
+            };
+        }
+
+        // 3. 关联角色 / 相关角色字段兼容（支持 ; / ； / , / ， / 、 分隔与单角色标签，并自动关联跳转角色档案）
+        if (
+            isLinkedCharacterHeader(headerName) &&
+            !displayStr.includes('http') &&
+            !/[。！？\n]/.test(displayStr)
+        ) {
+            const charParts = displayStr
+                .split(/[;；,，、]+/)
+                .map(s => s.trim())
+                .filter(s => s && !isDiceInvalidValue(s));
+            if (charParts.length > 0 && charParts.every(p => p.length <= 16)) {
+                const tagsHtml = charParts.map(name => {
+                    const refHit = lookupCharacterRef(charRefIndex, name, selfContext);
+                    return renderCharacterChipHtml(name, refHit, 'acu-badge-neutral', false);
+                }).join('');
+                return {
+                    headerName,
+                    contentHtml: `<div class="acu-tag-container">${tagsHtml}</div>`,
+                    hideLabel: false,
+                    shouldRender: true,
+                    isRichBlock: charParts.length > 1,
+                };
+            }
+        }
+
+        // 4. 通用短标签分号拆分（骰子前端 shortTags：分号分隔且每项 ≤ 6 字）
+        if (/[;；]/.test(displayStr) && !displayStr.includes('http')) {
+            const parts = displayStr
+                .split(/[;；]/)
+                .map(s => s.trim())
+                .filter(s => s && !isDiceInvalidValue(s));
+            if (parts.length > 1 && parts.every(p => p.length <= 6)) {
+                const tagsHtml = parts.map(part => {
+                    const refHit = lookupCharacterRef(charRefIndex, part, selfContext);
+                    const subStyle = getDiceBadgeStyle(part) || 'acu-badge-neutral';
+                    return renderCharacterChipHtml(part, refHit, subStyle, false);
+                }).join('');
+                return {
+                    headerName,
+                    contentHtml: `<div class="acu-tag-container">${tagsHtml}</div>`,
+                    hideLabel: false,
+                    shouldRender: true,
+                    isRichBlock: true,
+                };
+            }
+            if (parts.length > 0) {
+                return {
+                    headerName,
+                    contentHtml: escapeHtml(parts.join('; ')),
+                    hideLabel: false,
+                    shouldRender: true,
+                    isRichBlock: false,
+                };
+            }
+        }
+
+        // 5. 普通短文本 / 数值 / 状态小徽章
+        const badgeStyle = getDiceBadgeStyle(displayStr);
+        const safeText = escapeHtml(displayStr);
+        return {
+            headerName,
+            contentHtml: badgeStyle ? `<span class="acu-badge ${badgeStyle}">${safeText}</span>` : safeText,
+            hideLabel: false,
+            shouldRender: true,
+            isRichBlock: false,
+        };
+    }
+
+    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseRelationshipString, parseAttributeString, renderDiceCellContent });
   },
   './styles.js': function (exports, __require) {
     /**
@@ -3269,6 +3806,147 @@
                 display: inline-block;
                 animation: acuPulseHighlight 2s infinite;
             }
+            .acu-highlight-changed .acu-badge,
+            .acu-highlight-changed .acu-relation-badge {
+                border-color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+                color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+                background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+            }
+
+            /* ========== 骰子前端显示兼容样式（徽章 / 短标签 / 关联角色 / 人际关系 / 属性网格） ========== */
+            .acu-wrapper${R} .acu-hide-label .acu-card-label,
+            .acu-preview-overlay${R} .acu-hide-label .acu-card-label {
+                display: none !important;
+            }
+            .acu-wrapper${R} .acu-hide-label .acu-card-value,
+            .acu-preview-overlay${R} .acu-hide-label .acu-card-value {
+                width: 100% !important;
+            }
+            ${R} .acu-tag-container {
+                display: flex !important;
+                flex-wrap: wrap !important;
+                gap: 4px !important;
+                align-items: center !important;
+                margin-top: 2px;
+            }
+            ${R} .acu-badge {
+                display: inline-flex !important;
+                align-items: center !important;
+                gap: 4px !important;
+                padding: 1px 8px !important;
+                border-radius: 12px !important;
+                font-size: 0.9em !important;
+                font-weight: 500 !important;
+                line-height: 1.35 !important;
+                vertical-align: middle;
+                max-width: 100%;
+            }
+            ${R} .acu-badge-green {
+                background: var(--acu-success-bg) !important;
+                color: var(--acu-success-text) !important;
+                border: 1px solid transparent !important;
+            }
+            ${R} .acu-badge-neutral {
+                background: var(--acu-badge-bg) !important;
+                color: var(--acu-text-main) !important;
+                border: 1px solid var(--acu-border) !important;
+            }
+            ${R} button.acu-char-ref-link {
+                width: auto !important;
+                min-width: 0 !important;
+                min-height: 0 !important;
+                height: auto !important;
+                margin: 0 !important;
+                cursor: pointer !important;
+                box-shadow: none !important;
+                transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard), color var(--acu-motion-fast) var(--acu-ease-standard) !important;
+            }
+            ${R} button.acu-badge.acu-char-ref-link {
+                border-color: color-mix(in srgb, var(--acu-accent) 48%, var(--acu-border)) !important;
+            }
+            ${R} button.acu-badge.acu-char-ref-link i {
+                font-size: 0.78em !important;
+                color: var(--acu-accent) !important;
+                opacity: 0.9;
+            }
+            ${R} button.acu-badge.acu-char-ref-link:hover {
+                background: color-mix(in srgb, var(--acu-accent) 20%, var(--acu-badge-bg)) !important;
+                border-color: var(--acu-accent) !important;
+                color: var(--acu-text-main) !important;
+            }
+            ${R} .acu-relation-container {
+                display: flex !important;
+                flex-direction: column !important;
+                width: 100% !important;
+            }
+            ${R} .acu-relation-item {
+                display: flex !important;
+                align-items: center !important;
+                flex-wrap: wrap !important;
+                gap: 6px 8px !important;
+                padding: 3px 0 !important;
+            }
+            ${R} .acu-relation-item.acu-relation-divider {
+                border-bottom: 1px dashed color-mix(in srgb, var(--acu-border) 75%, transparent) !important;
+            }
+            ${R} .acu-relation-name {
+                color: var(--acu-text-sub) !important;
+                font-size: 0.94em !important;
+                font-weight: 500 !important;
+            }
+            ${R} button.acu-char-ref-inline {
+                padding: 0 2px !important;
+                border: none !important;
+                border-bottom: 1px dashed color-mix(in srgb, var(--acu-accent) 65%, transparent) !important;
+                border-radius: 0 !important;
+                background: transparent !important;
+                color: var(--acu-accent) !important;
+                font-size: 0.94em !important;
+                font-weight: 600 !important;
+                line-height: 1.35 !important;
+            }
+            ${R} button.acu-char-ref-inline:hover {
+                border-bottom-style: solid !important;
+                color: var(--acu-text-main) !important;
+            }
+            ${R} .acu-relation-badge {
+                display: inline-block;
+                color: var(--acu-text-main);
+                font-size: 0.85em;
+                background: var(--acu-badge-bg);
+                border: 1px solid color-mix(in srgb, var(--acu-border) 80%, transparent);
+                padding: 1px 7px;
+                border-radius: 8px;
+                line-height: 1.35;
+            }
+            ${R} .acu-multi-attr-container {
+                display: grid !important;
+                grid-template-columns: 1fr 1fr !important;
+                gap: 2px 10px !important;
+                width: 100% !important;
+            }
+            ${R} .acu-attr-item,
+            ${R} .acu-attr-single {
+                display: flex !important;
+                justify-content: space-between !important;
+                align-items: center !important;
+                gap: 6px !important;
+                padding: 2px 0 !important;
+                min-width: 0 !important;
+            }
+            ${R} .acu-attr-name {
+                color: var(--acu-text-sub) !important;
+                font-size: 0.9em !important;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            ${R} .acu-attr-val {
+                color: var(--acu-text-main) !important;
+                font-weight: 700 !important;
+                font-size: 0.95em !important;
+                flex-shrink: 0;
+            }
 
             /* 统一复选框 */
             ${R} .acu-card-checkbox {
@@ -3561,6 +4239,11 @@
                 -webkit-line-clamp: 2;
                 -webkit-box-orient: vertical;
                 overflow: hidden;
+            }
+            ${R} .acu-dash-kv-val.acu-dash-kv-rich {
+                display: block;
+                -webkit-line-clamp: unset;
+                overflow: visible;
             }
             ${R} .acu-dash-capsule-grid {
                 display: grid;
@@ -4548,6 +5231,7 @@
      */
 
     const { ROOT_CLASS, TAB_DASHBOARD } = __require('./constants.js');
+    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceDisplayCompatEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { getJQ } = __require('./host.js');
     const { getDashConfig, getDashEmbCollapsed, saveDashEmbCollapsed } = __require('./storage.js');
     const { escapeAttr, escapeHtml, getIconForTableName, isTableSpecializedAsOption, normalizeCellValue, } = __require('./utils.js');
@@ -4670,7 +5354,7 @@
         return count;
     }
 
-    function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm) {
+    function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRefIndex) {
         if (!table || !table.rows || table.rows.length === 0) {
             return { html: '<div class="acu-empty-hint">暂无数据</div>', matchCount: 0 };
         }
@@ -4691,13 +5375,24 @@
             ? slotCfg.showCols.map(Number).filter(c => visibleCols.includes(c))
             : visibleCols;
         const isRowNew = Boolean(config?.highlightNew && diffMap?.has(`${table.key}::row::${targetRow.rowId}`));
+        const selfContext = { tableName: table.name, dataRowIdx: targetRow.dataRowIdx };
 
         const rowsHtml = [];
         for (const cIdx of explicitCols) {
             const val = normalizeCellValue(targetRow.cells[cIdx]).trim();
             if (!val || val === 'auto_merged') continue;
-            const label = normalizeCellValue(headers[cIdx]).trim() || `列${cIdx}`;
-            if (searchTerm && !label.toLowerCase().includes(searchTerm) && !val.toLowerCase().includes(searchTerm)) {
+            const rawLabel = normalizeCellValue(headers[cIdx]).trim() || `列${cIdx}`;
+            const rendered = renderDiceCellContent({
+                rawHeaderName: rawLabel,
+                cell: val,
+                config,
+                charRefIndex,
+                selfContext,
+                allowHideLabel: false,
+                hideInvalid: true,
+            });
+            if (!rendered.shouldRender) continue;
+            if (searchTerm && !rendered.headerName.toLowerCase().includes(searchTerm) && !val.toLowerCase().includes(searchTerm)) {
                 continue;
             }
             const changed = Boolean(
@@ -4705,8 +5400,8 @@
             );
             rowsHtml.push(`
                 <div class="acu-dash-kv-row acu-dash-clickable acu-dash-preview-trigger" data-tname="${escapeAttr(table.name)}" data-row="${targetRow.dataRowIdx}" title="点击查看完整卡片">
-                    <span class="acu-dash-kv-label">${escapeHtml(label)}</span>
-                    <span class="acu-dash-kv-val ${changed ? 'acu-highlight-changed' : ''}">${escapeHtml(val)}</span>
+                    <span class="acu-dash-kv-label">${escapeHtml(rendered.headerName)}</span>
+                    <span class="acu-dash-kv-val ${rendered.isRichBlock ? 'acu-dash-kv-rich' : ''} ${changed ? 'acu-highlight-changed' : ''}">${rendered.contentHtml}</span>
                 </div>
             `);
         }
@@ -4740,6 +5435,7 @@
         for (const row of table.rows) {
             const val = normalizeCellValue(row.cells[targetColIdx]).trim();
             if (!val || val === 'auto_merged') continue;
+            const displayVal = formatCardTitleDisplay(table.name, val, config);
             const subRaw = subColIdx > 0 ? normalizeCellValue(row.cells[subColIdx]).trim() : '';
             const subVal = subRaw && subRaw !== 'auto_merged' ? subRaw : '';
             if (searchTerm) {
@@ -4749,7 +5445,7 @@
                 if (!hit) continue;
             }
             const changed = isRowHighlighted(table, row, diffMap, config);
-            const tooltip = subVal ? `${val} · ${subVal}` : val;
+            const tooltip = subVal ? `${displayVal} · ${subVal}` : displayVal;
             itemsHtml.push(`
                 <div class="acu-dash-capsule-item acu-dash-clickable acu-dash-preview-trigger ${changed ? 'acu-dash-item-changed' : ''}"
                      data-tname="${escapeAttr(table.name)}"
@@ -4757,7 +5453,7 @@
                      data-col="${targetColIdx}"
                      title="${escapeAttr(tooltip)}">
                     ${showIcon ? `<i class="fa-solid ${escapeAttr(iconClass)}"></i>` : ''}
-                    <span>${escapeHtml(val)}</span>
+                    <span>${escapeHtml(displayVal)}</span>
                 </div>
             `);
         }
@@ -4774,7 +5470,7 @@
         };
     }
 
-    function renderSlotBody(slotId, slotCfg, tables, diffMap, config, searchTerm) {
+    function renderSlotBody(slotId, slotCfg, tables, diffMap, config, searchTerm, charRefIndex) {
         if (!slotCfg || slotCfg.isEmpty) {
             return {
                 html: `
@@ -4796,12 +5492,12 @@
             };
         }
         if (slotCfg.rule === 'kv') {
-            return renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm);
+            return renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRefIndex);
         }
         return renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm);
     }
 
-    function renderGroupCard(group, slots, tables, isEditing, diffMap, config, activeTabsMap, searchTerm) {
+    function renderGroupCard(group, slots, tables, isEditing, diffMap, config, activeTabsMap, searchTerm, charRefIndex) {
         const visibleIds = isEditing
             ? group.slotIds
             : group.slotIds.filter(id => slots[id] && !slots[id].isEmpty);
@@ -4811,7 +5507,7 @@
         const renderedSlots = visibleIds.map(sid => {
             const cfg = slots[sid] || { isEmpty: true };
             const table = cfg.isEmpty ? null : resolveTableBySlot(tables, cfg);
-            const body = renderSlotBody(sid, cfg, tables, diffMap, config, searchTerm);
+            const body = renderSlotBody(sid, cfg, tables, diffMap, config, searchTerm, charRefIndex);
             const changeCount = !cfg.isEmpty && table ? countTableChanges(table, diffMap, config) : 0;
             return { sid, cfg, table, body, changeCount };
         });
@@ -4898,11 +5594,12 @@
         const tables = tablesByName || {};
         const { slots, isAutoGenerated } = resolveEffectiveDashSlots(tables, orderedNames, config, dashConfig);
         const normalizedSearch = String(searchTerm || '').trim().toLowerCase();
+        const charRefIndex = isDiceDisplayCompatEnabled(config) ? buildCharacterRefIndex(tables) : null;
 
         const renderedCols = [];
         for (const col of DASHBOARD_COLUMNS) {
             const groupsHtml = col.groups
-                .map(g => renderGroupCard(g, slots, tables, isEditing, diffMap, config, activeTabs, normalizedSearch))
+                .map(g => renderGroupCard(g, slots, tables, isEditing, diffMap, config, activeTabs, normalizedSearch, charRefIndex))
                 .filter(Boolean)
                 .join('');
             if (groupsHtml) {
@@ -5071,6 +5768,7 @@
      */
 
     const { isCellLocked, isRowLocked } = __require('./data.js');
+    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceDisplayCompatEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { extractOptionEntries } = __require('./optionsPanel.js');
     const { getReverseOrderTables, getTableStyles } = __require('./storage.js');
     const { escapeAttr, escapeHtml, getIconForTableName, isTableSpecializedAsOption, normalizeCellValue } = __require('./utils.js');
@@ -5380,6 +6078,9 @@
                 <div class="acu-card-grid">
         `;
 
+        const diceCompat = isDiceDisplayCompatEnabled(config);
+        const charRefIndex = diceCompat ? buildCharacterRefIndex(state.regularTables) : null;
+
         if (slicedRows.length === 0) {
             html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
         }
@@ -5390,8 +6091,10 @@
             const isPendingDelete = state.pendingDeletes.has(deleteKey);
             const rowLocked = isRowLocked(table, realIndex);
             const rawTitle = normalizeCellValue(row.cells[titleColIndex]).trim() || '未命名';
+            const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
             const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
             const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
+            const selfContext = { tableName, dataRowIdx: realIndex };
 
             const bodyCols = table.visibleColIndices.filter(cIdx => {
                 if (cIdx === titleColIndex) return false;
@@ -5399,14 +6102,30 @@
                 return trimmed !== 'auto_merged';
             });
 
+            const preparedBodyCells = [];
+            for (const cIdx of bodyCols) {
+                const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
+                const cellText = normalizeCellValue(row.cells[cIdx]);
+                const trimmed = cellText.trim();
+                const rendered = renderDiceCellContent({
+                    rawHeaderName,
+                    cell: cellText,
+                    config,
+                    charRefIndex,
+                    selfContext,
+                    allowHideLabel: true,
+                    hideInvalid: true,
+                });
+                if (!rendered.shouldRender) continue;
+                const isFullWidth = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || trimmed.includes('\n');
+                preparedBodyCells.push({ cIdx, trimmed, rendered, isFullWidth });
+            }
+
             let bodyRowsHtml = '';
             let gridColCount = 0;
 
-            for (let i = 0; i < bodyCols.length; i++) {
-                const cIdx = bodyCols[i];
-                const headerName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
-                const cellText = normalizeCellValue(row.cells[cIdx]);
-                const trimmed = cellText.trim();
+            for (let i = 0; i < preparedBodyCells.length; i++) {
+                const { cIdx, rendered, isFullWidth } = preparedBodyCells[i];
 
                 const cellLocked = isCellLocked(table, realIndex, cIdx);
                 const isCellChanged = Boolean(
@@ -5418,30 +6137,28 @@
                 const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
                 const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
 
-                const isLongValue = trimmed.length > 42 || trimmed.includes('\n');
                 let spanFull = false;
                 if (isGridMode) {
-                    if (isLongValue || codeIdx > 0) {
+                    if (isFullWidth || codeIdx > 0) {
                         spanFull = true;
                         gridColCount = 0;
                     } else {
                         gridColCount++;
-                        const nextIdx = bodyCols[i + 1];
-                        const nextIsLong = nextIdx === undefined
-                            || normalizeCellValue(row.cells[nextIdx]).trim().length > 42
-                            || normalizeCellValue(row.cells[nextIdx]).includes('\n');
-                        if (gridColCount % 2 === 1 && nextIsLong) {
+                        const nextItem = preparedBodyCells[i + 1];
+                        const nextIsFull = !nextItem || nextItem.isFullWidth;
+                        if (gridColCount % 2 === 1 && nextIsFull) {
                             spanFull = true;
                             gridColCount = 0;
                         }
                     }
                 }
 
+                const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
                 const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
                 bodyRowsHtml += `
-                    <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${lockedCls}" ${attrs}>
-                        <div class="acu-card-label"><span>${escapeHtml(headerName)}${lockTag}</span></div>
-                        <div class="acu-card-value ${highlightCls}">${escapeHtml(trimmed || '—')}</div>
+                    <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${attrs}>
+                        <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
+                        <div class="acu-card-value ${highlightCls}">${rendered.contentHtml}</div>
                     </div>
                 `;
             }
@@ -5457,7 +6174,7 @@
                               data-row="${realIndex}"
                               data-rowid="${escapeAttr(row.rowId)}"
                               data-col="${titleColIndex}"
-                              title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(rawTitle)}</span>
+                              title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(displayTitle)}</span>
                         ${state.isMultiSelectMode ? `
                             <input type="checkbox" class="acu-card-checkbox"
                                    data-delete-key="${escapeAttr(deleteKey)}"
@@ -5629,6 +6346,7 @@
     const { ACTION_BUTTON_DEFS, DEFAULT_ACTION_ORDER, EVENT_NS, FONTS, HIGHLIGHT_COLORS, ROOT_CLASS, SCRIPT_VERSION, TAB_DASHBOARD, THEMES, } = __require('./constants.js');
     const { DASHBOARD_ALL_SLOT_IDS, resolveEffectiveDashSlots, } = __require('./dashboard.js');
     const { crudService, isCellLocked, isRowDeleteBlockedByLock, isRowLocked, } = __require('./data.js');
+    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceDisplayCompatEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { getDB, getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
     const { getActiveTabState, getConfig, getDashConfig, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSettingsExpandedGroups, getTableStyles, saveActionOrder, saveConfig, saveDashConfig, saveHiddenTables, saveReverseOrderTables, saveSettingsExpandedGroups, saveTableOrder, saveTableStyles, } = __require('./storage.js');
     const { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
@@ -5663,7 +6381,7 @@
         `;
     }
 
-    function showQuickViewModal(row, table, titleColIdx) {
+    function showQuickViewModal(row, table, titleColIdx, allTables = null) {
         const $ = getJQ();
         if (!$ || !row || !table) return;
         const config = getConfig();
@@ -5675,22 +6393,43 @@
         const resolvedTitleCol = (Number.isInteger(titleColIdx) && titleColIdx > 0)
             ? titleColIdx
             : (table.visibleColIndices[0] || 1);
-        const titleVal = normalizeCellValue(row.cells[resolvedTitleCol]).trim() || table.name;
+        const rawTitleVal = normalizeCellValue(row.cells[resolvedTitleCol]).trim() || table.name;
+        const titleVal = formatCardTitleDisplay(table.name, rawTitleVal, config);
+        const diceCompat = isDiceDisplayCompatEnabled(config);
+        const charRefIndex = diceCompat && allTables ? buildCharacterRefIndex(allTables) : null;
+        const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
 
         const bodyCols = table.visibleColIndices.filter(cIdx => {
             const trimmed = normalizeCellValue(row.cells[cIdx]).trim();
             return trimmed !== 'auto_merged';
         });
 
-        const rowsHtml = bodyCols.map((cIdx, i) => {
-            const headerName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
-            const val = normalizeCellValue(row.cells[cIdx]).trim() || '—';
-            const isLastOdd = isGridMode && i === bodyCols.length - 1 && bodyCols.length % 2 === 1;
-            const isLong = isGridMode && (val.length > 42 || val.includes('\n'));
+        const preparedRows = [];
+        for (const cIdx of bodyCols) {
+            const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
+            const rawCell = normalizeCellValue(row.cells[cIdx]);
+            const rendered = renderDiceCellContent({
+                rawHeaderName,
+                cell: rawCell,
+                config,
+                charRefIndex,
+                selfContext,
+                allowHideLabel: true,
+                hideInvalid: true,
+            });
+            if (!rendered.shouldRender) continue;
+            const trimmed = rawCell.trim();
+            const isFull = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || trimmed.includes('\n');
+            preparedRows.push({ rendered, isFull });
+        }
+
+        const rowsHtml = preparedRows.map(({ rendered, isFull }, i) => {
+            const isLastOdd = isGridMode && i === preparedRows.length - 1 && preparedRows.length % 2 === 1;
+            const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
             return `
-                <div class="acu-card-row ${isLastOdd || isLong ? 'acu-grid-span-full' : ''}" style="cursor:default;">
-                    <div class="acu-card-label"><span>${escapeHtml(headerName)}</span></div>
-                    <div class="acu-card-value">${escapeHtml(val)}</div>
+                <div class="acu-card-row ${isLastOdd || isFull ? 'acu-grid-span-full' : ''} ${hideLabelCls}" style="cursor:default;">
+                    <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}</span></div>
+                    <div class="acu-card-value">${rendered.contentHtml}</div>
                 </div>
             `;
         }).join('');
@@ -5701,7 +6440,7 @@
                 <div class="acu-data-card">
                     <div class="acu-card-header">
                         <span class="acu-card-index"><i class="fa-solid ${escapeAttr(getIconForTableName(table.name))}"></i> ${escapeHtml(table.name)}</span>
-                        <span class="acu-editable-title" style="cursor:default;">${escapeHtml(titleVal)}</span>
+                        <span class="acu-editable-title" style="cursor:default;" title="${escapeAttr(rawTitleVal)}">${escapeHtml(titleVal)}</span>
                         <button type="button" class="acu-card-preview-close" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
                     </div>
                     <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
@@ -5719,6 +6458,21 @@
         };
         unbindEsc = bindEscToClose(close);
 
+        $overlay.on('click', '.acu-char-ref-link', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!allTables) return;
+            const refTableName = $(this).attr('data-ref-table');
+            const refRowIdx = Number($(this).attr('data-ref-row'));
+            const refColAttr = $(this).attr('data-ref-col');
+            const refColIdx = refColAttr !== undefined && refColAttr !== '' ? Number(refColAttr) : undefined;
+            const targetTable = refTableName && allTables[refTableName];
+            const targetRow = targetTable && targetTable.rows[refRowIdx];
+            if (targetTable && targetRow) {
+                unbindEsc();
+                showQuickViewModal(targetRow, targetTable, refColIdx, allTables);
+            }
+        });
         $overlay.find('#qv-close').on('click', close);
         $overlay.on('click', e => {
             if ($(e.target).hasClass('acu-preview-overlay')) close();
@@ -6697,6 +7451,23 @@
                                 </div>
                             </div>
                         </div>
+
+                        <!-- 6. 兼容选项 -->
+                        <div class="acu-settings-group ${isExpanded('compat') ? '' : 'collapsed'}" data-group="compat">
+                            <div class="acu-settings-group-title">
+                                <span class="acu-settings-group-title-main">
+                                    <i class="fa-solid ${chevronOf('compat')} acu-group-chevron"></i>
+                                    <i class="fa-solid fa-puzzle-piece"></i>
+                                    <span>兼容选项</span>
+                                </span>
+                            </div>
+                            <div class="acu-settings-group-body">
+                                <div class="acu-setting-row">
+                                    <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端显示</span></div>
+                                    ${renderSegmented('cfg-dice-compat', '兼容骰子前端显示', enableDisableOpts, config.diceDisplayCompat !== false ? 'enabled' : 'disabled')}
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -6868,6 +7639,8 @@
 
         // 导航管理（操作按钮右下角开关 + 导航标签含仪表盘排序/显隐 + 底部 5 个操作按钮排序）
         bindSegmented('cfg-actions-bottom-right', val => updateCfg({ actionsBottomRight: val === 'enabled' }, true));
+        // 兼容选项
+        bindSegmented('cfg-dice-compat', val => updateCfg({ diceDisplayCompat: val === 'enabled' }, true));
         $dialog.find('#acu-nav-order-list')
             .on('click', '.acu-nav-toggle-vis', function () {
                 const navKey = $(this).attr('data-nav-key');
@@ -7947,9 +8720,24 @@
                 }
             });
 
+            // 关联角色芯片点击直接弹出对应角色档案卡片预览（兼容骰子前端显示）
+            $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-char-ref-link`, function (e) {
+                if (state.isMultiSelectMode) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const refTableName = $(this).attr('data-ref-table');
+                const refRowIdx = Number($(this).attr('data-ref-row'));
+                const refColAttr = $(this).attr('data-ref-col');
+                const refColIdx = refColAttr !== undefined && refColAttr !== '' ? Number(refColAttr) : undefined;
+                const table = refTableName && state.regularTables[refTableName];
+                const row = table && table.rows[refRowIdx];
+                if (table && row) showQuickViewModal(row, table, refColIdx, state.regularTables);
+            });
+
             // 单元格点击上下文菜单
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-cell`, function (e) {
                 if (state.isMultiSelectMode) return;
+                if ($(e.target).closest('.acu-char-ref-link').length) return;
                 e.stopPropagation();
                 const sheetKey = $(this).attr('data-key');
                 const dataRowIdx = Number($(this).attr('data-row'));
@@ -8094,6 +8882,7 @@
                 }
             });
             $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-preview-trigger`, function (e) {
+                if ($(e.target).closest('.acu-char-ref-link').length) return;
                 e.stopPropagation();
                 const tName = $(this).attr('data-tname');
                 const rowIdx = Number($(this).attr('data-row'));
@@ -8101,7 +8890,7 @@
                 const colIdx = colAttr !== undefined && colAttr !== '' ? Number(colAttr) : undefined;
                 const table = tName && state.regularTables[tName];
                 const row = table && table.rows[rowIdx];
-                if (table && row) showQuickViewModal(row, table, colIdx);
+                if (table && row) showQuickViewModal(row, table, colIdx, state.regularTables);
             });
 
             // 行动选项面板交互（骰子风 .acu-opt-header + .acu-opt-btn）

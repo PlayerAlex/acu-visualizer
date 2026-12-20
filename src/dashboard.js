@@ -6,6 +6,12 @@
  */
 
 import { ROOT_CLASS, TAB_DASHBOARD } from './constants.js';
+import {
+    buildCharacterRefIndex,
+    formatCardTitleDisplay,
+    isDiceDisplayCompatEnabled,
+    renderDiceCellContent,
+} from './diceCompat.js';
 import { getJQ } from './host.js';
 import { getDashConfig, getDashEmbCollapsed, saveDashEmbCollapsed } from './storage.js';
 import {
@@ -134,7 +140,7 @@ function countTableChanges(table, diffMap, config) {
     return count;
 }
 
-function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm) {
+function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRefIndex) {
     if (!table || !table.rows || table.rows.length === 0) {
         return { html: '<div class="acu-empty-hint">暂无数据</div>', matchCount: 0 };
     }
@@ -155,13 +161,24 @@ function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm) {
         ? slotCfg.showCols.map(Number).filter(c => visibleCols.includes(c))
         : visibleCols;
     const isRowNew = Boolean(config?.highlightNew && diffMap?.has(`${table.key}::row::${targetRow.rowId}`));
+    const selfContext = { tableName: table.name, dataRowIdx: targetRow.dataRowIdx };
 
     const rowsHtml = [];
     for (const cIdx of explicitCols) {
         const val = normalizeCellValue(targetRow.cells[cIdx]).trim();
         if (!val || val === 'auto_merged') continue;
-        const label = normalizeCellValue(headers[cIdx]).trim() || `列${cIdx}`;
-        if (searchTerm && !label.toLowerCase().includes(searchTerm) && !val.toLowerCase().includes(searchTerm)) {
+        const rawLabel = normalizeCellValue(headers[cIdx]).trim() || `列${cIdx}`;
+        const rendered = renderDiceCellContent({
+            rawHeaderName: rawLabel,
+            cell: val,
+            config,
+            charRefIndex,
+            selfContext,
+            allowHideLabel: false,
+            hideInvalid: true,
+        });
+        if (!rendered.shouldRender) continue;
+        if (searchTerm && !rendered.headerName.toLowerCase().includes(searchTerm) && !val.toLowerCase().includes(searchTerm)) {
             continue;
         }
         const changed = Boolean(
@@ -169,8 +186,8 @@ function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm) {
         );
         rowsHtml.push(`
             <div class="acu-dash-kv-row acu-dash-clickable acu-dash-preview-trigger" data-tname="${escapeAttr(table.name)}" data-row="${targetRow.dataRowIdx}" title="点击查看完整卡片">
-                <span class="acu-dash-kv-label">${escapeHtml(label)}</span>
-                <span class="acu-dash-kv-val ${changed ? 'acu-highlight-changed' : ''}">${escapeHtml(val)}</span>
+                <span class="acu-dash-kv-label">${escapeHtml(rendered.headerName)}</span>
+                <span class="acu-dash-kv-val ${rendered.isRichBlock ? 'acu-dash-kv-rich' : ''} ${changed ? 'acu-highlight-changed' : ''}">${rendered.contentHtml}</span>
             </div>
         `);
     }
@@ -204,6 +221,7 @@ function renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm) {
     for (const row of table.rows) {
         const val = normalizeCellValue(row.cells[targetColIdx]).trim();
         if (!val || val === 'auto_merged') continue;
+        const displayVal = formatCardTitleDisplay(table.name, val, config);
         const subRaw = subColIdx > 0 ? normalizeCellValue(row.cells[subColIdx]).trim() : '';
         const subVal = subRaw && subRaw !== 'auto_merged' ? subRaw : '';
         if (searchTerm) {
@@ -213,7 +231,7 @@ function renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm) {
             if (!hit) continue;
         }
         const changed = isRowHighlighted(table, row, diffMap, config);
-        const tooltip = subVal ? `${val} · ${subVal}` : val;
+        const tooltip = subVal ? `${displayVal} · ${subVal}` : displayVal;
         itemsHtml.push(`
             <div class="acu-dash-capsule-item acu-dash-clickable acu-dash-preview-trigger ${changed ? 'acu-dash-item-changed' : ''}"
                  data-tname="${escapeAttr(table.name)}"
@@ -221,7 +239,7 @@ function renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm) {
                  data-col="${targetColIdx}"
                  title="${escapeAttr(tooltip)}">
                 ${showIcon ? `<i class="fa-solid ${escapeAttr(iconClass)}"></i>` : ''}
-                <span>${escapeHtml(val)}</span>
+                <span>${escapeHtml(displayVal)}</span>
             </div>
         `);
     }
@@ -238,7 +256,7 @@ function renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm) {
     };
 }
 
-function renderSlotBody(slotId, slotCfg, tables, diffMap, config, searchTerm) {
+function renderSlotBody(slotId, slotCfg, tables, diffMap, config, searchTerm, charRefIndex) {
     if (!slotCfg || slotCfg.isEmpty) {
         return {
             html: `
@@ -260,12 +278,12 @@ function renderSlotBody(slotId, slotCfg, tables, diffMap, config, searchTerm) {
         };
     }
     if (slotCfg.rule === 'kv') {
-        return renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm);
+        return renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRefIndex);
     }
     return renderCapsuleSlotContent(table, slotCfg, diffMap, config, searchTerm);
 }
 
-function renderGroupCard(group, slots, tables, isEditing, diffMap, config, activeTabsMap, searchTerm) {
+function renderGroupCard(group, slots, tables, isEditing, diffMap, config, activeTabsMap, searchTerm, charRefIndex) {
     const visibleIds = isEditing
         ? group.slotIds
         : group.slotIds.filter(id => slots[id] && !slots[id].isEmpty);
@@ -275,7 +293,7 @@ function renderGroupCard(group, slots, tables, isEditing, diffMap, config, activ
     const renderedSlots = visibleIds.map(sid => {
         const cfg = slots[sid] || { isEmpty: true };
         const table = cfg.isEmpty ? null : resolveTableBySlot(tables, cfg);
-        const body = renderSlotBody(sid, cfg, tables, diffMap, config, searchTerm);
+        const body = renderSlotBody(sid, cfg, tables, diffMap, config, searchTerm, charRefIndex);
         const changeCount = !cfg.isEmpty && table ? countTableChanges(table, diffMap, config) : 0;
         return { sid, cfg, table, body, changeCount };
     });
@@ -362,11 +380,12 @@ export function renderDashboardHtml(
     const tables = tablesByName || {};
     const { slots, isAutoGenerated } = resolveEffectiveDashSlots(tables, orderedNames, config, dashConfig);
     const normalizedSearch = String(searchTerm || '').trim().toLowerCase();
+    const charRefIndex = isDiceDisplayCompatEnabled(config) ? buildCharacterRefIndex(tables) : null;
 
     const renderedCols = [];
     for (const col of DASHBOARD_COLUMNS) {
         const groupsHtml = col.groups
-            .map(g => renderGroupCard(g, slots, tables, isEditing, diffMap, config, activeTabs, normalizedSearch))
+            .map(g => renderGroupCard(g, slots, tables, isEditing, diffMap, config, activeTabs, normalizedSearch, charRefIndex))
             .filter(Boolean)
             .join('');
         if (groupsHtml) {

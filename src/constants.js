@@ -3,7 +3,7 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.20';
+export const SCRIPT_VERSION = '14.30';
 export const CONFIG_VERSION = 5;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const EVENT_NS = '.acu_fe';
@@ -61,6 +61,7 @@ export const DEFAULT_CONFIG = {
     frontendPosition: 'bottom',
     dashboardPosition: 'panel',
     actionsBottomRight: false,
+    diceDisplayCompat: true,
     dbTheme: 'default',
 };
 

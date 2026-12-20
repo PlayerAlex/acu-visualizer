@@ -121,6 +121,31 @@ export function getDBv2() {
     return (typeof window !== 'undefined' && window.AutoCardUpdaterV2API) || null;
 }
 
+/**
+ * 读取当前酒馆用户 / Persona 显示名（用于兼容骰子前端 <user> / {{user}} 占位符展示）
+ */
+export function getSillyTavernUserName() {
+    for (const w of collectAccessibleWindows()) {
+        try {
+            const ctx = w.SillyTavern && typeof w.SillyTavern.getContext === 'function'
+                ? w.SillyTavern.getContext()
+                : null;
+            const nameFromCtx = ctx && typeof ctx.name1 === 'string' ? ctx.name1.trim() : '';
+            if (nameFromCtx) return nameFromCtx;
+        } catch {
+            // ignore
+        }
+        try {
+            if (typeof w.name1 === 'string' && w.name1.trim()) {
+                return w.name1.trim();
+            }
+        } catch {
+            // ignore
+        }
+    }
+    return '';
+}
+
 export function showToast(type, message, title = '') {
     try {
         const hostWin = getHostWindow();

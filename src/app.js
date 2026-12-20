@@ -1065,9 +1065,24 @@ export function createVisualizerApp() {
             }
         });
 
+        // 关联角色芯片点击直接弹出对应角色档案卡片预览（兼容骰子前端显示）
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-char-ref-link`, function (e) {
+            if (state.isMultiSelectMode) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const refTableName = $(this).attr('data-ref-table');
+            const refRowIdx = Number($(this).attr('data-ref-row'));
+            const refColAttr = $(this).attr('data-ref-col');
+            const refColIdx = refColAttr !== undefined && refColAttr !== '' ? Number(refColAttr) : undefined;
+            const table = refTableName && state.regularTables[refTableName];
+            const row = table && table.rows[refRowIdx];
+            if (table && row) showQuickViewModal(row, table, refColIdx, state.regularTables);
+        });
+
         // 单元格点击上下文菜单
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-cell`, function (e) {
             if (state.isMultiSelectMode) return;
+            if ($(e.target).closest('.acu-char-ref-link').length) return;
             e.stopPropagation();
             const sheetKey = $(this).attr('data-key');
             const dataRowIdx = Number($(this).attr('data-row'));
@@ -1212,6 +1227,7 @@ export function createVisualizerApp() {
             }
         });
         $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-preview-trigger`, function (e) {
+            if ($(e.target).closest('.acu-char-ref-link').length) return;
             e.stopPropagation();
             const tName = $(this).attr('data-tname');
             const rowIdx = Number($(this).attr('data-row'));
@@ -1219,7 +1235,7 @@ export function createVisualizerApp() {
             const colIdx = colAttr !== undefined && colAttr !== '' ? Number(colAttr) : undefined;
             const table = tName && state.regularTables[tName];
             const row = table && table.rows[rowIdx];
-            if (table && row) showQuickViewModal(row, table, colIdx);
+            if (table && row) showQuickViewModal(row, table, colIdx, state.regularTables);
         });
 
         // 行动选项面板交互（骰子风 .acu-opt-header + .acu-opt-btn）
