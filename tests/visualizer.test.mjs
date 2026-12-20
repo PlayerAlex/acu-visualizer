@@ -29,6 +29,7 @@ import {
     buildDatabaseThemeCss,
     buildMainStylesText,
     buildNoticeBubbleAppearance,
+    discoverNoticeBubbleWhiteBevelSelectors,
     resolveEffectiveDbThemeId,
     syncDatabaseNoticeBubble,
 } from '../src/styles.js';
@@ -962,7 +963,15 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.equal(resolveEffectiveDbThemeId({ theme: 'dark', dbTheme: 'default' }), null);
     assert.equal(buildDatabaseThemeCss({ theme: 'dark', dbTheme: 'default' }), '', '不覆写时不应输出数据库覆写 CSS');
 
-    const dbCss = buildDatabaseThemeCss({ theme: 'default-dark', dbTheme: 'sync', highlightColor: 'cyan', fontFamily: 'default' });
+    const dbCss = buildDatabaseThemeCss({ theme: 'default-dark', dbTheme: 'sync', highlightColor: 'cyan', fontFamily: 'default', syncDbPopup: true }, ['.acu-pet-bubble[data-v-test123]']);
+    assert.ok(dbCss.includes('html body .acu-pet-bubble[data-v-test123]'), '深色主题下应覆写动态探测到的气泡白边选择器');
+    assert.ok(dbCss.includes('html body #acu-app-v2 [class*="bubble"]:not(button)'), '深色主题下应清除数据库浮动气泡的白色顶边 inset 阴影');
+    const mockStyleDoc = {
+        querySelectorAll: () => [
+            { id: 'shujuku-v2-style', textContent: '.acu-pet-bubble[data-v-abcd]{box-shadow:0 12px 28px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,0.55);}' },
+        ],
+    };
+    assert.deepEqual(discoverNoticeBubbleWhiteBevelSelectors(mockStyleDoc), ['.acu-pet-bubble[data-v-abcd]']);
     assert.ok(dbCss.includes('html body #acu-app-v2'), '应以高优先级 html body #acu-app-v2 压过懒加载注入的 #acu-app-v2');
     assert.ok(dbCss.includes('--acu-bg-0: #1F2428 !important'));
     assert.ok(dbCss.includes('--acu-accent: #7FD6CA !important'));
@@ -1054,7 +1063,8 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-info'), false, '单元格菜单应保持统一素雅配色，去除多色高亮');
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-warn'), false, '单元格菜单不应出现橙色锁定项');
     assert.ok(mainCss.includes('color: var(--acu-menu-text, var(--acu-text-main)) !important;'), '单元格菜单常规项颜色应带 !important 隔离外部污染');
-    assert.ok(mainCss.includes('@keyframes acuSubRowReveal') && mainCss.includes('.acu-setting-dependent-row .acu-setting-label::before'), '设置子条目应具有缩进左侧导引线与柔和显隐动效');
+    assert.ok(mainCss.includes('scrollbar-width: none !important') && mainCss.includes('::-webkit-scrollbar'), '应隐藏卡片与面板内的浏览器原生滚动条');
+    assert.ok(mainCss.includes('.acu-settings-workspace') && mainCss.includes('.acu-settings-sidebar') && mainCss.includes('.acu-set-subpanel'), '应包含全新双栏设置工作区与内嵌子面板样式');
     assert.equal(mainCss.includes('@import url'), false);
 });
 
@@ -1161,41 +1171,39 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.equal(appended.length, 1, '设置弹窗应成功挂载到 body');
         const html = appended[0].htmlStr;
         assert.ok(html.startsWith('<div class="acu-edit-overlay'), 'HTML 应已 trim，确保 jQuery 单根节点');
-        assert.ok(html.includes('acu-settings-dialog'), '应包含骰子风格设置弹窗容器');
+        assert.ok(html.includes('acu-settings-dialog') && html.includes('acu-settings-workspace') && html.includes('acu-settings-sidebar'), '应采用全新双栏分类设置工作区');
         assert.ok(html.includes(`>v${SCRIPT_VERSION}<`), '设置页顶部版本徽章应同步当前 SCRIPT_VERSION');
-        assert.ok(html.includes('id="cfg-frontend-pos"') && html.includes('悬浮底部') && html.includes('跟随消息') && html.includes('固定底部'), '面板与交互应提供 3 种导航盘位置');
-        assert.ok(html.includes('id="cfg-actions-pos"') && html.includes('功能按钮位置'), '面板与交互应提供底部/顶部功能按钮位置切换');
+        for (const tabId of ['appearance', 'layout', 'tables', 'specialize', 'compat', 'tools']) {
+            assert.ok(html.includes(`data-settings-tab="${tabId}"`) && html.includes(`data-settings-panel="${tabId}"`), `设置侧栏与内容区应包含分类 ${tabId}`);
+        }
+        assert.ok(html.includes('id="cfg-frontend-pos"') && html.includes('悬浮底部') && html.includes('跟随消息') && html.includes('固定底部'), '布局交互应提供 3 种导航盘位置');
+        assert.ok(html.includes('id="cfg-actions-pos"') && html.includes('功能按钮位置'), '布局交互应提供底部/顶部功能按钮位置切换');
         assert.ok(html.includes('id="cfg-collapse-style"') && html.includes('浮球'), '收起样式应支持长条/胶囊/浮球三种模式');
-        assert.ok(html.includes('id="cfg-open-table-manager"') && html.includes('id="acu-table-manager-modal"'), '面板与交互应通过独立“表格管理 → 管理”按钮打开二级弹窗');
-        assert.ok(html.includes('id="cfg-open-icon-manager"') && html.includes('图标预设管理'), '外观样式应提供图标预设管理入口');
-        assert.ok(html.includes('id="cfg-open-regex-manager"') && html.includes('表格正则预设'), '数据与维护应提供表格正则预设管理入口');
-        assert.ok(html.includes('id="cfg-open-debug-console"') && html.includes('Debug控制台'), '数据与维护应提供 Debug控制台 入口');
-        assert.ok(html.includes('id="cfg-open-config-backup"') && html.includes('配置方案与备份'), '数据与维护应提供配置方案与备份入口');
+        assert.ok(html.includes('id="cfg-open-icon-manager"') && html.includes('图标预设管理'), '工具维护应提供图标预设管理卡片入口');
+        assert.ok(html.includes('id="cfg-open-regex-manager"') && html.includes('表格正则预设'), '工具维护应提供表格正则预设卡片入口');
+        assert.ok(html.includes('id="cfg-open-debug-console"') && html.includes('Debug控制台'), '工具维护应提供 Debug控制台 卡片入口');
+        assert.ok(html.includes('id="cfg-open-config-backup"') && html.includes('配置方案与备份'), '工具维护应提供配置方案与备份卡片入口');
         assert.ok(html.includes('id="cfg-db-toast"') && html.includes('数据库弹窗'), '兼容选项应包含数据库弹窗启用/禁用开关');
-        assert.ok(html.indexOf('data-group="compat"') < html.indexOf('id="cfg-db-toast"'), '数据库弹窗开关应归入“兼容选项”分组内');
-        assert.ok(html.includes(`data-nav-key="${TAB_CHANGES}"`) && html.includes(`data-nav-key="${TAB_VARIABLES}"`) && html.includes(`data-nav-key="${TAB_FAVORITES}"`), '表格管理应统一纳管审核、变量、收藏夹系统面板');
-        assert.ok(html.includes('id="cfg-open-specialize-manager"') && html.includes('id="acu-specialize-modal"'), '表格特化应独立为单独的二级管理弹窗');
-        assert.ok(html.includes('id="acu-spec-rules-list"') && html.includes('id="acu-spec-overrides-list"'), '表格特化弹窗应包含内置关键词规则与按表指定特化');
-        assert.ok(html.includes('id="cfg-open-nav-manager"') && html.includes('id="acu-nav-manager-modal"'), '面板与交互应通过独立“导航管理 → 管理”按钮打开二级弹窗');
+        assert.ok(html.indexOf('data-settings-panel="compat"') < html.indexOf('id="cfg-db-toast"'), '数据库弹窗开关应归入“兼容选项”分类内');
+        assert.ok(html.includes(`data-nav-key="${TAB_CHANGES}"`) && html.includes(`data-nav-key="${TAB_VARIABLES}"`) && html.includes(`data-nav-key="${TAB_FAVORITES}"`), '表格导航应统一纳管审核、变量、收藏夹系统面板');
+        assert.ok(html.includes('id="acu-spec-rules-list"') && html.includes('id="acu-spec-overrides-list"'), '表格特化应直接内嵌展示内置关键词规则与按表指定特化');
         assert.ok(html.includes('value="sync"') && html.includes('>跟随前端<') && html.includes('>不覆写<'), '数据库面板主题应提供清晰的“跟随前端 / 不覆写”，消除与“跟随酒馆”的歧义');
         assert.equal(html.includes('>保持原生<'), false, '不应再保留易与“跟随酒馆”混淆的“保持原生”标签');
-        assert.ok(html.includes('id="row-sync-db-popup"') && html.includes('id="cfg-sync-db-popup"'), '外观样式应包含“同步数据库弹窗”开关');
+        assert.ok(html.includes('id="row-sync-db-popup"') && html.includes('id="cfg-sync-db-popup"'), '外观样式应包含“同步数据库弹窗”内嵌子面板');
         assert.ok(html.includes('>玄墨深色<') && html.includes('>素笺浅色<'), '主题列表应包含数据库官方深色/浅色配色');
-        assert.ok(html.includes('data-group="compat"'), '设置应包含独立的“兼容选项”分组');
-        assert.ok(html.includes('data-group="maintenance"') && html.includes('id="cfg-clear-local-cache"') && html.includes('id="acu-clear-cache-modal"'), '应包含“清空本地缓存”功能及确认弹窗');
-        assert.ok(html.includes('id="cfg-dice-compat"'), '兼容选项应提供“兼容骰子前端显示”切换按钮');
+        assert.ok(html.includes('data-settings-panel="tools"') && html.includes('id="cfg-clear-local-cache"') && html.includes('id="acu-clear-cache-modal"'), '应包含“清空本地缓存”功能及确认弹窗');
+        assert.ok(html.includes('id="cfg-dice-compat"') && html.includes('id="subpanel-dice-compat"'), '兼容选项应将进阶子项收入内嵌子面板');
         assert.ok(html.includes('id="row-dice-char-preview"') && html.includes('id="cfg-dice-char-preview"'), '开启兼容骰子前端显示后应展开“关联角色点击预览”子选项');
         assert.ok(html.includes('id="row-dice-numeric-badge"') && html.includes('id="cfg-dice-numeric-badge"'), '开启兼容骰子前端显示后应展开“数值绿色徽章”进阶子选项');
-        assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
-        assert.equal(html.includes('id="cfg-option-table"'), false, '旧版表格管理内嵌的单一选项表下拉应迁出至独立的“表格特化”弹窗');
-        assert.ok(html.includes('id="acu-table-manager-list"'), '表格管理应包含仪表盘与数据表统一列表');
-        assert.ok(html.includes(`data-nav-key="${TAB_DASHBOARD}"`), '表格管理列表应包含仪表盘');
-        assert.ok(html.includes('acu-table-move-up') && html.includes('acu-table-move-down'), '表格管理应直接提供仪表盘与数据表的上下排序按钮');
-        assert.equal(html.includes('id="acu-nav-order-list"'), false, '导航管理不应重复列出全部数据表');
-        assert.ok(html.includes('id="acu-action-manager-list"'), '导航管理应包含底部 5 个快捷操作按钮的顺序管理列表');
+        assert.equal(html.includes('id="cfg-option-table"'), false, '旧版单一选项表下拉应由独立“表格特化”分类承接');
+        assert.ok(html.includes('id="acu-table-manager-list"'), '表格导航应直接内嵌仪表盘与数据表统一列表');
+        assert.ok(html.includes(`data-nav-key="${TAB_DASHBOARD}"`), '表格导航列表应包含仪表盘');
+        assert.ok(html.includes('acu-table-move-up') && html.includes('acu-table-move-down'), '表格导航应直接提供上下排序按钮');
+        assert.ok(html.includes('acu-drag-handle') && html.includes('fa-grip-vertical'), '表格与操作按钮管理列表应提供摇杆拖拽把手');
+        assert.ok(html.includes('id="acu-action-manager-list"'), '表格导航应包含底部 5 个快捷操作按钮的顺序管理列表');
         assert.ok(html.includes('id="cfg-actions-bottom-right"'), '兼容选项应包含“兼容骰子前端导航”切换开关');
-        assert.ok(html.includes('id="row-dice-nav-aligned"') && html.includes('id="cfg-dice-nav-aligned"'), '开启兼容骰子前端导航后应展开“导航按钮排布（紧凑/对齐）”子选项');
-        assert.ok(html.indexOf('data-group="compat"') < html.indexOf('id="cfg-actions-bottom-right"'), '“兼容骰子前端导航”按钮应归入“兼容选项”分组内');
+        assert.ok(html.includes('id="row-dice-nav-aligned"') && html.includes('id="cfg-dice-nav-aligned"'), '开启兼容骰子前端导航后应展开“导航按钮排布（紧凑/对齐）”内嵌子面板');
+        assert.ok(html.indexOf('data-settings-panel="compat"') < html.indexOf('id="cfg-actions-bottom-right"'), '“兼容骰子前端导航”按钮应归入“兼容选项”分类内');
         for (const def of ACTION_BUTTON_DEFS) {
             assert.ok(html.includes(`data-action-id="${def.id}"`), `底部按钮排序列表应包含 ${def.label}`);
         }
@@ -1661,7 +1669,7 @@ test('收藏夹与标签 + 审核面板 + 变量面板 + Debug控制台 + 配置
         assert.equal(revRes.ok, true);
         assert.equal(revertCalls[0].value, '背包中');
 
-        // 4. 变量面板（MVU 探测 + 仅数值筛选 + $meta 过滤 + 换行）
+        // 4. 变量面板（MVU 探测 + 仅数值筛选 + $meta 过滤 + 换行 + 非变量框架不误读杂项聊天变量）
         const varSnap = readLiveVariablesSnapshot();
         assert.equal(varSnap.source, 'MVU');
         const varHtmlAll = renderVariablesPanelHtml(varSnap, { numericOnly: false });
@@ -1670,6 +1678,15 @@ test('收藏夹与标签 + 审核面板 + 变量面板 + Debug控制台 + 配置
         const varHtmlNum = renderVariablesPanelHtml(varSnap, { numericOnly: true });
         assert.ok(varHtmlNum.includes('85'));
         assert.equal(varHtmlNum.includes('微喜'), false, '仅数值模式应过滤纯文本变量');
+
+        // 验证无 MVU / ERA / LWB 框架时绝不乱抓 SillyTavern.chatMetadata.variables 或 TavernHelper 杂项内部变量
+        const savedMvu = globalThis.window.Mvu;
+        globalThis.window.Mvu = undefined;
+        globalThis.window.SillyTavern = { chatMetadata: { variables: { random_preset_flag: '1', some_internal_str: 'abc' } } };
+        globalThis.window.TavernHelper = { getVariables: () => ({ some_plugin_var: 'foo' }) };
+        const emptyVarSnap = readLiveVariablesSnapshot();
+        assert.deepEqual(emptyVarSnap.data, {}, '非 MVU/ERA/LWB 卡时不应将酒馆/预设内部变量倾倒进变量面板');
+        globalThis.window.Mvu = savedMvu;
 
         // 5. Debug 控制台日志与诊断
         pushDebugLog('info', '测试信息', 'detail');

@@ -233,6 +233,17 @@ export function saveSettingsExpandedGroups(groups) {
     writeJson(STORAGE_KEYS.SETTINGS_GROUPS, Array.isArray(groups) ? groups : ['appearance']);
 }
 
+export function getSettingsActiveTab() {
+    const val = readRaw(STORAGE_KEYS.SETTINGS_TAB);
+    const valid = ['appearance', 'layout', 'tables', 'specialize', 'compat', 'tools'];
+    return val && valid.includes(val) ? val : 'appearance';
+}
+
+export function saveSettingsActiveTab(tabId) {
+    const valid = ['appearance', 'layout', 'tables', 'specialize', 'compat', 'tools'];
+    writeRaw(STORAGE_KEYS.SETTINGS_TAB, valid.includes(tabId) ? tabId : 'appearance');
+}
+
 export function getUiCollapsed() {
     return readRaw(STORAGE_KEYS.UI_COLLAPSE) === 'true';
 }

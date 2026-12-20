@@ -455,8 +455,8 @@ export function renderTablePanelHtml(table, state, config) {
                                 data-tname="${attrTableName}"
                                 data-rowid="${escapeAttr(row.rowId)}"
                                 data-title="${escapeAttr(rawTitle)}"
-                                title="${isBookmarked ? '取消收藏' : '加入收藏夹'}">
-                            <i class="fa-${isBookmarked ? 'solid' : 'regular'} fa-star"></i>
+                                title="${isBookmarked ? '取消书签' : '添加书签'}">
+                            <i class="fa-${isBookmarked ? 'solid' : 'regular'} fa-bookmark"></i>
                         </button>
                         ${state.isMultiSelectMode ? `
                             <input type="checkbox" class="acu-card-checkbox"

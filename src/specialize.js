@@ -217,8 +217,8 @@ function renderBookmarkButton(table, row, titleText) {
                 data-tname="${escapeAttr(table.name)}"
                 data-rowid="${escapeAttr(row.rowId)}"
                 data-title="${escapeAttr(titleText || '未命名')}"
-                title="${isFav ? '取消收藏' : '加入收藏夹'}">
-            <i class="fa-${isFav ? 'solid' : 'regular'} fa-star"></i>
+                title="${isFav ? '取消书签' : '添加书签'}">
+            <i class="fa-${isFav ? 'solid' : 'regular'} fa-bookmark"></i>
         </button>
     `;
 }

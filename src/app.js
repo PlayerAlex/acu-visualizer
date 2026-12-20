@@ -1429,10 +1429,10 @@ export function createVisualizerApp() {
             if (!tableName || !rowId) return;
             const res = toggleFavoriteRow({ sheetKey, tableName, rowId, title });
             $btn.toggleClass('bookmarked', res.favorited)
-                .attr('title', res.favorited ? '取消收藏' : '加入收藏夹')
+                .attr('title', res.favorited ? '取消书签' : '添加书签')
                 .find('i')
-                .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-star`);
-            showToast('info', res.favorited ? `已收藏「${title}」` : `已取消收藏「${title}」`);
+                .attr('class', `fa-${res.favorited ? 'solid' : 'regular'} fa-bookmark`);
+            showToast('info', res.favorited ? `已加入收藏夹「${title}」` : `已取消书签「${title}」`);
             if (getActiveTabState() === TAB_FAVORITES) {
                 renderActiveTablePanelOnly();
             }

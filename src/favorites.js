@@ -311,8 +311,8 @@ export function renderFavoritesPanelHtml(
                                 <i class="fa-solid fa-arrow-up-right-from-square"></i>
                             </button>
                         ` : ''}
-                        <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-tname="${escapeAttr(fav.tableName)}" data-rowid="${escapeAttr(fav.rowId)}" title="取消收藏">
-                            <i class="fa-solid fa-star"></i>
+                        <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-tname="${escapeAttr(fav.tableName)}" data-rowid="${escapeAttr(fav.rowId)}" title="取消书签">
+                            <i class="fa-solid fa-bookmark"></i>
                         </button>
                     </div>
                     <div class="acu-card-body view-list ${table && row ? 'acu-dash-preview-trigger' : ''}" ${table && row ? `data-tname="${escapeAttr(fav.tableName)}" data-row="${row.dataRowIdx}"` : ''}>
@@ -329,8 +329,8 @@ export function renderFavoritesPanelHtml(
         }).join('')
         : `
             <div class="acu-empty-state">
-                <i class="fa-regular fa-star"></i>
-                <span>${items.length === 0 ? '暂无收藏条目，点击任意表格卡片右上角的 ★ 即可加入收藏夹' : '没有符合当前标签或搜索条件的收藏'}</span>
+                <i class="fa-regular fa-bookmark"></i>
+                <span>${items.length === 0 ? '暂无收藏条目，点击任意表格卡片右上角的书签图标即可加入收藏夹' : '没有符合当前标签或搜索条件的收藏'}</span>
             </div>
         `;
 

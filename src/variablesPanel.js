@@ -1,8 +1,8 @@
 /**
- * 变量可视化面板（兼容 MVU / ERA / LWB / SillyTavern & TavernHelper 聊天变量）：
- * 1. 自动探测多源变量（window.Mvu.getMvuData → TavernHelper.getVariables → SillyTavern.chatMetadata.variables）
- * 2. 将多层变量树以卡片分组形式直观呈现，自动过滤系统内部键（$meta / __*）
- * 3. 支持「全部 / 仅数值」模式切换与实时关键词过滤
+ * 变量可视化面板（严格对齐骰子前端 MVU / ERA / LWB 框架探测，绝不误读酒馆/预设杂项内部变量）：
+ * 1. 按 LWB（需存在 LWB_Guard 与显式 LWB_* 标记） / ERA（需存在 ERAMetaData 或 stat_data） / MVU（window.Mvu.getMvuData().stat_data）精准读取
+ * 2. 若 TavernHelper.getVariables 返回显式 stat_data 对象亦可兼容读取，绝不把无关聊天变量塞进面板
+ * 3. 自动过滤 $meta 等内部键，支持「全部 / 仅数值」模式切换与实时关键词过滤
  */
 
 import { TAB_VARIABLES } from './constants.js';
@@ -33,6 +33,22 @@ function isPlainObject(v) {
     return Boolean(v && typeof v === 'object' && !Array.isArray(v));
 }
 
+function hasVisibleKeys(obj) {
+    if (!isPlainObject(obj)) return false;
+    return Object.keys(obj).some(k => !IGNORED_VAR_KEYS.has(k) && !String(k).startsWith('$'));
+}
+
+function parseJsonSafe(val) {
+    if (typeof val !== 'string') return val;
+    const s = val.trim();
+    if (!s.startsWith('{') && !s.startsWith('[')) return val;
+    try {
+        return JSON.parse(s);
+    } catch {
+        return val;
+    }
+}
+
 function isNumericDisplayValue(v) {
     if (typeof v === 'number' && Number.isFinite(v)) return true;
     if (typeof v !== 'string') return false;
@@ -42,21 +58,19 @@ function isNumericDisplayValue(v) {
 }
 
 /**
- * 读取当前聊天的变量数据（按 MVU -> TavernHelper -> SillyTavern chatMetadata 优先级探测）
+ * 严格按骰子前端规则探测当前聊天的变量框架数据（MVU / ERA / LWB）：
+ * - 非 MVU / ERA / LWB 变量卡时，返回空数据而非倾倒无关的酒馆内部聊天变量
  */
 export function readLiveVariablesSnapshot() {
     const wins = getCandidateWindows();
 
-    // 1. 优先尝试 MVU 框架（window.Mvu.getMvuData）
+    // 1. 优先尝试 MVU 框架（仅读取显式 stat_data）
     for (const w of wins) {
         try {
             if (w.Mvu && typeof w.Mvu.getMvuData === 'function') {
                 const mvuData = w.Mvu.getMvuData({ type: 'message', message_id: 'latest' });
-                if (isPlainObject(mvuData)) {
-                    const stat = isPlainObject(mvuData.stat_data) ? mvuData.stat_data : mvuData;
-                    if (Object.keys(stat).length > 0) {
-                        return { source: 'MVU', data: stat };
-                    }
+                if (isPlainObject(mvuData) && isPlainObject(mvuData.stat_data) && hasVisibleKeys(mvuData.stat_data)) {
+                    return { source: 'MVU', data: mvuData.stat_data };
                 }
             }
         } catch {
@@ -64,42 +78,58 @@ export function readLiveVariablesSnapshot() {
         }
     }
 
-    // 2. 其次尝试 TavernHelper / JS-Slash-Runner 变量 API
+    // 2. 尝试 ERA 框架（SillyTavern.chatMetadata.variables 中必须含 ERAMetaData 或 stat_data）
+    for (const w of wins) {
+        try {
+            const vars = w.SillyTavern?.chatMetadata?.variables;
+            if (isPlainObject(vars) && (vars.ERAMetaData !== undefined || vars.stat_data !== undefined)) {
+                if (isPlainObject(vars.stat_data) && hasVisibleKeys(vars.stat_data)) {
+                    return { source: 'ERA', data: vars.stat_data };
+                }
+            }
+        } catch {
+            // ignore
+        }
+    }
+
+    // 3. 尝试 LWB（小白X）框架（需同时存在 LWB_Guard 与显式 LWB_* / lwb_* 标记）
+    for (const w of wins) {
+        try {
+            const lwbGuard = w.LWB_Guard;
+            const meta = w.SillyTavern?.chatMetadata;
+            if (!lwbGuard || typeof lwbGuard !== 'object' || !isPlainObject(meta)) continue;
+            const vars = isPlainObject(meta.variables) ? meta.variables : {};
+            const hasLwbMark = Object.keys(meta).some(k => /^lwb_/i.test(k))
+                || Object.keys(vars).some(k => /^lwb_/i.test(k));
+            if (!hasLwbMark) continue;
+
+            const stat = {};
+            for (const [k, v] of Object.entries(vars)) {
+                if (/^lwb_/i.test(k) || IGNORED_VAR_KEYS.has(k)) continue;
+                const parsed = parseJsonSafe(v);
+                if (parsed && typeof parsed === 'object') {
+                    stat[k] = parsed;
+                }
+            }
+            if (hasVisibleKeys(stat)) {
+                return { source: 'LWB', data: stat };
+            }
+        } catch {
+            // ignore
+        }
+    }
+
+    // 4. 兜底仅识别 TavernHelper 变量中显式的 stat_data 字段（绝不倾倒无关杂项变量）
     for (const w of wins) {
         try {
             const getVars = (w.TavernHelper && typeof w.TavernHelper.getVariables === 'function' && w.TavernHelper.getVariables)
                 || (typeof w.getVariables === 'function' && w.getVariables);
-            if (getVars) {
-                const msgVars = getVars({ type: 'message' });
-                if (isPlainObject(msgVars)) {
-                    const stat = isPlainObject(msgVars.stat_data) ? msgVars.stat_data : msgVars;
-                    if (Object.keys(stat).length > 0) {
-                        return { source: '酒馆消息变量', data: stat };
-                    }
+            if (!getVars) continue;
+            for (const scope of ['message', 'chat']) {
+                const vars = getVars({ type: scope });
+                if (isPlainObject(vars) && isPlainObject(vars.stat_data) && hasVisibleKeys(vars.stat_data)) {
+                    return { source: scope === 'message' ? 'MVU / 消息变量' : 'ERA / 聊天变量', data: vars.stat_data };
                 }
-                const chatVars = getVars({ type: 'chat' });
-                if (isPlainObject(chatVars)) {
-                    const stat = isPlainObject(chatVars.stat_data) ? chatVars.stat_data : chatVars;
-                    if (Object.keys(stat).length > 0) {
-                        return { source: '酒馆聊天变量', data: stat };
-                    }
-                }
-            }
-        } catch {
-            // ignore
-        }
-    }
-
-    // 3. 兜底读取 SillyTavern.chatMetadata.variables（ERA / LWB / 原生聊天变量）
-    for (const w of wins) {
-        try {
-            const meta = w.SillyTavern?.chatMetadata;
-            const vars = meta?.variables;
-            if (isPlainObject(vars) && Object.keys(vars).length > 0) {
-                if (isPlainObject(vars.stat_data) && Object.keys(vars.stat_data).length > 0) {
-                    return { source: 'ERA / Stat', data: vars.stat_data };
-                }
-                return { source: '聊天变量', data: vars };
             }
         } catch {
             // ignore
@@ -206,7 +236,7 @@ export function renderVariablesPanelHtml(
         : `
             <div class="acu-empty-state">
                 <i class="fa-solid fa-code-branch"></i>
-                <span>${Object.keys(rootData).length === 0 ? '当前聊天未检测到 MVU / ERA / 酒馆变量数据' : '未找到匹配的变量项'}</span>
+                <span>${Object.keys(rootData).length === 0 ? '当前聊天未检测到 MVU / ERA / LWB 变量数据' : '未找到匹配的变量项'}</span>
             </div>
         `;
 
