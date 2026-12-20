@@ -408,18 +408,21 @@ export function buildNoticeBubbleAppearance(config) {
     };
 }
 
+let lastBubbleAppearanceSig = '';
+
 /**
  * 夺舍/同步 龙血玄黄·数据库 2.2+ 的浮动通知弹窗（AutoCardUpdaterAPI.noticeBubble）
  * - 开启覆写且启用 syncDbPopup 时：实时推送对应主题配色与字体
  * - 切回「不覆写」或禁用同步弹窗时：若曾由本前端接管则无损 resetAppearance 恢复原生
  */
-export function syncDatabaseNoticeBubble(config) {
+export function syncDatabaseNoticeBubble(config, { force = true } = {}) {
     const api = getDB();
     const bubble = api && api.noticeBubble;
     if (!bubble || typeof bubble.updateAppearance !== 'function') return false;
 
     const appearance = buildNoticeBubbleAppearance(config);
     if (!appearance) {
+        lastBubbleAppearanceSig = '';
         if (getDbBubbleSynced() && typeof bubble.resetAppearance === 'function') {
             try {
                 bubble.resetAppearance(['colors', 'fontFamily']);
@@ -435,13 +438,32 @@ export function syncDatabaseNoticeBubble(config) {
         return false;
     }
 
+    const sig = JSON.stringify(appearance);
+    if (!force && sig === lastBubbleAppearanceSig) {
+        let alreadyApplied = true;
+        if (typeof bubble.getAppearance === 'function') {
+            try {
+                const live = bubble.getAppearance();
+                if (live && live.colors && live.colors.background &&
+                    String(live.colors.background).toLowerCase() !== String(appearance.colors.background).toLowerCase()) {
+                    alreadyApplied = false;
+                }
+            } catch {
+                // ignore
+            }
+        }
+        if (alreadyApplied) return true;
+    }
+
     try {
         bubble.updateAppearance(appearance);
+        lastBubbleAppearanceSig = sig;
         setDbBubbleSynced(true);
         return true;
     } catch {
         try {
             bubble.updateAppearance({ colors: appearance.colors });
+            lastBubbleAppearanceSig = sig;
             setDbBubbleSynced(true);
             return true;
         } catch {
@@ -450,23 +472,47 @@ export function syncDatabaseNoticeBubble(config) {
     }
 }
 
-const BUBBLE_INNER_CHILD_RE = /(__|-body\b|-content\b|-head\b|-header\b|-title\b|-text\b|-msg\b|-message\b|-dot\b|-icon\b|-indicator\b|-row\b|-actions?\b|-btn\b)/i;
+const BUBBLE_INNER_CHILD_RE = /(?:__|-)(?:body|content|head|header|title|text|msg|message|dot|icon|indicator|row|actions?|btn|close|detail|meta|progress|container|wrap|wrapper|host|layer|root|anchor|stack|list)\b/i;
+
+function collectHostBubbleShadowRoots(doc) {
+    const roots = [];
+    if (!doc || !doc.body || !doc.body.children) return roots;
+    try {
+        for (const node of Array.from(doc.body.children)) {
+            if (!node || !node.shadowRoot) continue;
+            const id = String(node.id || '');
+            const cls = typeof node.className === 'string' ? node.className : '';
+            if (/\bacu\b|acu-|auto-card-updater|bubble|notice|notify|toast|desk-?pet/i.test(`${id} ${cls}`)) {
+                roots.push(node.shadowRoot);
+            }
+        }
+    } catch {
+        // ignore
+    }
+    return roots;
+}
 
 function collectHostStyleCssTexts(doc) {
     const texts = [];
     if (!doc) return texts;
     const ownIds = new Set(Object.values(STYLE_IDS));
-    try {
-        if (typeof doc.querySelectorAll === 'function') {
-            const styleNodes = doc.querySelectorAll('style');
-            for (const node of styleNodes) {
-                if (!node || (node.id && ownIds.has(node.id))) continue;
-                const cssText = String(node.textContent || '');
-                if (cssText) texts.push(cssText);
+    const pushStyleNodes = root => {
+        try {
+            if (root && typeof root.querySelectorAll === 'function') {
+                const styleNodes = root.querySelectorAll('style');
+                for (const node of styleNodes) {
+                    if (!node || (node.id && ownIds.has(node.id))) continue;
+                    const cssText = String(node.textContent || '');
+                    if (cssText) texts.push(cssText);
+                }
             }
+        } catch {
+            // ignore
         }
-    } catch {
-        // ignore
+    };
+    pushStyleNodes(doc);
+    for (const sr of collectHostBubbleShadowRoots(doc)) {
+        pushStyleNodes(sr);
     }
     try {
         if (doc.styleSheets && doc.styleSheets.length) {
@@ -477,7 +523,7 @@ function collectHostStyleCssTexts(doc) {
                     if (!rules) continue;
                     let chunk = '';
                     for (const rule of rules) {
-                        if (rule && rule.cssText && /bubble|notice|pet|toast|speech|acu/i.test(rule.cssText)) {
+                        if (rule && rule.cssText && /bubble|notice|notify|pet|toast|speech|balloon|acu/i.test(rule.cssText)) {
                             chunk += `${rule.cssText}\n`;
                         }
                     }
@@ -493,17 +539,28 @@ function collectHostStyleCssTexts(doc) {
     return texts;
 }
 
+function normalizeBubbleOverrideSelector(sel, inShadow = false) {
+    const clean = String(sel || '').trim();
+    if (!clean) return '';
+    if (inShadow) return clean;
+    if (/^html\b/i.test(clean)) return `html:root${clean.slice(4)}`;
+    if (/^body\b/i.test(clean)) return `html ${clean}`;
+    if (/^:root\b/i.test(clean)) return `html${clean}`;
+    return `html body ${clean}`;
+}
+
 /**
- * 扫描当前宿主文档样式（只读，零侵入），定位数据库 2.2+ 浮动通知气泡外层容器中硬编码的
- * 浅色顶边白色内阴影（inset 0 1px 0 rgba(255,255,255,...)），严格排除内层文本子容器
+ * 扫描当前宿主文档与气泡 Shadow DOM 样式（只读，零侵入），定位数据库 2.2+ 浮动通知气泡外层容器中硬编码的
+ * 顶边内阴影（box-shadow: ... inset ...）、顶部高亮描边与顶部渐变层，严格排除内层文本子容器、透明定位包裹层与伪元素
  */
 export function discoverNoticeBubbleWhiteBevelSelectors(doc) {
     const found = [];
     const seen = new Set();
 
-    for (const cssText of collectHostStyleCssTexts(doc)) {
-        if (!/inset|linear-gradient/i.test(cssText)) continue;
-        if (!/bubble|notice|pet|toast|speech|acu/i.test(cssText)) continue;
+    for (const rawCssText of collectHostStyleCssTexts(doc)) {
+        const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
+        if (!/inset|linear-gradient|border-top/i.test(cssText)) continue;
+        if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu/i.test(cssText)) continue;
 
         const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
         let match;
@@ -511,13 +568,51 @@ export function discoverNoticeBubbleWhiteBevelSelectors(doc) {
             const rawSel = match[1].trim();
             const decl = match[2];
             if (!rawSel || !decl) continue;
-            const hasWhiteBevel = /box-shadow\s*:[^;]*inset[^;]*(?:rgba\(\s*255\s*,\s*255\s*,\s*255|#fff|white)/i.test(decl);
+            const hasWhiteBevel = /box-shadow\s*:[^;]*\binset\b/i.test(decl);
+            const hasTopStroke = /border-top(?:-color)?\s*:[^;]*(?:rgba?\(\s*255|hsla?\(\s*0\s*,\s*0%\s*,\s*100%|#fff|white|var\(|[2-4]px)/i.test(decl);
             const hasBubbleGradient = /background(?:-image)?\s*:[^;]*linear-gradient/i.test(decl);
-            if (!hasWhiteBevel && !hasBubbleGradient) continue;
+            if (!hasWhiteBevel && !hasTopStroke && !hasBubbleGradient) continue;
             const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
             for (const sel of selectors) {
-                if (!/bubble|notice|pet|toast|speech/i.test(sel)) continue;
-                if (/:hover|:active|:focus|button|input/i.test(sel)) continue;
+                if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu-pop/i.test(sel)) continue;
+                if (/:hover|:active|:focus|::?before|::?after|button|input/i.test(sel)) continue;
+                if (BUBBLE_INNER_CHILD_RE.test(sel)) continue;
+                if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
+                if (!seen.has(sel)) {
+                    seen.add(sel);
+                    found.push(sel);
+                }
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * 扫描浮动气泡外层容器通过 ::before / ::after 绘制的顶部 1~2px 白光高光条（排除旋转三角箭头）
+ */
+export function discoverNoticeBubbleTopHighlightPseudos(doc) {
+    const found = [];
+    const seen = new Set();
+
+    for (const rawCssText of collectHostStyleCssTexts(doc)) {
+        const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
+        if (!/::?(?:before|after)/i.test(cssText)) continue;
+        if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu/i.test(cssText)) continue;
+
+        const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
+        let match;
+        while ((match = ruleRe.exec(cssText)) !== null) {
+            const rawSel = match[1].trim();
+            const decl = match[2];
+            if (!rawSel || !decl) continue;
+            if (/transform\s*:[^;]*rotate|clip-path\s*:|border-bottom-color\s*:/i.test(decl)) continue;
+            const isTopHighlight = /box-shadow\s*:[^;]*\binset\b|border-top\s*:|background(?:-image)?\s*:[^;]*linear-gradient|height\s*:\s*[12]px/i.test(decl);
+            if (!isTopHighlight) continue;
+            const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+            for (const sel of selectors) {
+                if (!/::?(?:before|after)\b/i.test(sel)) continue;
+                if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu-pop/i.test(sel)) continue;
                 if (BUBBLE_INNER_CHILD_RE.test(sel)) continue;
                 if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
                 if (!seen.has(sel)) {
@@ -536,8 +631,9 @@ export function discoverNoticeBubbleWhiteBevelSelectors(doc) {
 export function discoverNoticeBubbleDotSelectors(doc) {
     const found = [];
     const seen = new Set();
-    for (const cssText of collectHostStyleCssTexts(doc)) {
-        if (!/bubble|notice|pet|toast/i.test(cssText) || !/dot|indicator|pulse/i.test(cssText)) continue;
+    for (const rawCssText of collectHostStyleCssTexts(doc)) {
+        const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
+        if (!/bubble|notice|notify|pet|toast/i.test(cssText) || !/dot|indicator|pulse/i.test(cssText)) continue;
         const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
         let match;
         while ((match = ruleRe.exec(cssText)) !== null) {
@@ -548,7 +644,7 @@ export function discoverNoticeBubbleDotSelectors(doc) {
             const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
             for (const sel of selectors) {
                 if (!/dot|indicator|pulse/i.test(sel)) continue;
-                if (!/bubble|notice|pet|toast|acu/i.test(sel)) continue;
+                if (!/bubble|notice|notify|pet|toast|acu/i.test(sel)) continue;
                 if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
                 if (!seen.has(sel)) {
                     seen.add(sel);
@@ -563,7 +659,13 @@ export function discoverNoticeBubbleDotSelectors(doc) {
 /**
  * 构建 龙血玄黄·数据库 2.2+ (#acu-app-v2 主界面/编辑器/AcuDialogHost 弹窗/浮动气泡) + 旧版 (.auto-card-updater-popup) 的双轨主题覆写 CSS
  */
-export function buildDatabaseThemeCss(config, extraBubbleSelectors = [], extraDotSelectors = []) {
+export function buildDatabaseThemeCss(
+    config,
+    extraBubbleSelectors = [],
+    extraDotSelectors = [],
+    extraPseudoSelectors = [],
+    { inShadow = false } = {}
+) {
     const effectiveId = resolveEffectiveDbThemeId(config);
     if (!effectiveId) return '';
     const t = getResolvedThemeVars(effectiveId) || THEME_VARS.dark;
@@ -592,43 +694,76 @@ export function buildDatabaseThemeCss(config, extraBubbleSelectors = [], extraDo
     const radiusMd = isSoftRadius ? '12px' : '8px';
     const radiusSm = isSoftRadius ? '10px' : '6px';
 
-    // 严格仅匹配外层气泡容器，绝不匹配内层文本子元素（避免在文字背后叠出多余暗框阴影）
-    const NOT_INNER_CHILD = ':not([class*="__"]):not([class*="-body"]):not([class*="-content"]):not([class*="-head"]):not([class*="-header"]):not([class*="-title"]):not([class*="-text"]):not([class*="-msg"]):not([class*="-message"]):not([class*="-dot"]):not([class*="-icon"]):not([class*="-indicator"]):not([class*="-row"]):not([class*="-actions"]):not(button)';
+    // 严格仅匹配外层气泡卡片（兼容 BEM __card/__panel/__surface 外壳），排除内层文本/图标子元素及透明定位包裹层
+    const NOT_INNER_CHILD = ':not([class*="-body"]):not([class*="__body"]):not([class*="-content"]):not([class*="__content"]):not([class*="-head"]):not([class*="__head"]):not([class*="-header"]):not([class*="__header"]):not([class*="-title"]):not([class*="__title"]):not([class*="-text"]):not([class*="__text"]):not([class*="-msg"]):not([class*="__msg"]):not([class*="-message"]):not([class*="__message"]):not([class*="-dot"]):not([class*="__dot"]):not([class*="-icon"]):not([class*="__icon"]):not([class*="-indicator"]):not([class*="__indicator"]):not([class*="-row"]):not([class*="__row"]):not([class*="-actions"]):not([class*="__actions"]):not([class*="-close"]):not([class*="__close"]):not([class*="-detail"]):not([class*="__detail"]):not([class*="-container"]):not([class*="__container"]):not([class*="-wrap"]):not([class*="__wrap"]):not([class*="-wrapper"]):not([class*="__wrapper"]):not([class*="-host"]):not([class*="__host"]):not([class*="-layer"]):not([class*="__layer"]):not([class*="-root"]):not([class*="__root"]):not([class*="-anchor"]):not([class*="__anchor"]):not([class*="-stack"]):not([class*="__stack"]):not([class*="-list"]):not([class*="__list"]):not([id*="container"]):not([id*="host"]):not([id*="root"]):not([id*="wrap"]):not(button)';
+    const prefix = inShadow ? '' : 'html body ';
     const bubbleOuterSelectors = [
-        `html body #acu-app-v2 [class*="notice-bubble"]${NOT_INNER_CHILD}`,
-        `html body #acu-app-v2 [class*="pet-bubble"]${NOT_INNER_CHILD}`,
-        `html body #acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) > [role="status"]${NOT_INNER_CHILD}`,
-        `html body #acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) > [role="alert"]${NOT_INNER_CHILD}`,
-        `html body .acu-notice-bubble${NOT_INNER_CHILD}`,
-        `html body .acu-v2-notice-bubble${NOT_INNER_CHILD}`,
-        `html body [data-acu-notice-bubble]${NOT_INNER_CHILD}`,
-        ...(Array.isArray(extraBubbleSelectors) ? extraBubbleSelectors.map(s => `html body ${s}`) : []),
+        `${prefix}#acu-app-v2 [class*="notice-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}#acu-app-v2 [class*="pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}#acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) > [role="status"]${NOT_INNER_CHILD}`,
+        `${prefix}#acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) > [role="alert"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-notice-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-desk-pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="desk-pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-notify"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="notice-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[id*="acu-notice-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[id*="acu-pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[id*="acu-desk-pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[id*="acu-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[id*="acu-notify"]${NOT_INNER_CHILD}`,
+        `${prefix}.acu-notice-bubble${NOT_INNER_CHILD}`,
+        `${prefix}.acu-v2-notice-bubble${NOT_INNER_CHILD}`,
+        `${prefix}[data-acu-notice-bubble]${NOT_INNER_CHILD}`,
+        ...(Array.isArray(extraBubbleSelectors) ? extraBubbleSelectors.map(s => normalizeBubbleOverrideSelector(s, inShadow)).filter(Boolean) : []),
     ];
     const bubbleDotSelectors = [
-        'html body #acu-app-v2 [class*="bubble"] [class*="dot"]',
-        'html body #acu-app-v2 [class*="notice"] [class*="dot"]',
-        'html body [class*="acu-notice"] [class*="dot"]',
-        'html body [class*="acu-pet"] [class*="dot"]',
-        'html body [data-acu-notice-bubble] [class*="dot"]',
-        ...(Array.isArray(extraDotSelectors) ? extraDotSelectors.map(s => `html body ${s}`) : []),
+        `${prefix}#acu-app-v2 [class*="bubble"] [class*="dot"]`,
+        `${prefix}#acu-app-v2 [class*="notice"] [class*="dot"]`,
+        `${prefix}[class*="acu-notice"] [class*="dot"]`,
+        `${prefix}[class*="acu-notify"] [class*="dot"]`,
+        `${prefix}[class*="acu-pet"] [class*="dot"]`,
+        `${prefix}[data-acu-notice-bubble] [class*="dot"]`,
+        ...(Array.isArray(extraDotSelectors) ? extraDotSelectors.map(s => normalizeBubbleOverrideSelector(s, inShadow)).filter(Boolean) : []),
     ];
+    const bubblePseudoSelectors = Array.isArray(extraPseudoSelectors)
+        ? extraPseudoSelectors.map(s => normalizeBubbleOverrideSelector(s, inShadow)).filter(Boolean)
+        : [];
     const bubbleSurface = isDark ? computeDarkBubbleSurface(v2Bg1, '#2b3036') : v2Bg1;
+    const pseudoResetCss = bubblePseudoSelectors.length > 0
+        ? `
+        ${bubblePseudoSelectors.join(',\n        ')} {
+            background: none !important;
+            background-image: none !important;
+            box-shadow: none !important;
+            border-top: none !important;
+        }`
+        : '';
     const bubblePreStyleCss = config.syncDbPopup !== false
         ? `
-        /* 提前接管外层通知气泡底板/文字/边框色，消除刚进入酒馆时数据库默认样式闪一下的现象 */
+        /* 提前接管外层通知气泡底板/文字/边框色并彻底抹除浅色顶边白色内阴影（上描边），消除刷新进入酒馆时的闪屏与白边 */
         ${bubbleOuterSelectors.join(',\n        ')} {
             background: ${bubbleSurface} !important;
             background-image: none !important;
             color: ${t.textMain} !important;
             border-color: ${v2Border2} !important;
+            border-top-color: ${v2Border2} !important;
+            border-top-width: 1px !important;
             box-shadow: 0 10px 28px ${t.shadow} !important;
-        }
+        }${pseudoResetCss}
         /* 消除气泡状态圆点的刺眼荧光光晕，保持克制利落的纯色圆点 */
         ${bubbleDotSelectors.join(',\n        ')} {
             box-shadow: none !important;
             filter: none !important;
         }`
         : '';
+
+    if (inShadow) {
+        return bubblePreStyleCss.trim();
+    }
 
     return `
         /* 龙血玄黄·数据库 2.2+ Vue V2 UI (#acu-app-v2 主壳层 / 表格编辑器 / AcuDialogHost 弹窗) 全 23 项 Token 夺舍覆写 */
@@ -777,16 +912,21 @@ export function applyDatabaseToastMute(config) {
     }
 }
 
-export function injectDatabaseStyles(config) {
+export function injectDatabaseStyles(config, { forceBubbleSync = true } = {}) {
     const doc = getHostDocument();
     if (!doc || !doc.head) return;
+
+    // 关键顺序：先同步 noticeBubble 外观（触发数据库懒注入气泡 <style>），再扫描其真实选择器并将我方覆写样式压在 head 最末尾，彻底杜绝刷新后白边上描边赢过级联
+    syncDatabaseNoticeBubble(config, { force: forceBubbleSync });
 
     const existing = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
     const extraBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc);
     const extraDotSelectors = discoverNoticeBubbleDotSelectors(doc);
-    const css = buildDatabaseThemeCss(config, extraBubbleSelectors, extraDotSelectors);
+    const extraPseudoSelectors = discoverNoticeBubbleTopHighlightPseudos(doc);
+    const css = buildDatabaseThemeCss(config, extraBubbleSelectors, extraDotSelectors, extraPseudoSelectors);
     const v2Root = doc.getElementById('acu-app-v2');
     const effectiveId = resolveEffectiveDbThemeId(config);
+    const shadowRoots = collectHostBubbleShadowRoots(doc);
 
     if (css) {
         let styleEl = existing;
@@ -795,20 +935,64 @@ export function injectDatabaseStyles(config) {
             styleEl.id = STYLE_IDS.DB_BEAUTIFY;
             doc.head.appendChild(styleEl);
         } else if (doc.head.lastElementChild !== styleEl) {
-            // 始终置于 head 末尾，压过数据库懒加载后追加的 <style id="acu-v2-theme">
+            // 始终置于 head 末尾，压过数据库懒加载后追加的 <style id="acu-v2-theme"> 与气泡样式表
             doc.head.appendChild(styleEl);
         }
-        styleEl.textContent = css;
+        if (styleEl.textContent !== css) {
+            styleEl.textContent = css;
+        }
         const themeObj = effectiveId ? getResolvedThemeVars(effectiveId) : null;
         if (v2Root && themeObj?.colorScheme) {
             v2Root.style.colorScheme = themeObj.colorScheme;
         }
+
+        // 若数据库通知气泡挂载在开放 Shadow DOM 内，同步向其 shadowRoot 末尾注入无 html/body 前缀的同款覆写样式
+        if (shadowRoots.length > 0) {
+            const shadowCss = buildDatabaseThemeCss(
+                config,
+                extraBubbleSelectors,
+                extraDotSelectors,
+                extraPseudoSelectors,
+                { inShadow: true }
+            );
+            for (const sr of shadowRoots) {
+                try {
+                    let srStyle = typeof sr.getElementById === 'function'
+                        ? sr.getElementById(STYLE_IDS.DB_BEAUTIFY)
+                        : sr.querySelector?.(`#${STYLE_IDS.DB_BEAUTIFY}`);
+                    if (shadowCss) {
+                        if (!srStyle) {
+                            srStyle = doc.createElement('style');
+                            srStyle.id = STYLE_IDS.DB_BEAUTIFY;
+                            sr.appendChild(srStyle);
+                        } else if (sr.lastElementChild !== srStyle) {
+                            sr.appendChild(srStyle);
+                        }
+                        if (srStyle.textContent !== shadowCss) {
+                            srStyle.textContent = shadowCss;
+                        }
+                    } else if (srStyle) {
+                        srStyle.remove();
+                    }
+                } catch {
+                    // ignore shadowRoot restrictions
+                }
+            }
+        }
     } else {
         if (existing) existing.remove();
         if (v2Root) v2Root.style.removeProperty('color-scheme');
+        for (const sr of shadowRoots) {
+            try {
+                const srStyle = typeof sr.getElementById === 'function'
+                    ? sr.getElementById(STYLE_IDS.DB_BEAUTIFY)
+                    : sr.querySelector?.(`#${STYLE_IDS.DB_BEAUTIFY}`);
+                if (srStyle) srStyle.remove();
+            } catch {
+                // ignore
+            }
+        }
     }
-
-    syncDatabaseNoticeBubble(config);
 }
 
 function ensureWebFontLoaded(fontObj) {
@@ -2075,6 +2259,8 @@ export function buildMainStylesText() {
             flex: 1 1 auto !important;
             min-width: 0 !important;
             line-height: 1.38 !important;
+            position: relative !important;
+            top: 1px !important;
         }
 
         .acu-wrapper${R} .acu-card-body.view-grid,
@@ -6898,12 +7084,23 @@ export function installMainStyles() {
 }
 
 export function uninstallAllStyles() {
+    lastBubbleAppearanceSig = '';
     const doc = getHostDocument();
     if (!doc) return;
     Object.values(STYLE_IDS).forEach(id => {
         const el = doc.getElementById(id);
         if (el) el.remove();
     });
+    for (const sr of collectHostBubbleShadowRoots(doc)) {
+        try {
+            const srStyle = typeof sr.getElementById === 'function'
+                ? sr.getElementById(STYLE_IDS.DB_BEAUTIFY)
+                : sr.querySelector?.(`#${STYLE_IDS.DB_BEAUTIFY}`);
+            if (srStyle) srStyle.remove();
+        } catch {
+            // ignore
+        }
+    }
     applyDatabaseToastMute({ dbToastEnabled: true });
     const v2Root = doc.getElementById('acu-app-v2');
     if (v2Root) v2Root.style.removeProperty('color-scheme');

@@ -196,6 +196,7 @@ export function createVisualizerApp() {
 
     let chatObserver = null;
     let headObserver = null;
+    let bodyStyleObserver = null;
     let initPollTimer = null;
     let initPollTicks = 0;
     let bootSyncTimers = [];
@@ -2743,6 +2744,7 @@ export function createVisualizerApp() {
 
     const handleTableUpdateCallback = (updatedData, meta) => {
         if (state.disposed) return;
+        injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
         state.isFillBusy = state.manualCallPending || isFillInProgress();
         updateManualBusyVisual();
         if (!state.isFillBusy) {
@@ -2779,6 +2781,7 @@ export function createVisualizerApp() {
 
     const handleTableFillStartCallback = () => {
         if (state.disposed) return;
+        injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
         // 多分组连续填表时仅在首轮开始时记录基线，绝不在中途覆盖已积累的审核差异
         captureReviewBaseline('table_fill_start');
         state.fillCycleActive = true;
@@ -2804,7 +2807,7 @@ export function createVisualizerApp() {
         const ownStyleIdSet = new Set(Object.values(STYLE_IDS));
         const resyncDbTheme = rafThrottle(() => {
             if (state.disposed) return;
-            injectDatabaseStyles(getConfig());
+            injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
         });
         headObserver = new MutationObserver(mutations => {
             let sawForeignStyle = false;
@@ -2822,6 +2825,32 @@ export function createVisualizerApp() {
             if (sawForeignStyle) resyncDbTheme();
         });
         headObserver.observe(doc.head, { childList: true, subtree: false });
+
+        // 同步轻量监测 body 直接子节点（非 subtree）：捕获数据库在 body 懒挂载的通知气泡节点、Shadow DOM 宿主或独立 <style> 标签并即时压覆白边上描边
+        if (doc.body) {
+            if (bodyStyleObserver) bodyStyleObserver.disconnect();
+            bodyStyleObserver = new MutationObserver(mutations => {
+                let shouldResync = false;
+                for (const m of mutations) {
+                    for (const node of m.addedNodes || []) {
+                        if (!node || node.nodeType !== 1) continue;
+                        const tag = String(node.tagName || '').toUpperCase();
+                        const id = String(node.id || '');
+                        const cls = typeof node.className === 'string' ? node.className : '';
+                        if ((tag === 'STYLE' && (!id || !ownStyleIdSet.has(id))) ||
+                            id === 'acu-app-v2' ||
+                            Boolean(node.shadowRoot) ||
+                            /\bacu\b|acu-|auto-card-updater|bubble|notice|notify|toast|desk-?pet/i.test(`${id} ${cls}`)) {
+                            shouldResync = true;
+                            break;
+                        }
+                    }
+                    if (shouldResync) break;
+                }
+                if (shouldResync) resyncDbTheme();
+            });
+            bodyStyleObserver.observe(doc.body, { childList: true, subtree: false });
+        }
     };
 
     const dispose = () => {
@@ -2883,11 +2912,15 @@ export function createVisualizerApp() {
             headObserver.disconnect();
             headObserver = null;
         }
+        if (bodyStyleObserver) {
+            bodyStyleObserver.disconnect();
+            bodyStyleObserver = null;
+        }
 
         if (boundStEvents && boundStEvents.eventSource && typeof boundStEvents.eventSource.removeListener === 'function') {
             try {
-                for (const evName of boundStEvents.events) {
-                    boundStEvents.eventSource.removeListener(evName, boundStEvents.handler);
+                for (const { eventName, handler } of boundStEvents.bindings || []) {
+                    boundStEvents.eventSource.removeListener(eventName, handler);
                 }
             } catch {
                 // ignore
@@ -2989,11 +3022,25 @@ export function createVisualizerApp() {
                         }
                     }
                 };
+                const onStAppReady = () => {
+                    if (state.disposed) return;
+                    // APP_READY 时全部酒馆扩展（含数据库 V2 气泡样式）均已就绪，先确保压覆气泡上描边，再按需同步配置
+                    injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
+                    onStSettingsSynced();
+                };
                 try {
-                    for (const evName of targetEvents) {
-                        stHandle.eventSource.on(evName, onStSettingsSynced);
+                    const stBindings = [];
+                    if (evTypes.APP_READY) {
+                        stHandle.eventSource.on(evTypes.APP_READY, onStAppReady);
+                        stBindings.push({ eventName: evTypes.APP_READY, handler: onStAppReady });
                     }
-                    boundStEvents = { eventSource: stHandle.eventSource, events: targetEvents, handler: onStSettingsSynced };
+                    if (evTypes.SETTINGS_UPDATED && evTypes.SETTINGS_UPDATED !== evTypes.APP_READY) {
+                        stHandle.eventSource.on(evTypes.SETTINGS_UPDATED, onStSettingsSynced);
+                        stBindings.push({ eventName: evTypes.SETTINGS_UPDATED, handler: onStSettingsSynced });
+                    }
+                    if (stBindings.length > 0) {
+                        boundStEvents = { eventSource: stHandle.eventSource, bindings: stBindings };
+                    }
                 } catch {
                     // ignore
                 }
@@ -3062,10 +3109,10 @@ export function createVisualizerApp() {
                 }
                 state.initialized = true;
                 pushDebugLog('info', '可视化前端已挂载并连接数据库 API');
-                // 兜底补同步：防止数据库 V2 气泡模块在 API 就绪后数百毫秒才懒挂载导致首屏闪一下
-                for (const delay of [250, 900]) {
+                // 兜底补同步：覆盖数据库 V2 气泡与样式表在刷新后 0.25s~4s 懒挂载窗口，彻底消除刷新后上描边残留
+                for (const delay of [250, 900, 2000, 4000]) {
                     bootSyncTimers.push(setTimeout(() => {
-                        if (!state.disposed) injectDatabaseStyles(getConfig());
+                        if (!state.disposed) injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
                     }, delay));
                 }
             } else {

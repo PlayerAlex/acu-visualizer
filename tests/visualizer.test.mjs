@@ -34,11 +34,14 @@ import {
     buildNoticeBubbleAppearance,
     computeSmartMobileGridCols,
     discoverNoticeBubbleDotSelectors,
+    discoverNoticeBubbleTopHighlightPseudos,
     discoverNoticeBubbleWhiteBevelSelectors,
     getNavigationFontMetrics,
+    injectDatabaseStyles,
     resolveEffectiveDbThemeId,
     softenBubbleAccentColor,
     syncDatabaseNoticeBubble,
+    uninstallAllStyles,
 } from '../src/styles.js';
 import {
     EXTENSION_SETTINGS_NAMESPACE,
@@ -3437,5 +3440,175 @@ test('V14.89 根治PC/移动端拖拽回弹（拦截SETTINGS_UPDATED自回声+�
         resetHostCacheForTests();
         invalidateAllCaches({ keepSnapshots: false });
         resetKvStoreForTests();
+    }
+});
+
+test('V14.92: 刷新后通知弹窗上描边彻底清除（同步优先+BEM外壳+伪元素+Shadow DOM）与气泡下移 1px 视觉齐平', () => {
+    // 1. 列表气泡 Flex 值容器下移 1px 视觉补偿
+    const mainCss = buildMainStylesText();
+    const flexValIdx = mainCss.indexOf('> .acu-card-value > .acu-num-compound) > .acu-card-value');
+    assert.ok(flexValIdx > 0, '应包含列表气泡值容器 Flex 对齐规则');
+    const flexValEnd = mainCss.indexOf('}', flexValIdx);
+    const flexValRule = mainCss.slice(flexValIdx, flexValEnd + 1);
+    assert.ok(flexValRule.includes('position: relative !important;') && flexValRule.includes('top: 1px !important;'), '气泡值容器应下移 1px 补偿中文视觉上浮');
+
+    // 2. BEM 外壳 / 倒置 inset / var() inset / border-top / 注释 / 伪元素扫描与防误匹配
+    const mockScanDoc = {
+        querySelectorAll: () => [
+            {
+                id: 'shujuku-bubble-style',
+                textContent: `
+                    /* 气泡外层卡片 */
+                    .acu-notice-bubble__card { box-shadow: 0 10px 24px rgba(0,0,0,0.28), 0 1px 0 rgb(255 255 255 / 0.6) inset; }
+                    .acu-notify-panel { box-shadow: inset 0 1px 0 var(--acu-bevel); }
+                    body .acu-pet-bubble { border-top: 1px solid #fffaf0; }
+                    .acu-pet-bubble::before { content: ""; top: 0; height: 1px; background: linear-gradient(90deg, transparent, #fff, transparent); }
+                    .acu-pet-bubble::after { content: ""; transform: rotate(45deg); border-top: 1px solid #fff; }
+                    .acu-notice-bubble__text { box-shadow: inset 0 1px 0 #fff; }
+                    .acu-notice-bubble-container { box-shadow: inset 0 1px 0 #fff; }
+                `,
+            },
+        ],
+    };
+    const foundOuter = discoverNoticeBubbleWhiteBevelSelectors(mockScanDoc);
+    assert.deepEqual(foundOuter, [
+        '.acu-notice-bubble__card',
+        '.acu-notify-panel',
+        'body .acu-pet-bubble',
+    ], '应精准捕获 BEM __card / notify / 倒置 inset / var() inset / border-top，并排除 __text、-container 与伪元素');
+
+    const foundPseudos = discoverNoticeBubbleTopHighlightPseudos(mockScanDoc);
+    assert.deepEqual(foundPseudos, ['.acu-pet-bubble::before'], '应仅捕获顶部高光伪元素，排除旋转三角箭头 ::after');
+
+    const generatedCss = buildDatabaseThemeCss(
+        { theme: 'default-dark', dbTheme: 'sync', highlightColor: 'cyan', fontFamily: 'default', syncDbPopup: true },
+        foundOuter,
+        [],
+        foundPseudos
+    );
+    assert.equal(generatedCss.includes('html body body'), false, 'body 前缀选择器规范化后绝不可产生无效的 html body body');
+    assert.ok(generatedCss.includes('html body .acu-pet-bubble'), 'body .acu-pet-bubble 应规范化为 html body .acu-pet-bubble');
+    assert.ok(generatedCss.includes('html body .acu-notice-bubble__card'), '应覆盖 BEM 外壳 .acu-notice-bubble__card');
+    assert.ok(generatedCss.includes('html body .acu-pet-bubble::before') && generatedCss.includes('border-top: none !important;'), '应清除气泡顶部高光伪元素');
+    assert.ok(generatedCss.includes('border-top-width: 1px !important;') && generatedCss.includes('border-top-color:'), '应显式压平气泡顶边描边');
+
+    // 3. 验证刷新时关键顺序：syncDatabaseNoticeBubble 先触发懒注入 <style>，随后扫描并将其覆写样式压到 head 最末尾 + 同步开放 Shadow DOM
+    const prevWin = globalThis.window;
+    const storageMap = new Map();
+    const headChildren = [];
+    const shadowChildren = [];
+    let updateAppearanceCalls = 0;
+
+    const makeStyleNode = (tag, parentList) => ({
+        tagName: String(tag || 'style').toUpperCase(),
+        id: '',
+        textContent: '',
+        _parentList: parentList,
+        remove() {
+            const list = this._parentList || parentList;
+            const idx = list.indexOf(this);
+            if (idx >= 0) list.splice(idx, 1);
+        },
+    });
+    const appendTo = (list, el) => {
+        if (el._parentList && el._parentList !== list) {
+            const oldIdx = el._parentList.indexOf(el);
+            if (oldIdx >= 0) el._parentList.splice(oldIdx, 1);
+        }
+        el._parentList = list;
+        const idx = list.indexOf(el);
+        if (idx >= 0) list.splice(idx, 1);
+        list.push(el);
+        return el;
+    };
+
+    const mockShadowRoot = {
+        get lastElementChild() { return shadowChildren[shadowChildren.length - 1] || null; },
+        appendChild: el => appendTo(shadowChildren, el),
+        getElementById: id => shadowChildren.find(n => n.id === id) || null,
+        querySelectorAll: sel => (sel === 'style' ? shadowChildren.filter(n => n.tagName === 'STYLE') : []),
+    };
+    // 预先在 Shadow DOM 里放一份带白边内阴影的气泡样式
+    const srHostStyle = makeStyleNode('style', shadowChildren);
+    srHostStyle.id = 'shujuku-shadow-bubble-style';
+    srHostStyle.textContent = '.acu-shadow-bubble__card { box-shadow: 0 8px 24px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.75); }';
+    shadowChildren.push(srHostStyle);
+
+    const mockDoc = {
+        head: {
+            get lastElementChild() { return headChildren[headChildren.length - 1] || null; },
+            appendChild: el => appendTo(headChildren, el),
+        },
+        body: {
+            children: [
+                { id: 'acu-desk-pet-host', className: 'acu-pet-host', shadowRoot: mockShadowRoot },
+            ],
+        },
+        createElement: tag => makeStyleNode(tag, headChildren),
+        getElementById: id => headChildren.find(n => n.id === id) || null,
+        querySelectorAll: sel => (sel === 'style' ? headChildren.filter(n => n.tagName === 'STYLE') : []),
+    };
+
+    globalThis.window = {
+        innerWidth: 1280,
+        document: mockDoc,
+        localStorage: {
+            getItem: k => (storageMap.has(k) ? storageMap.get(k) : null),
+            setItem: (k, v) => storageMap.set(k, String(v)),
+            removeItem: k => storageMap.delete(k),
+        },
+        AutoCardUpdaterAPI: {
+            noticeBubble: {
+                updateAppearance: () => {
+                    updateAppearanceCalls++;
+                    // 模拟数据库在刷新首次 updateAppearance 时才向 head 懒注入气泡样式
+                    if (!headChildren.some(n => n.id === 'acu-lazy-bubble-style')) {
+                        const lazyStyle = makeStyleNode('style', headChildren);
+                        lazyStyle.id = 'acu-lazy-bubble-style';
+                        lazyStyle.textContent = '.acu-lazy-pet-bubble__card { box-shadow: 0 12px 24px rgba(0,0,0,0.3), inset 0 1px 0 rgb(255,255,255); }';
+                        appendTo(headChildren, lazyStyle);
+                    }
+                },
+            },
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+
+    try {
+        const cfg = { theme: 'default-dark', dbTheme: 'sync', highlightColor: 'cyan', fontFamily: 'default', syncDbPopup: true };
+        injectDatabaseStyles(cfg);
+
+        assert.equal(updateAppearanceCalls, 1, '首次刷新注入应触发一次 noticeBubble.updateAppearance');
+        assert.equal(mockDoc.head.lastElementChild?.id, STYLE_IDS.DB_BEAUTIFY, '我方 db-beautify 样式必须排在懒注入气泡样式之后（head 最末尾）');
+        const dbStyleEl = mockDoc.getElementById(STYLE_IDS.DB_BEAUTIFY);
+        assert.ok(dbStyleEl.textContent.includes('html body .acu-lazy-pet-bubble__card'), '必须即时扫到 updateAppearance 刚懒注入的 BEM 气泡外壳选择器');
+
+        // Shadow DOM 内注入的样式不得带 html body 前缀，并排在 shadowRoot 末尾
+        assert.equal(mockShadowRoot.lastElementChild?.id, STYLE_IDS.DB_BEAUTIFY, 'Shadow DOM 气泡宿主内应同步追加 db-beautify 样式至末尾');
+        const srStyleEl = mockShadowRoot.getElementById(STYLE_IDS.DB_BEAUTIFY);
+        assert.ok(srStyleEl.textContent.includes('.acu-shadow-bubble__card'), 'Shadow DOM 样式应包含内部探测到的白边选择器');
+        assert.equal(srStyleEl.textContent.includes('html body'), false, 'Shadow DOM 内样式绝不可带 html body 前缀');
+
+        // 非强制补同步（如 observer / bootSyncTimers）在配置未变时不应重复写盘 updateAppearance，但仍保持样式置底
+        const lateStyle = makeStyleNode('style', headChildren);
+        lateStyle.id = 'acu-late-v2-style';
+        lateStyle.textContent = '.acu-late-bubble { box-shadow: inset 0 1px 0 rgba(255,255,255,0.8); }';
+        appendTo(headChildren, lateStyle);
+        injectDatabaseStyles(cfg, { forceBubbleSync: false });
+        assert.equal(updateAppearanceCalls, 1, '配置未变时的补同步不应重复调用 updateAppearance 造成闪屏或冗余写盘');
+        assert.equal(mockDoc.head.lastElementChild?.id, STYLE_IDS.DB_BEAUTIFY, '迟到的宿主样式插入后，db-beautify 必须自动重压回 head 最末尾');
+        assert.ok(dbStyleEl.textContent.includes('html body .acu-late-bubble'), '迟到的宿主气泡白边选择器应被即时补抓');
+
+        // 卸载时干净移除 head 与 shadowRoot 内的样式
+        uninstallAllStyles();
+        assert.equal(mockDoc.getElementById(STYLE_IDS.DB_BEAUTIFY), null);
+        assert.equal(mockShadowRoot.getElementById(STYLE_IDS.DB_BEAUTIFY), null);
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
     }
 });
