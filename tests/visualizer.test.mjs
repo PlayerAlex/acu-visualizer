@@ -2774,10 +2774,11 @@ test('V14.87~V14.88 移动端骰子前端1:1参数对齐、零掉帧高度拖拽
     assert.equal(varsExplicit4['--acu-grid-cols'], '4');
     assert.equal(varsExplicit4['--acu-mobile-nav-cols'], 'repeat(4, minmax(0, 1fr))');
 
-    // 2. 样式系统断言：常态恒定限高防跳动、开合缓冲动画、真实参数还原、防粘连右键菜单与紧凑编辑框
+    // 2. 样式系统断言：移动端导航栏不折叠平铺、气泡与正文基线平齐、开合缓冲动画、真实参数还原、防粘连右键菜单与紧凑编辑框
     const cssText = buildMainStylesText();
-    assert.ok(cssText.includes('.acu-nav-container:not(.collapsed):not(.editing-order)') && cssText.includes('max-height: clamp(168px, 30dvh, 236px) !important;'), '移动端导航栏应保持常态恒定限高与标签区内部滚动，点开/关闭表格时不发生跳动');
+    assert.ok(cssText.includes('.acu-nav-container:not(.collapsed)') && cssText.includes('max-height: none !important;') && !cssText.includes('max-height: clamp(168px, 30dvh, 236px)'), '移动端导航栏应完整平铺不折叠裁切，与骰子前端一致且开合表格 0px 跳动');
     assert.ok(!cssText.includes('.acu-has-visible-panel .acu-nav-container'), '严禁在开合表格时动态切换导航栏 max-height 导致底部操作栏突然冒出或消失');
+    assert.ok(cssText.includes('vertical-align: baseline !important;') && cssText.includes('font-size: 0.94em !important;') && cssText.includes('margin-top: 0;'), '气泡徽章应按基线与正文平齐且字号舒展，不再比正常文字偏矮下沉');
     assert.ok(cssText.includes('transform: translate3d(0, 12px, 0) scale(0.985);') && cssText.includes('visibility 0s linear 180ms;') && cssText.includes('@keyframes acuTabContentFade'), '数据面板应具备丝滑的打开、关闭与切页 GPU 合成缓冲动画');
     assert.ok(cssText.includes('.acu-data-display.acu-resizing') && cssText.includes('overflow-anchor: none;') && cssText.includes('.acu-height-control::before'), '高度拖拽应启用 resizing 轻量路径、防锚点抖动与移动端外扩触控热区');
     assert.ok(!cssText.includes('max(11px, calc(var(--acu-nav-font-size, 13px) - 1px))'), '移动端导航按钮不应偷偷缩小 navFontSize 1px');

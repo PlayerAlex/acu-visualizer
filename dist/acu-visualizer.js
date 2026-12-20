@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.89 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.90 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.89';
+    const SCRIPT_VERSION = '14.90';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -9843,18 +9843,18 @@
                 flex-wrap: wrap !important;
                 gap: 4px !important;
                 align-items: center !important;
-                margin-top: 2px;
+                margin-top: 0;
             }
             ${R} .acu-badge {
                 display: inline-flex !important;
                 align-items: center !important;
                 gap: 4px !important;
-                padding: 1px 8px !important;
+                padding: 2px 9px !important;
                 border-radius: 12px !important;
-                font-size: 0.9em !important;
+                font-size: 0.94em !important;
                 font-weight: 500 !important;
-                line-height: 1.35 !important;
-                vertical-align: middle;
+                line-height: 1.38 !important;
+                vertical-align: baseline !important;
                 max-width: 100%;
             }
             ${R} .acu-badge-green {
@@ -9926,14 +9926,16 @@
                 color: var(--acu-text-main) !important;
             }
             ${R} .acu-relation-badge {
-                display: inline-block;
+                display: inline-flex;
+                align-items: center;
                 color: var(--acu-text-main);
-                font-size: 0.85em;
+                font-size: 0.9em;
                 background: var(--acu-badge-bg);
                 border: 1px solid color-mix(in srgb, var(--acu-border) 80%, transparent);
-                padding: 1px 7px;
+                padding: 2px 8px;
                 border-radius: 8px;
-                line-height: 1.35;
+                line-height: 1.38;
+                vertical-align: baseline;
             }
             ${R} button.acu-relation-badge.acu-char-ref-link {
                 cursor: pointer !important;
@@ -14143,28 +14145,10 @@
                 .acu-wrapper${R} button.acu-action-btn:hover {
                     transform: none !important;
                 }
-                /* 移动端导航栏恒定安全限高与标签区内部纵向滚动：点开/关闭任意表格时导航栏 0px 跳动，同时始终为上方数据面板保留充足视口空间 */
-                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) {
-                    display: flex !important;
-                    flex-direction: column !important;
-                    align-items: stretch !important;
-                    max-height: clamp(168px, 30dvh, 236px) !important;
-                    overflow: hidden !important;
-                    overscroll-behavior: contain;
-                }
-                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-tabs-area {
-                    flex: 1 1 auto !important;
-                    min-height: 0 !important;
-                    align-content: start !important;
-                    overflow-x: hidden !important;
-                    overflow-y: auto !important;
-                    overscroll-behavior-y: contain;
-                    -webkit-overflow-scrolling: touch;
-                    scrollbar-width: none !important;
-                }
-                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-separator,
-                .acu-wrapper${R} .acu-nav-container:not(.collapsed):not(.editing-order) .acu-nav-actions-area {
-                    flex: 0 0 auto !important;
+                /* 移动端导航栏完整平铺展示（不限高折叠裁切，与骰子前端一致，开合表格 0px 跳动） */
+                .acu-wrapper${R} .acu-nav-container:not(.collapsed) {
+                    max-height: none !important;
+                    overflow: visible !important;
                 }
                 .acu-wrapper${R} .acu-data-card,
                 .acu-preview-overlay${R} .acu-data-card {
