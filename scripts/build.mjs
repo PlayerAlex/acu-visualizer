@@ -32,14 +32,14 @@ const MODULE_ORDER = [
 const SCRIPT_META = {
     type: 'script',
     enabled: true,
-    name: '可视化前端-V14.00',
+    name: '可视化前端-V14.10',
     id: 'a718d1f6-9abe-455e-9490-bf448b8308ac',
     info: [
         '原作者:夏休期',
         '二改作者:a1185673398',
         '三改作者:星火（已休眠）',
         '思路借鉴：九颜、Zaria',
-        'V14.00 架构重构与 龙血玄黄·数据库 2.2+ 适配优化版',
+        'V14.10 骰子前端视觉重构、极夜深空主题、导航仪表盘与 龙血玄黄·数据库 2.2+ 适配版',
     ].join('\n'),
     button: {
         enabled: true,
@@ -108,7 +108,7 @@ export function buildBundle() {
     });
 
     const bundleJs = [
-        '/* 龙血玄黄·数据库 可视化前端 V14.00 (Auto-generated from src/) */',
+        '/* 龙血玄黄·数据库 可视化前端 V14.10 (Auto-generated from src/) */',
         '(function () {',
         "  'use strict';",
         '  const __modules = {',
@@ -172,6 +172,12 @@ function main() {
     }
 
     fs.mkdirSync(DIST_DIR, { recursive: true });
+    // 清理旧版本 JSON 产物，保持 dist/ 仅存在当前版本脚本
+    for (const file of fs.readdirSync(DIST_DIR)) {
+        if (/^可视化前端-V.*\.json$/.test(file) && file !== path.basename(built.outputJsonPath)) {
+            fs.unlinkSync(path.join(DIST_DIR, file));
+        }
+    }
     fs.writeFileSync(built.outputJsPath, built.bundleJs, 'utf8');
     fs.writeFileSync(built.outputJsonPath, built.scriptJsonText, 'utf8');
 

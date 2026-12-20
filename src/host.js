@@ -1,11 +1,52 @@
 /**
- * 酒馆宿主窗口穿透、jQuery/DOM 上下文与 龙血玄黄·数据库 2.2+ API 桥接
+ * 酒馆宿主窗口穿透、多窗口运行时扫描、jQuery/DOM 上下文与 龙血玄黄·数据库 2.2+ API 桥接
  */
 
 let cachedHost = null;
 
 /**
- * 层层向上穿透到最外层可访问的 SillyTavern 主窗口（兼容顶层直接执行与 TavernHelper iframe 沙箱）
+ * 收集当前及父级/顶层所有可访问的同源窗口（兼容 TavernHelper 沙箱 iframe 与顶层直注）
+ */
+export function collectAccessibleWindows() {
+    const windows = [];
+    if (typeof window === 'undefined') return windows;
+
+    const tryAdd = target => {
+        if (!target || windows.includes(target)) return;
+        try {
+            if (!target.document) return;
+            windows.push(target);
+        } catch {
+            // 跨域跳过
+        }
+    };
+
+    tryAdd(window);
+    try {
+        let cursor = window;
+        while (cursor && cursor.parent && cursor.parent !== cursor) {
+            const parentWin = cursor.parent;
+            try {
+                if (!parentWin.document) break;
+            } catch {
+                break;
+            }
+            tryAdd(parentWin);
+            cursor = parentWin;
+        }
+    } catch {
+        // ignore
+    }
+    try {
+        tryAdd(window.top);
+    } catch {
+        // ignore
+    }
+    return windows;
+}
+
+/**
+ * 优先定位承载 SillyTavern 主 DOM (#chat / #send_form) 的宿主窗口，否则取最外层可访问窗口
  */
 export function resolveHost(forceRefresh = false) {
     if (!forceRefresh && cachedHost) return cachedHost;
@@ -13,23 +54,27 @@ export function resolveHost(forceRefresh = false) {
         return { window: null, document: null };
     }
 
-    let current = window;
-    let outermost = { window, document: window.document };
+    const wins = collectAccessibleWindows();
+    if (wins.length === 0) {
+        cachedHost = { window, document: window.document };
+        return cachedHost;
+    }
 
-    while (current) {
+    let picked = wins[wins.length - 1];
+    for (let i = wins.length - 1; i >= 0; i--) {
+        const w = wins[i];
         try {
-            const doc = current.document;
-            if (!doc || !doc.body) break;
-            outermost = { window: current, document: doc };
-            const parent = current.parent;
-            if (!parent || parent === current) break;
-            current = parent;
+            const doc = w.document;
+            if (doc && doc.body && (doc.querySelector('#chat, #send_form, #send_textarea') || w.AutoCardUpdaterAPI)) {
+                picked = w;
+                break;
+            }
         } catch {
-            break;
+            // continue
         }
     }
 
-    cachedHost = outermost;
+    cachedHost = { window: picked, document: picked.document };
     return cachedHost;
 }
 
@@ -51,22 +96,29 @@ export function getHostDocument() {
 export function getJQ() {
     const hostWin = getHostWindow();
     if (hostWin && hostWin.jQuery) return hostWin.jQuery;
+    for (const w of collectAccessibleWindows()) {
+        if (w.jQuery) return w.jQuery;
+    }
     if (typeof window !== 'undefined' && window.jQuery) return window.jQuery;
     return null;
 }
 
 export function getDB() {
     const hostWin = getHostWindow();
-    return (hostWin && hostWin.AutoCardUpdaterAPI)
-        || (typeof window !== 'undefined' && window.AutoCardUpdaterAPI)
-        || null;
+    if (hostWin && hostWin.AutoCardUpdaterAPI) return hostWin.AutoCardUpdaterAPI;
+    for (const w of collectAccessibleWindows()) {
+        if (w.AutoCardUpdaterAPI) return w.AutoCardUpdaterAPI;
+    }
+    return (typeof window !== 'undefined' && window.AutoCardUpdaterAPI) || null;
 }
 
 export function getDBv2() {
     const hostWin = getHostWindow();
-    return (hostWin && hostWin.AutoCardUpdaterV2API)
-        || (typeof window !== 'undefined' && window.AutoCardUpdaterV2API)
-        || null;
+    if (hostWin && hostWin.AutoCardUpdaterV2API) return hostWin.AutoCardUpdaterV2API;
+    for (const w of collectAccessibleWindows()) {
+        if (w.AutoCardUpdaterV2API) return w.AutoCardUpdaterV2API;
+    }
+    return (typeof window !== 'undefined' && window.AutoCardUpdaterV2API) || null;
 }
 
 export function showToast(type, message, title = '') {
@@ -87,7 +139,6 @@ export function showToast(type, message, title = '') {
 
 /**
  * 获取当前聊天 + 角色 + 隔离槽身份键（2.2+ getTableHistoryContext）
- * 用于切换聊天时自动重置 Diff 快照、多选状态与选项隐藏标记
  */
 export function getHistoryContextKey() {
     const api = getDB();
@@ -99,7 +150,7 @@ export function getHistoryContextKey() {
             }
         }
     } catch {
-        // ignore and fall back
+        // ignore
     }
     return 'default';
 }
@@ -113,19 +164,40 @@ export function isFillInProgress() {
     }
 }
 
+const V2_OPEN_METHODS = ['open', 'openNewUI', 'openNewUi', 'openUi', 'openUI', 'openShell', 'showApp'];
+const V2_MENU_ENTRY_SELECTOR = '#acu-v2-entry-btn, [data-acu-v2-entry], #auto-card-updater-v2-menu-item';
+
 /**
- * 优先打开 2.2+ Vue 新 UI 主界面，降级兼容旧版 openSettings
+ * 优先打开 2.2+ Vue 新 UI 主界面，支持多窗口扫描、菜单项点击兜底与旧版 openSettings 回退
  */
 export async function openDatabaseHome() {
-    const v2 = getDBv2();
-    if (v2 && typeof v2.open === 'function') {
-        try {
-            const ok = await v2.open();
-            if (ok !== false) return true;
-        } catch (err) {
-            console.warn('[ACU-FE] AutoCardUpdaterV2API.open 失败，尝试回退:', err);
+    for (const w of collectAccessibleWindows()) {
+        const v2 = w.AutoCardUpdaterV2API;
+        if (v2 && typeof v2 === 'object') {
+            for (const m of V2_OPEN_METHODS) {
+                if (typeof v2[m] !== 'function') continue;
+                try {
+                    const res = await v2[m].call(v2);
+                    if (res !== false) return true;
+                } catch (err) {
+                    console.warn(`[ACU-FE] AutoCardUpdaterV2API.${m} 失败，继续尝试:`, err);
+                }
+            }
         }
     }
+
+    for (const w of collectAccessibleWindows()) {
+        try {
+            const entry = w.document?.querySelector(V2_MENU_ENTRY_SELECTOR);
+            if (entry && typeof entry.click === 'function') {
+                entry.click();
+                return true;
+            }
+        } catch {
+            // ignore
+        }
+    }
+
     const api = getDB();
     if (api && typeof api.openSettings === 'function') {
         try {
@@ -134,23 +206,26 @@ export async function openDatabaseHome() {
             console.error('[ACU-FE] openSettings 失败:', err);
         }
     }
-    showToast('error', '无法调用数据库设置接口，请确认龙血玄黄·数据库已启用');
+    showToast('error', '无法调用数据库主界面接口，请确认龙血玄黄·数据库已启用');
     return false;
 }
 
 /**
- * 优先打开 2.2+ V2 可视化表格编辑器，降级兼容旧版 openVisualizer
+ * 优先打开 2.2+ V2 可视化表格编辑器，降级兼容旧版 openVisualizer 与全局函数
  */
 export async function openDatabaseVisualizer() {
-    const v2 = getDBv2();
-    if (v2 && typeof v2.openVisualizer === 'function') {
-        try {
-            const ok = await v2.openVisualizer();
-            if (ok !== false) return true;
-        } catch (err) {
-            console.warn('[ACU-FE] AutoCardUpdaterV2API.openVisualizer 失败，尝试回退:', err);
+    for (const w of collectAccessibleWindows()) {
+        const v2 = w.AutoCardUpdaterV2API;
+        if (v2 && typeof v2.openVisualizer === 'function') {
+            try {
+                const res = await v2.openVisualizer.call(v2);
+                if (res !== false) return true;
+            } catch (err) {
+                console.warn('[ACU-FE] AutoCardUpdaterV2API.openVisualizer 失败，尝试回退:', err);
+            }
         }
     }
+
     const api = getDB();
     if (api && typeof api.openVisualizer === 'function') {
         try {
@@ -159,27 +234,48 @@ export async function openDatabaseVisualizer() {
             console.error('[ACU-FE] openVisualizer 失败:', err);
         }
     }
+
+    for (const w of collectAccessibleWindows()) {
+        if (typeof w.openNewVisualizer_ACU === 'function') {
+            try {
+                await w.openNewVisualizer_ACU();
+                return true;
+            } catch {
+                // ignore
+            }
+        }
+    }
+
     showToast('error', '无法调用数据库表格编辑器接口');
     return false;
 }
 
+const MANUAL_UPDATE_METHODS = ['manualUpdate', 'runManualUpdate', 'startManualUpdate', 'triggerManualUpdate'];
+
 export async function triggerManualUpdate() {
-    const api = getDB();
-    if (!api || typeof api.manualUpdate !== 'function') {
-        showToast('error', '无法调用数据库手动更新接口');
-        return false;
-    }
     if (isFillInProgress()) {
         showToast('info', '数据库正在填表更新中，请稍候');
         return false;
     }
-    try {
-        return await api.manualUpdate();
-    } catch (err) {
-        console.error('[ACU-FE] manualUpdate 失败:', err);
-        showToast('error', '手动更新调用异常');
-        return false;
+
+    for (const w of collectAccessibleWindows()) {
+        for (const api of [w.AutoCardUpdaterV2API, w.AutoCardUpdaterAPI]) {
+            if (!api || typeof api !== 'object') continue;
+            for (const m of MANUAL_UPDATE_METHODS) {
+                if (typeof api[m] !== 'function') continue;
+                try {
+                    return await api[m].call(api);
+                } catch (err) {
+                    console.error(`[ACU-FE] ${m} 失败:`, err);
+                    showToast('error', '手动更新调用异常');
+                    return false;
+                }
+            }
+        }
     }
+
+    showToast('error', '无法调用数据库手动更新接口');
+    return false;
 }
 
 export function fillOrSendOptionText(text, autoSend = false) {

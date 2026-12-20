@@ -1,7 +1,9 @@
 /**
- * 行动选项面板：从选项表提取有效选项，安全转义渲染并嵌入最新 AI 消息底部
+ * 行动选项面板（骰子前端叙事条风）：
+ * 从选项表提取有效选项，安全转义渲染并嵌入最新 AI 消息底部
  */
 
+import { ROOT_CLASS } from './constants.js';
 import { findLastAiMessageBlock } from './dashboard.js';
 import { getJQ } from './host.js';
 import { getOptCollapsed, saveOptCollapsed } from './storage.js';
@@ -57,25 +59,33 @@ export function mountEmbeddedOptions(items, themeClass, cssVarsInline, { hidden 
 
     if ($container.length && $container.parent()[0] === $target[0]) {
         $container
-            .attr('class', `acu-embedded-options-container ${themeClass}`)
+            .attr('class', `acu-embedded-options-container ${ROOT_CLASS} ${themeClass}`)
             .attr('style', cssVarsInline)
             .show();
-        $container.find('.acu-option-panel').html(btnsHtml);
+        $container.find('.acu-option-panel')
+            .toggleClass('collapsed', isCollapsed)
+            .html(`
+                <div class="acu-opt-header">
+                    <span><i class="fa-solid fa-list-check"></i> 行动选项 (${items.length})</span>
+                    <span class="acu-opt-chevron" aria-hidden="true"></span>
+                </div>
+                ${btnsHtml}
+            `);
         return;
     }
 
     $container.remove();
     $container = $(`
-        <div class="acu-embedded-options-container ${escapeAttr(themeClass)}" style="${escapeAttr(cssVarsInline)}">
-            <div class="acu-opt-ctrl-bar ${isCollapsed ? '' : 'expanded'}">
-                <i class="fa-solid fa-list-check" style="color:var(--acu-highlight);"></i>
-                <span style="font-weight:700; color:var(--acu-title-color); font-size:13px;">行动选项</span>
-            </div>
-            <div class="acu-opt-content-wrapper ${isCollapsed ? 'is-collapsed' : ''}">
-                <div class="acu-option-panel">${btnsHtml}</div>
+        <div class="acu-embedded-options-container ${ROOT_CLASS} ${escapeAttr(themeClass)}" style="${escapeAttr(cssVarsInline)}">
+            <div class="acu-option-panel ${isCollapsed ? 'collapsed' : ''}">
+                <div class="acu-opt-header">
+                    <span><i class="fa-solid fa-list-check"></i> 行动选项 (${items.length})</span>
+                    <span class="acu-opt-chevron" aria-hidden="true"></span>
+                </div>
+                ${btnsHtml}
             </div>
         </div>
-    `);
+    `.trim());
 
     $target.append($container);
 }
@@ -83,6 +93,5 @@ export function mountEmbeddedOptions(items, themeClass, cssVarsInline, { hidden 
 export function toggleEmbeddedOptionsCollapse($container) {
     const nextCollapsed = !getOptCollapsed();
     saveOptCollapsed(nextCollapsed);
-    $container.find('.acu-opt-content-wrapper').toggleClass('is-collapsed', nextCollapsed);
-    $container.find('.acu-opt-ctrl-bar').toggleClass('expanded', !nextCollapsed);
+    $container.find('.acu-option-panel').toggleClass('collapsed', nextCollapsed);
 }

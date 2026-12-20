@@ -25,7 +25,7 @@ if (fs.existsSync(built.outputJsPath) && fs.existsSync(built.outputJsonPath)) {
     const diskJs = fs.readFileSync(built.outputJsPath, 'utf8');
     const diskJsonText = fs.readFileSync(built.outputJsonPath, 'utf8');
     check(diskJs === built.bundleJs, 'dist/acu-visualizer.js 与源码不一致，请运行 npm run build');
-    check(diskJsonText === built.scriptJsonText, 'dist/可视化前端-V14.00.json 与源码不一致，请运行 npm run build');
+    check(diskJsonText === built.scriptJsonText, `dist/${built.scriptJsonObj.name}.json 与源码不一致，请运行 npm run build`);
 
     let parsed = null;
     try {

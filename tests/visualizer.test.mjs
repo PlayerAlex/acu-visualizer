@@ -24,7 +24,10 @@ import { buildDatabaseThemeCss, buildMainStylesText } from '../src/styles.js';
 import { renderTablePanelHtml } from '../src/tableView.js';
 import { renderDashboardHtml } from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
-import { DEFAULT_CONFIG } from '../src/constants.js';
+import { showSettingsModal } from '../src/modals.js';
+import { clearStorageCacheForTests, getConfig } from '../src/storage.js';
+import { resetHostCacheForTests } from '../src/host.js';
+import { CONFIG_VERSION, DEFAULT_CONFIG, ROOT_CLASS, STORAGE_KEYS } from '../src/constants.js';
 import { buildBundle } from '../scripts/build.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,7 +37,6 @@ test('processJsonData: 严格按 orderNo 对真实《人物日记表》14 张表
     assert.ok(fs.existsSync(CHARACTER_TEMPLATE_PATH), `找不到测试模板: ${CHARACTER_TEMPLATE_PATH}`);
     const raw = JSON.parse(fs.readFileSync(CHARACTER_TEMPLATE_PATH, 'utf8'));
 
-    // 刻意打乱对象键顺序（复现截图中的乱序场景）
     const scrambled = { mate: raw.mate };
     const sheetKeys = Object.keys(raw).filter(k => k.startsWith('sheet_')).reverse();
     for (const k of sheetKeys) scrambled[k] = raw[k];
@@ -119,7 +121,7 @@ test('XSS 防护: 表格/仪表盘/选项面板全部转义危险 HTML 与属性
     assert.equal(panelHtml.includes('<img src=x'), false);
     assert.ok(panelHtml.includes('&lt;img src=x'));
 
-    const dashHtml = renderDashboardHtml(tablesByName, { isEmbedded: true, isDashEditing: false });
+    const dashHtml = renderDashboardHtml(tablesByName, { isEmbedded: false });
     assert.equal(dashHtml.includes('<script>'), false);
 
     const optItems = extractOptionItems([tablesByName['选项表']]);
@@ -127,6 +129,170 @@ test('XSS 防护: 表格/仪表盘/选项面板全部转义危险 HTML 与属性
     const optHtml = buildOptionsHtml(optItems);
     assert.equal(optHtml.includes('<script>'), false);
     assert.ok(optHtml.includes('&lt;script&gt;evil()&lt;/script&gt;'));
+});
+
+test('骰子前端表格视图: 双行左标题、分组动作条、单卡片舒展与 List/Grid 卡片结构', () => {
+    const raw = {
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_global: {
+            uid: 'sheet_global',
+            name: '全局数据表',
+            orderNo: 0,
+            content: [
+                ['row_id', '全局状态', '当前详细地点', '当前时间', '当前天气'],
+                ['1', '正常', '顶楼VIP套房', '2025-11-15 21:35', '入夜微凉晴朗'],
+            ],
+        },
+    };
+    const { tablesByName } = processJsonData(raw);
+    const state = {
+        diffMap: new Set(),
+        pendingDeletes: new Map(),
+        isMultiSelectMode: false,
+        currentPage: 1,
+        searchTerm: '',
+    };
+
+    const html = renderTablePanelHtml(tablesByName['全局数据表'], state, DEFAULT_CONFIG);
+    assert.ok(html.includes('acu-title-main'), '应包含骰子前端双行主标题');
+    assert.ok(html.includes('acu-title-sub'), '应包含骰子前端副标题计数');
+    assert.ok(html.includes('acu-table-action-set'), '应包含左侧操作按钮组');
+    assert.ok(html.includes('acu-panel-control-set'), '应包含右侧面板控制组');
+    assert.ok(html.includes('acu-search-wrapper'), '应包含内联胶囊搜索框');
+    assert.ok(html.includes('acu-single-card'), '单行表卡片应启用 acu-single-card 铺满排布');
+    assert.ok(html.includes('acu-card-body view-list'), '默认使用骰子前端 view-list 单列行排版');
+    assert.ok(html.includes('acu-card-row'), '应使用 .acu-card-row 渲染字段');
+});
+
+test('骰子前端三列仪表盘: 完整映射《人物日记表》时局、主角、当前地点高亮、在场角色排序与备忘', () => {
+    const raw = {
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_global_data: {
+            uid: 'sheet_global_data',
+            name: '全局数据表',
+            orderNo: 0,
+            content: [
+                ['row_id', '全局状态', '当前详细地点', '当前次要地区', '当前主要地区', '当前时间', '当前天气'],
+                ['1', '全局状态', '顶楼VIP套房', '中央商务区', '临江市', '2025-11-15 21:35', '入夜微凉晴朗'],
+            ],
+        },
+        sheet_world_map: {
+            uid: 'sheet_world_map',
+            name: '世界地图点',
+            orderNo: 1,
+            content: [
+                ['row_id', '详细地点', '次要地区', '地点类型'],
+                ['1', '楼下包子铺', '中央商务区', '餐饮'],
+                ['2', '顶楼VIP套房', '中央商务区', '住所'],
+            ],
+        },
+        sheet_protagonist: {
+            uid: 'sheet_protagonist',
+            name: '主角信息表',
+            orderNo: 2,
+            content: [
+                ['row_id', '姓名', '身份', '近况', '所在地点', '随身财物'],
+                ['1', '白辞', '自由调查员', '略感疲惫', '顶楼VIP套房', '现金: 1200元; 门禁卡: 1张'],
+            ],
+        },
+        sheet_skills: {
+            uid: 'sheet_skills',
+            name: '才艺技能表',
+            orderNo: 3,
+            content: [
+                ['row_id', '名称', '分类', '熟练度'],
+                ['1', '察言观色', '社交', '精通'],
+            ],
+        },
+        sheet_core: {
+            uid: 'sheet_core',
+            name: '核心人物表',
+            orderNo: 4,
+            content: [
+                ['row_id', '姓名', '所在地点', '在场状态'],
+                ['1', '林晚', '公司', '不在场'],
+                ['2', '莉莉', '顶楼VIP套房', '在场'],
+            ],
+        },
+        sheet_inv: {
+            uid: 'sheet_inv',
+            name: '物品表',
+            orderNo: 7,
+            content: [
+                ['row_id', '物品名称', '类型'],
+                ['1', '加密U盘', '证物'],
+            ],
+        },
+        sheet_outfit: {
+            uid: 'sheet_outfit',
+            name: '装扮表',
+            orderNo: 8,
+            content: [
+                ['row_id', '装扮名称', '当前状态'],
+                ['1', '深灰风衣', '穿着中'],
+            ],
+        },
+        sheet_memo: {
+            uid: 'sheet_memo',
+            name: '备忘录',
+            orderNo: 9,
+            content: [
+                ['row_id', '备忘标题', '当前状态', '重要程度'],
+                ['1', '买早餐', '已完成', '普通'],
+                ['2', '核对账本', '进行中', '紧急'],
+            ],
+        },
+    };
+    const { tablesByName } = processJsonData(raw);
+    const html = renderDashboardHtml(tablesByName, { isEmbedded: false });
+
+    assert.ok(html.includes('acu-dash-body'), '应渲染骰子前端三列仪表盘主体');
+    assert.ok(html.includes('2025-11-15 21:35'), '顶部时局条应包含当前时间');
+    assert.ok(html.includes('入夜微凉晴朗'), '顶部时局条应包含当前天气');
+    assert.ok(html.includes('白辞'), '左列应显示主角姓名');
+    assert.ok(html.includes('察言观色'), '左列应显示才艺技能');
+    assert.ok(html.includes('acu-location-item acu-dash-clickable acu-dash-preview-trigger current'), '当前地点应高亮');
+    assert.ok(html.includes('acu-current-badge'), '当前地点应带“当前”标记');
+    assert.ok(html.indexOf('莉莉') < html.indexOf('林晚'), '在场角色应排在离场角色之前');
+    assert.ok(html.includes('加密U盘'), '右列应显示物品');
+    assert.ok(html.includes('深灰风衣'), '右列应显示装扮');
+    assert.ok(html.indexOf('核对账本') < html.indexOf('买早餐'), '进行中备忘应排在已完成备忘之前');
+});
+
+test('storage 配置迁移: 旧版 embedded 仪表盘自动迁至表格导航栏，非法主题自动回退极夜深空', () => {
+    const map = new Map();
+    map.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({
+        theme: 'nonexistent_theme',
+        dashboardPosition: 'embedded',
+        fontSize: 15,
+    }));
+
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: { body: {}, querySelector: () => null },
+        localStorage: {
+            getItem: k => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: k => map.delete(k),
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+
+    try {
+        const cfg = getConfig();
+        assert.equal(cfg.configVersion, CONFIG_VERSION);
+        assert.equal(cfg.dashboardPosition, 'panel', '升级迁移后仪表盘应默认归位至表格导航栏');
+        assert.equal(cfg.theme, 'dark', '非法主题应安全回退至极夜深空 dark');
+        assert.equal(cfg.fontSize, 15, '用户原有字体大小等配置应完整保留');
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+    }
 });
 
 test('computeDiffMap: 基于稳定 row_id 比对，删行后不误报后续未改行', () => {
@@ -141,7 +307,6 @@ test('computeDiffMap: 基于稳定 row_id 比对，删行后不误报后续未�
             ],
         },
     };
-    // 删除了 row_id=10，修改了 row_id=12 的状态，新增了 row_id=13
     const curr = {
         sheet_inv: {
             name: '物品表',
@@ -155,11 +320,11 @@ test('computeDiffMap: 基于稳定 row_id 比对，删行后不误报后续未�
     };
 
     const diff = computeDiffMap(prev, curr);
-    assert.equal(diff.has('sheet_inv::row::11'), false, 'row_id=11 未变动不应误高亮');
+    assert.equal(diff.has('sheet_inv::row::11'), false);
     assert.equal(diff.has('sheet_inv::cell::11::1'), false);
-    assert.equal(diff.has('sheet_inv::cell::12::1'), false, 'row_id=12 未变列不应高亮');
-    assert.equal(diff.has('sheet_inv::cell::12::2'), true, 'row_id=12 变更列应高亮');
-    assert.equal(diff.has('sheet_inv::row::13'), true, 'row_id=13 新增行应高亮');
+    assert.equal(diff.has('sheet_inv::cell::12::1'), false);
+    assert.equal(diff.has('sheet_inv::cell::12::2'), true);
+    assert.equal(diff.has('sheet_inv::row::13'), true);
 });
 
 test('computeHiddenColIndices: 正确解析 hiddenPhysicalColumns 与 SQLite DDL 映射', () => {
@@ -213,7 +378,6 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
     const { tablesByName } = processJsonData(mockRaw, mockApi);
     const inv = tablesByName['物品表'];
 
-    // 锁状态核验（行0整行锁；行1列1即第2列'状态'单元格锁）
     assert.equal(isRowLocked(inv, 0), true);
     assert.equal(isCellLocked(inv, 0, 1), true);
     assert.equal(isCellLocked(inv, 1, 1), false);
@@ -222,7 +386,6 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
     assert.equal(isRowDeleteBlockedByLock(inv, 1), true);
     assert.equal(isRowDeleteBlockedByLock(inv, 2), false);
 
-    // 1. 尝试编辑锁定单元格 -> 应被拒绝且不触发 API
     const lockedRes = await crudService.updateCell(mockApi, {
         table: inv,
         tableName: '物品表',
@@ -235,7 +398,6 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
     assert.equal(lockedRes.reason, 'locked');
     assert.equal(calls.length, 0);
 
-    // 2. 编辑未锁定单元格 -> 使用对象参数 + awaitFrontendReadback: false
     const okCell = await crudService.updateCell(mockApi, {
         table: inv,
         tableName: '物品表',
@@ -253,16 +415,14 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
         awaitFrontendReadback: false,
     }]);
 
-    // 3. 新增行 -> 调用 insertRow 且不篡改原对象
     const insRes = await crudService.insertRow(mockApi, {
         tableName: '物品表',
         dataObj: { 物品名称: '火把', 状态: '点燃' },
     });
     assert.equal(insRes.ok, true);
     assert.equal(insRes.rowIndex, 4);
-    assert.equal(mockRaw.sheet_inv.content.length, 4, '不应原地篡改 exportTableAsJson 返回对象');
+    assert.equal(mockRaw.sheet_inv.content.length, 4);
 
-    // 4. 批量删除 -> 跳过锁定行(101, 102)，仅删除未锁定行(103)且使用 skipNotify+skipRefresh，最后只刷新一次
     calls.length = 0;
     const delRes = await crudService.batchDeleteRows(mockApi, [
         { sheetKey: 'sheet_inv', tableName: '物品表', rowId: '101' },
@@ -283,45 +443,101 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
     ]);
 });
 
-test('样式生成: 适配 2.2+ #acu-app-v2 Token 且主样式免疫宿主按钮宽度覆盖', () => {
-    const dbCss = buildDatabaseThemeCss({ dbTheme: 'milk-dragon', highlightColor: 'orange', fontFamily: 'default' });
+test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-app-v2 Token 与 .acu-fe-root 强隔离', () => {
+    const dbCss = buildDatabaseThemeCss({ dbTheme: 'dark', highlightColor: 'orange', fontFamily: 'default' });
     assert.ok(dbCss.includes('#acu-app-v2'));
-    assert.ok(dbCss.includes('--acu-bg-0:'));
-    assert.ok(dbCss.includes('--acu-sidebar-bg:'));
-    assert.ok(dbCss.includes('--acu-accent:'));
+    assert.ok(dbCss.includes('--acu-bg-0: #252525 !important'));
+    assert.ok(dbCss.includes('--acu-accent: #9b8cd9 !important'));
     assert.equal(/^\s*!important;\s*$/m.test(dbCss), false);
 
     const mainCss = buildMainStylesText();
-    assert.ok(mainCss.includes('.acu-wrapper button.acu-nav-btn'));
-    assert.ok(mainCss.includes('width: 100% !important'));
-    assert.ok(mainCss.includes('flex: 1 1 0% !important'));
+    assert.ok(mainCss.includes(`.acu-wrapper.${ROOT_CLASS} button.acu-nav-btn`));
+    assert.ok(mainCss.includes(`.acu-wrapper.${ROOT_CLASS} .acu-title-main`));
+    assert.ok(mainCss.includes('flex-direction: row !important'));
+    assert.ok(mainCss.includes('.acu-theme-dark'));
+    assert.ok(mainCss.includes('--acu-bg-panel: #252525'));
+    assert.ok(mainCss.includes('.acu-theme-native'));
+    assert.ok(mainCss.includes('.acu-settings-dialog'));
+    assert.ok(mainCss.includes('.acu-dash-body'));
     assert.equal(mainCss.includes('@import url'), false);
 });
 
-test('端到端打包产物: IIFE 语法合法、可干净挂载并在热重载/卸载时释放全部回调与样式', () => {
+test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹窗', () => {
+    const appended = [];
+    const makeStubJq = html => {
+        const obj = {
+            htmlStr: typeof html === 'string' ? html : '',
+            length: 1,
+            append(child) { appended.push(child); return this; },
+            remove() { return this; },
+            find() { return obj; },
+            on() { return this; },
+            off() { return this; },
+            addClass() { return this; },
+            removeClass() { return this; },
+            toggleClass() { return this; },
+            hasClass() { return false; },
+            attr() { return ''; },
+            css() { return this; },
+            prop() { return this; },
+            text() { return '13px'; },
+            val() { return 'dark'; },
+            each() { return this; },
+            closest() { return obj; },
+            siblings() { return obj; },
+            parent() { return obj; },
+            html() { return this; },
+        };
+        return obj;
+    };
+
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: { head: null, body: {}, querySelector: () => null },
+        jQuery: arg => makeStubJq(arg),
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+
+    try {
+        showSettingsModal(['全局数据表', '主角信息表', '选项表'], {});
+        assert.equal(appended.length, 1, '设置弹窗应成功挂载到 body');
+        const html = appended[0].htmlStr;
+        assert.ok(html.startsWith('<div class="acu-edit-overlay'), 'HTML 应已 trim，确保 jQuery 单根节点');
+        assert.ok(html.includes('acu-settings-dialog'), '应包含骰子风格设置弹窗容器');
+        assert.ok(html.includes('acu-table-manager-list'), '应包含表格与导航管理列表');
+        assert.ok(html.includes('极夜深空 (Dark)'), '应包含极夜深空主题选项');
+        assert.ok(html.includes('跟随酒馆 (Adaptive)'), '应包含跟随酒馆原生主题选项');
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+    }
+});
+
+test('端到端打包产物: IIFE 语法合法、可干净挂载、支持设置/手动更新按钮并安全卸载', async () => {
     const built = buildBundle();
 
     const registeredUpdateCbs = new Set();
     const registeredFillStartCbs = new Set();
-    const removedStyleIds = [];
     const createdStyles = new Map();
+    const delegatedHandlers = [];
+    const bodyAppends = [];
+    let manualUpdateCalled = 0;
 
     const makeEl = (tag, id = '') => ({
         tagName: tag.toUpperCase(),
         id,
         textContent: '',
         attrs: {},
-        style: {
-            removeProperty() {},
-        },
+        style: { removeProperty() {} },
         setAttribute(k, v) { this.attrs[k] = v; },
         getAttribute(k) { return this.attrs[k] || null; },
-        remove() {
-            if (this.id) {
-                createdStyles.delete(this.id);
-                removedStyleIds.push(this.id);
-            }
-        },
+        remove() { if (this.id) createdStyles.delete(this.id); },
     });
 
     const mockDoc = {
@@ -335,46 +551,70 @@ test('端到端打包产物: IIFE 语法合法、可干净挂载并在热重载/
         body: {},
         createElement: tag => makeEl(tag),
         getElementById: id => createdStyles.get(id) || null,
+        querySelector: () => null,
         addEventListener() {},
     };
 
-    const emptyJq = {
-        length: 0,
-        0: null,
-        attr() { return this; },
-        css() { return this; },
-        html() { return this; },
-        addClass() { return this; },
-        removeClass() { return this; },
-        toggleClass() { return this; },
-        hasClass() { return false; },
-        find() { return emptyJq; },
-        parent() { return emptyJq; },
-        children() { return emptyJq; },
-        last() { return emptyJq; },
-        filter() { return emptyJq; },
-        append() { return this; },
-        before() { return this; },
-        remove() { return this; },
-        on() { return this; },
-        off() { return this; },
-        each() { return this; },
-        scrollTop() { return 0; },
-        show() { return this; },
-        hide() { return this; },
-        toggle() { return this; },
+    const makeJqObj = (selectorOrHtml) => {
+        const obj = {
+            selectorOrHtml,
+            length: selectorOrHtml === 'body' ? 1 : 0,
+            0: null,
+            attr(k) {
+                if (typeof selectorOrHtml === 'object' && selectorOrHtml && k === 'data-action') return selectorOrHtml.dataAction;
+                if (typeof selectorOrHtml === 'object' && selectorOrHtml && k === 'id') return selectorOrHtml.id;
+                return this;
+            },
+            css() { return this; },
+            html() { return this; },
+            addClass() { return this; },
+            removeClass() { return this; },
+            toggleClass() { return this; },
+            hasClass() { return false; },
+            find() { return makeJqObj(''); },
+            not() { return makeJqObj(''); },
+            parent() { return makeJqObj(''); },
+            closest() { return makeJqObj(''); },
+            siblings() { return makeJqObj(''); },
+            children() { return makeJqObj(''); },
+            last() { return makeJqObj(''); },
+            filter() { return makeJqObj(''); },
+            append(child) {
+                if (selectorOrHtml === 'body') bodyAppends.push(child);
+                return this;
+            },
+            before() { return this; },
+            remove() { return this; },
+            on(ev, selOrFn, maybeFn) {
+                if (selectorOrHtml === 'body' && typeof selOrFn === 'string' && typeof maybeFn === 'function') {
+                    delegatedHandlers.push({ ev, sel: selOrFn, fn: maybeFn });
+                }
+                return this;
+            },
+            off() { return this; },
+            each() { return this; },
+            scrollTop() { return 0; },
+            show() { return this; },
+            hide() { return this; },
+            toggle() { return this; },
+            prop() { return this; },
+            text() { return '13px'; },
+            val() { return 'dark'; },
+        };
+        return obj;
     };
 
-    const mockJQ = (arg) => {
+    const mockJQ = arg => {
         if (typeof arg === 'function') {
             arg();
-            return emptyJq;
+            return makeJqObj('');
         }
-        return emptyJq;
+        return makeJqObj(arg);
     };
 
     const storageMap = new Map();
     const listeners = {};
+    let fillBusyFlag = false;
     const mockWindow = {
         innerWidth: 1280,
         innerHeight: 800,
@@ -395,12 +635,19 @@ test('端到端打包产物: IIFE 语法合法、可干净挂载并在热重载/
                     content: [['row_id', '全局状态'], ['1', '正常']],
                 },
             }),
+            manualUpdate: async () => {
+                manualUpdateCalled++;
+                fillBusyFlag = true;
+                await new Promise(r => setTimeout(r, 15));
+                fillBusyFlag = false;
+                return false; // 即使返回 false 未发 updateCallback，加载态也必须复位
+            },
             registerTableUpdateCallback: cb => registeredUpdateCbs.add(cb),
             unregisterTableUpdateCallback: cb => registeredUpdateCbs.delete(cb),
             registerTableFillStartCallback: cb => registeredFillStartCbs.add(cb),
             unregisterTableFillStartCallback: cb => registeredFillStartCbs.delete(cb),
             getTableHistoryContext: () => ({ version: 1, chatId: 'chat_1', characterId: 0, groupId: null, isolationKey: '' }),
-            isTableFillInProgress: () => false,
+            isTableFillInProgress: () => fillBusyFlag,
         },
         AutoCardUpdaterV2API: {
             open: async () => true,
@@ -409,9 +656,12 @@ test('端到端打包产物: IIFE 语法合法、可干净挂载并在热重载/
         addEventListener: (ev, fn) => { listeners[ev] = fn; },
         setTimeout,
         clearTimeout,
+        setInterval,
+        clearInterval,
         console,
     };
     mockWindow.parent = mockWindow;
+    mockWindow.top = mockWindow;
     mockWindow.window = mockWindow;
 
     const ctx = vm.createContext(mockWindow);
@@ -421,12 +671,33 @@ test('端到端打包产物: IIFE 语法合法、可干净挂载并在热重载/
     assert.equal(registeredFillStartCbs.size, 1, '首次挂载应注册 1 个填表开始回调');
     assert.ok(createdStyles.size >= 2, '应注入主样式与动态字体样式');
 
-    // 模拟热重载（再次运行脚本）：旧实例应被自动 dispose，不产生双份回调
+    // 验证通过动作按钮委托点击“设置”与“手动更新”
+    const actionHandler = delegatedHandlers.find(h => h.sel.includes('.acu-action-btn'));
+    assert.ok(actionHandler, '必须注册 .acu-action-btn 事件委托');
+
+    await actionHandler.fn.call(
+        { id: 'acu-fe-btn-settings', dataAction: 'acu-btn-settings' },
+        { preventDefault() {}, stopPropagation() {} }
+    );
+    assert.ok(
+        bodyAppends.some(node => typeof node.selectorOrHtml === 'string' && node.selectorOrHtml.includes('acu-settings-dialog')),
+        '点击设置按钮必须成功挂载 .acu-settings-dialog'
+    );
+
+    const inst = mockWindow.__ACU_VISUALIZER_FRONTEND_INSTANCE__;
+    await actionHandler.fn.call(
+        { id: 'acu-fe-btn-manual-update', dataAction: 'acu-btn-manual-update' },
+        { preventDefault() {}, stopPropagation() {} }
+    );
+    assert.equal(manualUpdateCalled, 1, '点击手动更新应调用 manualUpdate');
+    assert.equal(inst.state.isFillBusy, false, '手动更新返回 false 后忙碌态必须自动复位，不得卡死');
+
+    // 模拟热重载：旧实例自动 dispose，不产生双份回调
     vm.runInContext(built.bundleJs, ctx);
     assert.equal(registeredUpdateCbs.size, 1, '热重载后仍应仅保留 1 个更新回调');
     assert.equal(registeredFillStartCbs.size, 1, '热重载后仍应仅保留 1 个填表开始回调');
 
-    // 模拟 TavernHelper 禁用/卸载触发 pagehide
+    // 模拟卸载触发 pagehide
     assert.equal(typeof listeners.pagehide, 'function');
     listeners.pagehide();
     assert.equal(registeredUpdateCbs.size, 0, '卸载后必须注销全部更新回调');

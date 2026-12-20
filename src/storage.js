@@ -1,9 +1,10 @@
 /**
  * 轻量缓存的本地存储层 + 上下文隔离的内存 Diff 快照仓库
- * 彻底消除每次渲染/滚动/Mutation 都重复 JSON.parse(localStorage) 与 5MB 快照撑爆配额的问题
+ * - 一次性版本迁移：从 V13.50/V14.00 升级时自动将仪表盘迁移至表格导航栏（dashboardPosition: 'panel'）
+ * - 规范化主题 ID，防止未知旧主题导致样式变量缺失
  */
 
-import { DEFAULT_CONFIG, STORAGE_KEYS } from './constants.js';
+import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS, THEME_VARS } from './constants.js';
 import { getHostWindow } from './host.js';
 import { deepClone } from './utils.js';
 
@@ -87,11 +88,34 @@ export function getConfig() {
         gridColumns: isNarrow ? 4 : DEFAULT_CONFIG.gridColumns,
     };
     if (!saved || typeof saved !== 'object') return base;
-    return { ...base, ...saved };
+
+    const merged = { ...base, ...saved };
+
+    // V14.1 一次性升级迁移：将旧版默认嵌入消息的仪表盘迁至表格导航栏，后续仍允许用户在设置里改回
+    const savedVer = Number(saved.configVersion) || 0;
+    if (savedVer < CONFIG_VERSION) {
+        merged.configVersion = CONFIG_VERSION;
+        if (merged.dashboardPosition === 'embedded') {
+            merged.dashboardPosition = 'panel';
+        }
+        writeJson(STORAGE_KEYS.UI_CONFIG, merged);
+    }
+
+    if (!merged.theme || !THEME_VARS[merged.theme]) {
+        merged.theme = DEFAULT_CONFIG.theme;
+    }
+    if (merged.dbTheme && merged.dbTheme !== 'default' && !THEME_VARS[merged.dbTheme]) {
+        merged.dbTheme = 'default';
+    }
+    return merged;
 }
 
 export function saveConfig(patch) {
-    const merged = { ...getConfig(), ...(patch || {}) };
+    const merged = {
+        ...getConfig(),
+        ...(patch || {}),
+        configVersion: CONFIG_VERSION,
+    };
     writeJson(STORAGE_KEYS.UI_CONFIG, merged);
     return merged;
 }
@@ -167,6 +191,15 @@ export function saveDashConfig(cfg) {
     writeJson(STORAGE_KEYS.DASH_CONFIG, cfg || {});
 }
 
+export function getSettingsExpandedGroups() {
+    const val = readJson(STORAGE_KEYS.SETTINGS_GROUPS, ['appearance']);
+    return Array.isArray(val) ? val : ['appearance'];
+}
+
+export function saveSettingsExpandedGroups(groups) {
+    writeJson(STORAGE_KEYS.SETTINGS_GROUPS, Array.isArray(groups) ? groups : ['appearance']);
+}
+
 export function getUiCollapsed() {
     return readRaw(STORAGE_KEYS.UI_COLLAPSE) === 'true';
 }
@@ -185,7 +218,6 @@ export function saveOptCollapsed(collapsed) {
 
 export function getDashEmbCollapsed() {
     const raw = readRaw(STORAGE_KEYS.DASH_EMB_COLLAPSE);
-    // 默认收起，保持旧版习惯；若用户展开过则记忆
     return raw === null || raw === undefined ? true : raw === 'true';
 }
 

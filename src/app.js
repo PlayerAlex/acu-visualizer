@@ -1,8 +1,9 @@
 /**
  * 主应用控制器：
- * - 单一事件委托层（带命名空间 .acu_fe，杜绝重复绑定与内存泄漏）
- * - 轻量 childList-only MutationObserver + rAF 节流（流式生成零卡顿）
- * - 精确 inFlightWrites 并发守卫 + 上下文切换感知
+ * - 单一事件委托层（带命名空间 .acu_fe + .acu-fe-root 强隔离）
+ * - 仪表盘默认置于表格导航栏首位（骰子前端布局）
+ * - 面板默认自适应内容高度（height: auto），支持拖拽高度与双击重置
+ * - 填表忙碌态智能巡检恢复，彻底杜绝取消/异常时加载图标卡死
  * - 完整 dispose() 卸载生命周期（热重载/禁用脚本零残留）
  */
 
@@ -10,6 +11,7 @@ import {
     DEFAULT_ACTION_ORDER,
     EVENT_NS,
     INSTANCE_KEY,
+    ROOT_CLASS,
     TAB_DASHBOARD,
 } from './constants.js';
 import {
@@ -40,7 +42,6 @@ import {
 import {
     showAddRowModal,
     showCellContextMenu,
-    showDashSlotSettingsModal,
     showQuickViewModal,
     showSettingsModal,
 } from './modals.js';
@@ -54,6 +55,7 @@ import {
     getActiveTabState,
     getConfig,
     getHiddenTables,
+    getReverseOrderTables,
     getSavedActionOrder,
     getSavedTableOrder,
     getTableHeights,
@@ -63,6 +65,7 @@ import {
     saveActionOrder,
     saveActiveTabState,
     saveContextSnapshot,
+    saveReverseOrderTables,
     saveTableHeights,
     saveTableOrder,
     saveTableStyles,
@@ -100,9 +103,9 @@ export function createVisualizerApp() {
         diffMap: new Set(),
         isCollapsed: getUiCollapsed(),
         isEditingOrder: false,
-        isDashEditing: false,
         isMultiSelectMode: false,
         isFillBusy: false,
+        manualCallPending: false,
         inFlightWrites: 0,
         pendingDeletes: new Map(), // key: `${sheetKey}::${rowId}` -> { sheetKey, tableName, rowId }
         currentPage: 1,
@@ -116,6 +119,8 @@ export function createVisualizerApp() {
 
     let chatObserver = null;
     let initPollTimer = null;
+    let fillWatchTimer = null;
+    let fillWatchTicks = 0;
     let boundApi = null;
     let eventsBound = false;
 
@@ -131,11 +136,11 @@ export function createVisualizerApp() {
         const busyIcon = state.isFillBusy ? 'fa-spinner fa-spin' : 'fa-bolt';
         const busyCls = state.isFillBusy ? 'acu-btn-busy' : '';
         const defs = {
-            'acu-btn-open-db': '<button type="button" class="acu-action-btn" id="acu-btn-open-db" title="打开数据库主界面"><i class="fa-solid fa-database"></i></button>',
-            'acu-btn-open-visualizer': '<button type="button" class="acu-action-btn" id="acu-btn-open-visualizer" title="打开数据库表格编辑器"><i class="fa-solid fa-table-cells"></i></button>',
-            'acu-btn-manual-update': `<button type="button" class="acu-action-btn ${busyCls}" id="acu-btn-manual-update" title="${state.isFillBusy ? '数据库更新中...' : '立即手动更新'}"><i class="fa-solid ${busyIcon}"></i></button>`,
-            'acu-btn-settings': '<button type="button" class="acu-action-btn" id="acu-btn-settings" title="前端设置"><i class="fa-solid fa-cog"></i></button>',
-            'acu-btn-toggle': `<button type="button" class="acu-action-btn" id="acu-btn-toggle" title="${state.isCollapsed ? '展开导航' : '收起导航'}"><i class="fa-solid ${state.isCollapsed ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></button>`,
+            'acu-btn-open-db': '<button type="button" class="acu-action-btn" id="acu-fe-btn-open-db" data-action="acu-btn-open-db" title="打开数据库主界面"><i class="fa-solid fa-database"></i></button>',
+            'acu-btn-open-visualizer': '<button type="button" class="acu-action-btn" id="acu-fe-btn-open-visualizer" data-action="acu-btn-open-visualizer" title="打开数据库表格编辑器"><i class="fa-solid fa-table-cells"></i></button>',
+            'acu-btn-manual-update': `<button type="button" class="acu-action-btn ${busyCls}" id="acu-fe-btn-manual-update" data-action="acu-btn-manual-update" title="${state.isFillBusy ? '数据库更新中...' : '立即手动更新'}"><i class="fa-solid ${busyIcon}"></i></button>`,
+            'acu-btn-settings': '<button type="button" class="acu-action-btn" id="acu-fe-btn-settings" data-action="acu-btn-settings" title="前端设置"><i class="fa-solid fa-cog"></i></button>',
+            'acu-btn-toggle': `<button type="button" class="acu-action-btn" id="acu-fe-btn-toggle" data-action="acu-btn-toggle" title="${state.isCollapsed ? '展开导航' : '收起导航'}"><i class="fa-solid ${state.isCollapsed ? 'fa-chevron-up' : 'fa-chevron-down'}"></i></button>`,
         };
 
         const saved = getSavedActionOrder() || DEFAULT_ACTION_ORDER;
@@ -181,27 +186,40 @@ export function createVisualizerApp() {
     const updateManualBusyVisual = () => {
         const $ = getJQ();
         if (!$) return;
-        const $btn = $('#acu-btn-manual-update');
+        const $btn = $('#acu-fe-btn-manual-update');
         if (!$btn.length) return;
         $btn.toggleClass('acu-btn-busy', state.isFillBusy)
             .attr('title', state.isFillBusy ? '数据库更新中...' : '立即手动更新');
         $btn.find('i').attr('class', `fa-solid ${state.isFillBusy ? 'fa-spinner fa-spin' : 'fa-bolt'}`);
     };
 
-    const bindScrollFade = ($els) => {
-        const $ = getJQ();
-        if (!$ || !$els || !$els.length) return;
-        $els.each(function () {
-            const $t = $(this);
-            $t.off(`scroll${EVENT_NS}_fade`).on(`scroll${EVENT_NS}_fade`, () => {
-                $t.addClass('acu-show-scroll');
-                const prevTimer = $t.data('acuFadeTimer');
-                if (prevTimer) clearTimeout(prevTimer);
-                $t.data('acuFadeTimer', setTimeout(() => {
-                    $t.removeClass('acu-show-scroll');
-                }, 480));
-            });
-        });
+    const stopFillWatcher = () => {
+        if (fillWatchTimer) {
+            clearInterval(fillWatchTimer);
+            fillWatchTimer = null;
+        }
+        fillWatchTicks = 0;
+    };
+
+    /**
+     * 巡检数据库填表状态：即使填表因取消/报错未触发 tableUpdateCallback，也能自动复位加载图标
+     */
+    const ensureFillWatcher = () => {
+        if (fillWatchTimer || state.disposed) return;
+        fillWatchTicks = 0;
+        fillWatchTimer = setInterval(() => {
+            if (state.disposed) {
+                stopFillWatcher();
+                return;
+            }
+            fillWatchTicks++;
+            const stillBusy = state.manualCallPending || isFillInProgress();
+            if (!stillBusy || fillWatchTicks >= 120) {
+                state.isFillBusy = false;
+                updateManualBusyVisual();
+                stopFillWatcher();
+            }
+        }, 1000);
     };
 
     const refreshDataState = (forceRefresh = false) => {
@@ -237,11 +255,12 @@ export function createVisualizerApp() {
         state.regularTables = regularTables;
         state.regularOrderedNames = regularOrderedNames;
         state.optionTables = optionTables;
-        state.isFillBusy = isFillInProgress();
+        state.isFillBusy = state.manualCallPending || isFillInProgress();
+        if (state.isFillBusy) ensureFillWatcher();
         state.diffMap = computeDiffMap(loadContextSnapshot(state.contextKey), state.rawData);
     };
 
-    const getAnchorContainer = (config) => {
+    const getAnchorContainer = config => {
         const $ = getJQ();
         const $chat = $('#chat');
         if (config.frontendPosition === 'message') {
@@ -257,7 +276,7 @@ export function createVisualizerApp() {
     const anchorWrapperIfNeeded = () => {
         const $ = getJQ();
         if (!$) return;
-        const $wrapper = $('.acu-wrapper');
+        const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
         if (!$wrapper.length) return;
         const config = getConfig();
         const $anchor = getAnchorContainer(config);
@@ -272,14 +291,13 @@ export function createVisualizerApp() {
         const $ = getJQ();
         const hostWin = getHostWindow();
         if (!$) return;
-        const $wrapper = $('.acu-wrapper');
+        const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
         const $area = $('#acu-data-area');
         if (!$wrapper.length || !$area.length) return;
         const el = $wrapper[0];
         if (!el || typeof el.getBoundingClientRect !== 'function') return;
         const rect = el.getBoundingClientRect();
         const vh = (hostWin && hostWin.innerHeight) || 800;
-        // 若导航栏位于视口上半区（如新开局只有首楼消息），自动向下展开避免顶部被裁切
         const shouldOpenDown = rect.top < Math.min(320, vh * 0.42) && (vh - rect.bottom) > rect.top;
         $area.toggleClass('acu-open-down', shouldOpenDown);
     };
@@ -293,14 +311,10 @@ export function createVisualizerApp() {
         if (!$area.length || !activeTab) return;
 
         if (activeTab === TAB_DASHBOARD && config.dashboardPosition === 'panel') {
-            $area.html(renderDashboardHtml(state.regularTables, {
-                isEmbedded: false,
-                isDashEditing: state.isDashEditing,
-            }));
+            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false }));
         } else if (state.regularTables[activeTab]) {
             $area.html(renderTablePanelHtml(state.regularTables[activeTab], state, config));
         }
-        bindScrollFade($area.find('.acu-panel-content, .acu-dash-card-body'));
     };
 
     const renderInterface = (forceRefresh = false) => {
@@ -329,10 +343,11 @@ export function createVisualizerApp() {
             const showDash = Boolean(config.showDashboard);
             const showPanel = !state.isCollapsed && currentTabName !== null;
             const heights = getTableHeights();
-            let styleHeight = 'height:60vh; max-height:min(82vh, calc(100dvh - 130px));';
-            if (currentTabName && heights[currentTabName]) {
-                styleHeight = `height:${heights[currentTabName]}px; max-height:min(88vh, calc(100dvh - 110px));`;
-            }
+            const customH = currentTabName ? heights[currentTabName] : null;
+            const manualCls = customH ? 'acu-manual-mode' : '';
+            const styleHeight = customH
+                ? `height:${customH}px; max-height:min(86vh, calc(100dvh - 110px));`
+                : 'height:auto; max-height:min(78vh, calc(100dvh - 130px));';
 
             const isAlreadyVisible = $('#acu-data-area').hasClass('visible');
             const optionItems = extractOptionItems(state.optionTables);
@@ -348,20 +363,18 @@ export function createVisualizerApp() {
             });
             const cssVarsInline = cssVarsToInlineStyle(cssVarsObj);
             const themeClass = `acu-theme-${config.theme}`;
+            const layoutClass = `acu-layout-${config.layout === 'vertical' ? 'vertical' : 'horizontal'}`;
 
             let panelHtml = '';
             if (currentTabName === TAB_DASHBOARD) {
-                panelHtml = renderDashboardHtml(state.regularTables, {
-                    isEmbedded: false,
-                    isDashEditing: state.isDashEditing,
-                });
+                panelHtml = renderDashboardHtml(state.regularTables, { isEmbedded: false });
             } else if (currentTabName && state.regularTables[currentTabName]) {
                 panelHtml = renderTablePanelHtml(state.regularTables[currentTabName], state, config);
             }
 
             const orderControlsHtml = state.isEditingOrder
                 ? `<div class="acu-order-controls visible" id="acu-order-hint">
-                        <span style="color:var(--acu-title-color); font-weight:700; font-size:12px;">依次点击两个按钮调整位置</span>
+                        <span style="color:var(--acu-accent); font-weight:700; font-size:12px;">依次点击两个按钮调整位置</span>
                         <div style="display:flex; gap:6px;">
                             <button type="button" id="acu-btn-cancel-mode" style="background:var(--acu-btn-bg); border:1px solid var(--acu-border); color:var(--acu-text-main);">取消</button>
                             <button type="button" id="acu-btn-save-mode" style="background:var(--acu-btn-active-bg); border:none; color:var(--acu-btn-active-text); font-weight:700;">保存排序</button>
@@ -370,7 +383,7 @@ export function createVisualizerApp() {
                 : '<div class="acu-order-controls" id="acu-order-hint"></div>';
 
             const dashTabBtn = (showDash && config.dashboardPosition === 'panel')
-                ? `<button type="button" class="acu-nav-btn ${currentTabName === TAB_DASHBOARD ? 'active' : ''}" data-table="${TAB_DASHBOARD}"><i class="fa-solid fa-tachometer-alt"></i><span>仪表盘</span></button>`
+                ? `<button type="button" class="acu-nav-btn acu-nav-dash-btn ${currentTabName === TAB_DASHBOARD ? 'active' : ''}" data-table="${TAB_DASHBOARD}" title="仪表盘"><i class="fa-solid fa-chart-line"></i><span>仪表盘</span></button>`
                 : '';
 
             const tableTabBtns = orderedNames
@@ -386,7 +399,7 @@ export function createVisualizerApp() {
             const collapsePos = config.collapsePosition || 'center';
 
             const wrapperInnerHtml = `
-                <div class="acu-data-display acu-layout-${escapeAttr(config.layout)} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
+                <div class="acu-data-display ${layoutClass} ${manualCls} ${showPanel ? 'visible' : ''} ${isAlreadyVisible ? 'acu-no-anim' : ''}" id="acu-data-area" style="${styleHeight}">
                     ${panelHtml}
                 </div>
                 <div class="acu-nav-container ${state.isCollapsed ? 'collapsed' : ''} ${state.isEditingOrder ? 'editing-order' : ''} acu-collapse-${escapeAttr(collapseStyle)} acu-pill-${escapeAttr(collapsePos)}" id="acu-nav-bar">
@@ -403,29 +416,27 @@ export function createVisualizerApp() {
                 </div>
             `;
 
-            // 尽量原地更新 .acu-wrapper 内容，减少整棵容器销毁与重排
-            let $wrapper = $('.acu-wrapper');
+            // 清理任何非本实例的旧 .acu-wrapper（如旧版 V13.50 未刷新遗留）
+            $('.acu-wrapper').not(`.${ROOT_CLASS}`).remove();
+
+            let $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
             if ($wrapper.length) {
                 $wrapper
-                    .attr('class', `acu-wrapper ${themeClass}`)
+                    .attr('class', `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass}`)
                     .attr('style', cssVarsInline)
                     .html(wrapperInnerHtml);
             } else {
-                $wrapper = $(`<div class="acu-wrapper ${escapeAttr(themeClass)}" style="${escapeAttr(cssVarsInline)}">${wrapperInnerHtml}</div>`);
+                $wrapper = $(`<div class="acu-wrapper ${ROOT_CLASS} ${escapeAttr(themeClass)} ${layoutClass}" style="${escapeAttr(cssVarsInline)}">${wrapperInnerHtml}</div>`);
             }
+
             const $anchor = getAnchorContainer(config);
             if ($wrapper.parent()[0] !== $anchor[0]) {
                 $anchor.append($wrapper);
             }
 
             if (showDash && config.dashboardPosition === 'embedded') {
-                const dashContent = renderDashboardHtml(state.regularTables, {
-                    isEmbedded: true,
-                    isDashEditing: state.isDashEditing,
-                });
-                mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, {
-                    isDashEditing: state.isDashEditing,
-                });
+                const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true });
+                mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
             } else {
                 $('.acu-embedded-dashboard-container').remove();
             }
@@ -442,7 +453,6 @@ export function createVisualizerApp() {
                 $('.acu-panel-content').scrollTop(state.panelScrollTop);
             }
             if (showPanel) syncPanelDirection();
-            bindScrollFade($('.acu-panel-content, .acu-dash-card-body'));
             state.sortSelectedEl = null;
         } catch (err) {
             console.error('[ACU-FE] 界面渲染异常:', err);
@@ -456,7 +466,7 @@ export function createVisualizerApp() {
         const prevScroll = $chat.length ? $chat.scrollTop() : 0;
 
         $('#acu-data-area').removeClass('visible');
-        $('.acu-nav-btn').removeClass('active');
+        $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
         state.isMultiSelectMode = false;
         state.pendingDeletes.clear();
         state.searchTerm = '';
@@ -469,7 +479,7 @@ export function createVisualizerApp() {
         }
     };
 
-    const switchTab = (tableName) => {
+    const switchTab = tableName => {
         const $ = getJQ();
         if (!$) return;
         state.isMultiSelectMode = false;
@@ -484,10 +494,7 @@ export function createVisualizerApp() {
         const customH = heights[tableName];
 
         if (tableName === TAB_DASHBOARD) {
-            $area.html(renderDashboardHtml(state.regularTables, {
-                isEmbedded: false,
-                isDashEditing: state.isDashEditing,
-            }));
+            $area.html(renderDashboardHtml(state.regularTables, { isEmbedded: false }));
         } else if (state.regularTables[tableName]) {
             $area.html(renderTablePanelHtml(state.regularTables[tableName], state, config));
         } else {
@@ -495,20 +502,22 @@ export function createVisualizerApp() {
         }
 
         $area
+            .toggleClass('acu-manual-mode', Boolean(customH))
             .css({
-                height: customH ? `${customH}px` : '60vh',
-                maxHeight: 'min(85vh, calc(100dvh - 120px))',
+                height: customH ? `${customH}px` : 'auto',
+                maxHeight: customH ? 'min(86vh, calc(100dvh - 110px))' : 'min(78vh, calc(100dvh - 130px))',
             })
             .addClass('visible');
         syncPanelDirection();
 
-        $('.acu-nav-btn').removeClass('active');
-        $('.acu-nav-btn').filter((_, el) => $(el).attr('data-table') === tableName).addClass('active');
+        $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
+        $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`)
+            .filter((_, el) => $(el).attr('data-table') === tableName)
+            .addClass('active');
         saveActiveTabState(tableName);
-        bindScrollFade($area.find('.acu-panel-content, .acu-dash-card-body'));
     };
 
-    const runWithWriteGuard = async (fn) => {
+    const runWithWriteGuard = async fn => {
         state.inFlightWrites++;
         try {
             return await fn();
@@ -588,7 +597,7 @@ export function createVisualizerApp() {
             const deleteKey = `${sheetKey}::${rowId}`;
             state.pendingDeletes.set(deleteKey, { sheetKey, tableName, rowId });
             if ($) {
-                const $card = $('.acu-data-card').filter((_, el) =>
+                const $card = $(`.acu-wrapper.${ROOT_CLASS} .acu-data-card`).filter((_, el) =>
                     $(el).attr('data-sheet-key') === sheetKey && $(el).attr('data-row-id') === rowId
                 );
                 if ($card.length) {
@@ -607,7 +616,7 @@ export function createVisualizerApp() {
             const deleteKey = `${sheetKey}::${rowId}`;
             state.pendingDeletes.delete(deleteKey);
             if ($) {
-                const $card = $('.acu-data-card').filter((_, el) =>
+                const $card = $(`.acu-wrapper.${ROOT_CLASS} .acu-data-card`).filter((_, el) =>
                     $(el).attr('data-sheet-key') === sheetKey && $(el).attr('data-row-id') === rowId
                 );
                 if ($card.length) {
@@ -624,7 +633,7 @@ export function createVisualizerApp() {
         },
     };
 
-    const handleSortClick = ($clicked) => {
+    const handleSortClick = $clicked => {
         const $ = getJQ();
         const el = $clicked[0];
         if (!el) return;
@@ -655,15 +664,16 @@ export function createVisualizerApp() {
         const $ = getJQ();
         if (!$) return;
         const newTabOrder = [];
-        $('.acu-nav-tabs-area .acu-nav-btn').each(function () {
+        $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-tabs-area .acu-nav-btn`).each(function () {
             const t = $(this).attr('data-table');
             if (t && t !== TAB_DASHBOARD) newTabOrder.push(t);
         });
         saveTableOrder(newTabOrder);
 
         const newActionOrder = [];
-        $('.acu-nav-actions-area .acu-action-btn').each(function () {
-            if (this.id) newActionOrder.push(this.id);
+        $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-actions-area .acu-action-btn`).each(function () {
+            const key = $(this).attr('data-action') || this.id;
+            if (key) newActionOrder.push(key);
         });
         saveActionOrder(newActionOrder);
 
@@ -684,9 +694,8 @@ export function createVisualizerApp() {
         const $area = $('#acu-data-area');
 
         $area.find('.acu-panel-content').html($temp.find('.acu-panel-content').html());
-        $area.find('.acu-panel-title').html($temp.find('.acu-panel-title').html());
+        $area.find('.acu-title-sub').html($temp.find('.acu-title-sub').html());
 
-        // 修复旧版搜索后分页栏残留的 Bug：同步更新或移除 .acu-panel-footer
         const $newFooter = $temp.find('.acu-panel-footer');
         const $oldFooter = $area.find('.acu-panel-footer');
         if ($newFooter.length) {
@@ -695,8 +704,23 @@ export function createVisualizerApp() {
         } else {
             $oldFooter.remove();
         }
-        bindScrollFade($area.find('.acu-panel-content'));
     }, 120);
+
+    const openSettingsSafely = () => {
+        try {
+            showSettingsModal(state.allOrderedNames, {
+                onRender: force => renderInterface(force),
+                onEnterSort: () => {
+                    state.isEditingOrder = true;
+                    renderInterface(false);
+                },
+                onResetOrder: () => renderInterface(false),
+            });
+        } catch (err) {
+            console.error('[ACU-FE] 打开前端设置失败:', err);
+            showToast('error', `打开前端设置失败: ${err?.message || '未知错误'}`);
+        }
+    };
 
     const bindDelegatedEvents = () => {
         if (eventsBound) return;
@@ -706,20 +730,21 @@ export function createVisualizerApp() {
         eventsBound = true;
 
         const $body = $('body');
+        const rootSel = `.acu-wrapper.${ROOT_CLASS}`;
 
         // 点击面板外部自动收起悬浮数据窗
         $(doc).on(`click${EVENT_NS}`, e => {
             if (state.isEditingOrder) return;
             if (!$('#acu-data-area').hasClass('visible')) return;
             const $target = $(e.target);
-            if ($target.closest('.acu-wrapper, .acu-cell-menu, .acu-menu-backdrop, .acu-edit-overlay, .acu-quick-view-overlay').length) return;
+            if ($target.closest(`.${ROOT_CLASS}, .acu-menu-backdrop`).length) return;
             if ($target.closest('#send_textarea, #send_but, #send_form, .bottom_bar_container').length) return;
             if ($target.is('input, textarea') || $target.prop('isContentEditable')) return;
             closePanel();
         });
 
         // 导航标签点击（切换或排序）
-        $body.on(`click${EVENT_NS}`, '.acu-wrapper .acu-nav-btn', function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-nav-btn`, function (e) {
             e.stopPropagation();
             if (state.isEditingOrder) {
                 handleSortClick($(this));
@@ -732,48 +757,51 @@ export function createVisualizerApp() {
         });
 
         // 收起态点击展开
-        $body.on(`click${EVENT_NS}`, '.acu-nav-container.collapsed', function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-nav-container.collapsed`, function (e) {
             e.stopPropagation();
             state.isCollapsed = false;
             saveUiCollapsed(false);
             renderInterface(false);
         });
 
-        // 底部动作按钮（普通操作 / 排序模式）
-        $body.on(`click${EVENT_NS}`, '.acu-wrapper .acu-action-btn', async function (e) {
+        // 底部动作按钮（全链路 try/catch 防静默失败）
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-btn`, async function (e) {
             e.preventDefault();
             e.stopPropagation();
             if (state.isEditingOrder) {
                 handleSortClick($(this));
                 return;
             }
-            const id = this.id;
-            if (id === 'acu-btn-toggle') {
-                state.isCollapsed = !state.isCollapsed;
-                saveUiCollapsed(state.isCollapsed);
-                renderInterface(false);
-            } else if (id === 'acu-btn-settings') {
-                showSettingsModal(state.allOrderedNames, {
-                    onRender: force => renderInterface(force),
-                    onEnterSort: () => {
-                        state.isEditingOrder = true;
-                        renderInterface(false);
-                    },
-                    onResetOrder: () => renderInterface(false),
-                });
-            } else if (id === 'acu-btn-open-db') {
-                await openDatabaseHome();
-            } else if (id === 'acu-btn-open-visualizer') {
-                await openDatabaseVisualizer();
-            } else if (id === 'acu-btn-manual-update') {
-                state.isFillBusy = true;
-                updateManualBusyVisual();
-                try {
-                    await triggerManualUpdate();
-                } finally {
-                    state.isFillBusy = isFillInProgress();
+            const id = $(this).attr('data-action') || $(this).attr('id') || this.id;
+            try {
+                if (id === 'acu-btn-toggle') {
+                    state.isCollapsed = !state.isCollapsed;
+                    saveUiCollapsed(state.isCollapsed);
+                    renderInterface(false);
+                } else if (id === 'acu-btn-settings') {
+                    openSettingsSafely();
+                } else if (id === 'acu-btn-open-db') {
+                    await openDatabaseHome();
+                } else if (id === 'acu-btn-open-visualizer') {
+                    await openDatabaseVisualizer();
+                } else if (id === 'acu-btn-manual-update') {
+                    state.manualCallPending = true;
+                    state.isFillBusy = true;
                     updateManualBusyVisual();
+                    ensureFillWatcher();
+                    try {
+                        await triggerManualUpdate();
+                    } finally {
+                        state.manualCallPending = false;
+                        state.isFillBusy = isFillInProgress();
+                        updateManualBusyVisual();
+                        if (!state.isFillBusy) stopFillWatcher();
+                        else ensureFillWatcher();
+                    }
                 }
+            } catch (err) {
+                console.error(`[ACU-FE] 动作按钮 (${id}) 执行异常:`, err);
+                showToast('error', `操作失败: ${err?.message || '未知错误'}`);
             }
         });
 
@@ -790,12 +818,12 @@ export function createVisualizerApp() {
         });
 
         // 面板头部操作按钮
-        $body.on(`click${EVENT_NS}`, '#acu-btn-close', e => {
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-close`, e => {
             e.stopPropagation();
             closePanel();
         });
 
-        $body.on(`click${EVENT_NS}`, '#acu-btn-add-row', function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-add-row`, function (e) {
             e.stopPropagation();
             const tName = $(this).attr('data-table');
             const table = tName && state.regularTables[tName];
@@ -807,13 +835,13 @@ export function createVisualizerApp() {
             });
         });
 
-        $body.on(`click${EVENT_NS}`, '#acu-btn-multiselect', e => {
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-multiselect`, e => {
             e.stopPropagation();
             state.isMultiSelectMode = true;
             renderActiveTablePanelOnly();
         });
 
-        $body.on(`click${EVENT_NS}`, '#acu-btn-exit-multiselect', e => {
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-exit-multiselect`, e => {
             e.stopPropagation();
             const activeTab = getActiveTabState();
             const table = activeTab && state.regularTables[activeTab];
@@ -826,7 +854,19 @@ export function createVisualizerApp() {
             renderActiveTablePanelOnly();
         });
 
-        $body.on(`click${EVENT_NS}`, '#acu-btn-switch-style', function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-reverse-btn`, function (e) {
+            e.stopPropagation();
+            const tName = $(this).attr('data-table');
+            if (!tName) return;
+            let list = getReverseOrderTables();
+            if (list.includes(tName)) list = list.filter(n => n !== tName);
+            else list.push(tName);
+            saveReverseOrderTables(list);
+            state.currentPage = 1;
+            renderActiveTablePanelOnly();
+        });
+
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-switch-style`, function (e) {
             e.stopPropagation();
             const tName = $(this).attr('data-table');
             if (!tName) return;
@@ -836,7 +876,7 @@ export function createVisualizerApp() {
             renderActiveTablePanelOnly();
         });
 
-        $body.on(`click${EVENT_NS}`, '#acu-btn-refresh', async e => {
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-refresh`, async e => {
             e.stopPropagation();
             const api = getDB();
             if (state.pendingDeletes.size > 0) {
@@ -867,26 +907,17 @@ export function createVisualizerApp() {
             }
         });
 
-        // 搜索框与 IME 输入法兼容
-        $body.on(`click${EVENT_NS}`, '#acu-btn-search-toggle', function (e) {
-            e.stopPropagation();
-            $(this).hide();
-            $('#acu-search-input').show().focus();
+        // 胶囊搜索框（IME 安全）
+        $body.on(`compositionstart${EVENT_NS}`, `${rootSel} #acu-search-input`, () => {
+            state.isComposingSearch = true;
         });
-        $body.on(`blur${EVENT_NS}`, '#acu-search-input', function () {
-            if (!$(this).val()) {
-                $(this).hide();
-                $('#acu-btn-search-toggle').show();
-            }
-        });
-        $body.on(`compositionstart${EVENT_NS}`, '#acu-search-input', () => { state.isComposingSearch = true; });
-        $body.on(`compositionend${EVENT_NS}`, '#acu-search-input', function () {
+        $body.on(`compositionend${EVENT_NS}`, `${rootSel} #acu-search-input`, function () {
             state.isComposingSearch = false;
             state.searchTerm = String($(this).val() || '');
             state.currentPage = 1;
             debouncedSearchUpdate();
         });
-        $body.on(`input${EVENT_NS}`, '#acu-search-input', function () {
+        $body.on(`input${EVENT_NS}`, `${rootSel} #acu-search-input`, function () {
             if (state.isComposingSearch) return;
             state.searchTerm = String($(this).val() || '');
             state.currentPage = 1;
@@ -894,7 +925,7 @@ export function createVisualizerApp() {
         });
 
         // 分页切换
-        $body.on(`click${EVENT_NS}`, '.acu-page-btn', function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-page-btn`, function (e) {
             e.stopPropagation();
             if ($(this).prop('disabled') || $(this).hasClass('active')) return;
             const page = Number($(this).attr('data-page'));
@@ -905,13 +936,13 @@ export function createVisualizerApp() {
         });
 
         // 卡片多选与复选框
-        $body.on(`click${EVENT_NS}`, '.acu-data-card', function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-data-card`, function (e) {
             if (!state.isMultiSelectMode) return;
             if ($(e.target).is('.acu-card-checkbox')) return;
             const $cb = $(this).find('.acu-card-checkbox');
             $cb.prop('checked', !$cb.prop('checked')).trigger('change');
         });
-        $body.on(`change${EVENT_NS}`, '.acu-card-checkbox', function (e) {
+        $body.on(`change${EVENT_NS}`, `${rootSel} .acu-card-checkbox`, function (e) {
             e.stopPropagation();
             const sheetKey = $(this).attr('data-sheet-key');
             const rowId = $(this).attr('data-row-id');
@@ -935,15 +966,15 @@ export function createVisualizerApp() {
             for (const item of state.pendingDeletes.values()) {
                 if (item.sheetKey === sheetKey) count++;
             }
-            const $title = $('.acu-panel-title');
-            $title.find('.acu-panel-pill').remove();
+            const $sub = $(`${rootSel} .acu-title-sub`);
+            $sub.find('.acu-panel-pill').remove();
             if (state.isMultiSelectMode && count > 0) {
-                $title.append(`<span class="acu-panel-pill">已选 ${count}</span>`);
+                $sub.append(`<span class="acu-panel-pill">已选 ${count}</span>`);
             }
         });
 
         // 单元格点击上下文菜单
-        $body.on(`click${EVENT_NS}`, '.acu-cell', function (e) {
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-cell`, function (e) {
             if (state.isMultiSelectMode) return;
             e.stopPropagation();
             const sheetKey = $(this).attr('data-key');
@@ -962,7 +993,7 @@ export function createVisualizerApp() {
         });
 
         // 高度拖拽与双击重置
-        $body.on(`pointerdown${EVENT_NS}`, '.acu-height-drag-handle', function (e) {
+        $body.on(`pointerdown${EVENT_NS}`, `${rootSel} .acu-height-drag-handle`, function (e) {
             if (e.button !== 0) return;
             e.preventDefault();
             e.stopPropagation();
@@ -970,20 +1001,21 @@ export function createVisualizerApp() {
             if (handle.setPointerCapture) {
                 try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
             }
-            $(handle).addClass('active');
+            $(handle).closest('.acu-height-control').addClass('active');
             const $panel = $('#acu-data-area');
-            const startHeight = $panel.height() || 400;
+            const startHeight = $panel.height() || 360;
             const startY = e.clientY;
             const tName = $(handle).attr('data-table');
-
             const isOpenDown = $panel.hasClass('acu-open-down');
+
+            $panel.addClass('acu-manual-mode');
             const onMove = moveE => {
                 const delta = moveE.clientY - startY;
-                const nextH = Math.min(1200, Math.max(200, isOpenDown ? startHeight + delta : startHeight - delta));
+                const nextH = Math.min(1200, Math.max(180, isOpenDown ? startHeight + delta : startHeight - delta));
                 $panel.css('height', `${nextH}px`);
             };
             const onEnd = upE => {
-                $(handle).removeClass('active');
+                $(handle).closest('.acu-height-control').removeClass('active');
                 if (handle.releasePointerCapture) {
                     try { handle.releasePointerCapture(upE.pointerId); } catch { /* ignore */ }
                 }
@@ -992,7 +1024,7 @@ export function createVisualizerApp() {
                 handle.removeEventListener('pointercancel', onEnd);
                 if (tName) {
                     const heights = getTableHeights();
-                    heights[tName] = Math.round($panel.height() || 400);
+                    heights[tName] = Math.round($panel.height() || 360);
                     saveTableHeights(heights);
                 }
             };
@@ -1001,8 +1033,8 @@ export function createVisualizerApp() {
             handle.addEventListener('pointercancel', onEnd);
         });
 
-        $body.on(`dblclick${EVENT_NS}`, '.acu-panel-header', function (e) {
-            if ($(e.target).closest('button, input, .acu-height-drag-handle').length) return;
+        $body.on(`dblclick${EVENT_NS}`, `${rootSel} .acu-panel-header`, function (e) {
+            if ($(e.target).closest('button, input, .acu-height-control').length) return;
             e.preventDefault();
             e.stopPropagation();
             const activeTab = getActiveTabState();
@@ -1010,56 +1042,39 @@ export function createVisualizerApp() {
             const heights = getTableHeights();
             delete heights[activeTab];
             saveTableHeights(heights);
-            $('#acu-data-area').css({ height: '60vh', maxHeight: 'min(85vh, calc(100dvh - 120px))' });
-            showToast('info', '已重置面板为默认高度');
+            $('#acu-data-area')
+                .removeClass('acu-manual-mode')
+                .css({ height: 'auto', maxHeight: 'min(78vh, calc(100dvh - 130px))' });
+            showToast('info', '已重置面板为自适应高度');
         });
 
-        // 仪表盘交互（嵌入 + 悬浮共用）
-        $body.on(`click${EVENT_NS}`, '.acu-dash-ctrl-bar', function (e) {
-            if ($(e.target).closest('button').length) return;
+        // 仪表盘交互：点击标题跳转表格、点击条目打开骰子风预览卡片、内嵌模式折叠
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-ctrl-bar`, function (e) {
             e.stopPropagation();
             toggleEmbeddedDashboardCollapse($(this).closest('.acu-embedded-dashboard-container'));
         });
-        $body.on(`click${EVENT_NS}`, '#acu-btn-dash-edit, #acu-btn-dash-edit-emb', e => {
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-table-link`, function (e) {
             e.stopPropagation();
-            state.isDashEditing = !state.isDashEditing;
-            renderInterface(false);
+            const targetTable = $(this).attr('data-table');
+            if (targetTable && state.regularTables[targetTable]) {
+                switchTab(targetTable);
+            }
         });
-        $body.on(`click${EVENT_NS}`, '.acu-slot-setting-btn', function (e) {
-            e.stopPropagation();
-            const slotId = $(this).attr('data-slot');
-            if (!slotId) return;
-            showDashSlotSettingsModal(slotId, state.regularTables, {
-                onUpdated: () => renderInterface(false),
-            });
-        });
-        $body.on(`click${EVENT_NS}`, '.acu-tab-btn', function (e) {
-            if ($(e.target).closest('.acu-slot-setting-btn').length) return;
-            e.stopPropagation();
-            const $card = $(this).closest('.acu-dash-card');
-            const idx = $(this).index();
-            $card.find('.acu-tab-btn').removeClass('active');
-            $(this).addClass('active');
-            const $panes = $card.find('.acu-tab-pane');
-            $panes.removeClass('active');
-            if ($panes.length > idx) $panes.eq(idx).addClass('active');
-        });
-        $body.on(`click${EVENT_NS}`, '.acu-dash-interactive', function (e) {
+        $body.on(`click${EVENT_NS}`, `.${ROOT_CLASS} .acu-dash-preview-trigger`, function (e) {
             e.stopPropagation();
             const tName = $(this).attr('data-tname');
             const rowIdx = Number($(this).attr('data-row'));
-            const colIdx = Number($(this).attr('data-col'));
             const table = tName && state.regularTables[tName];
             const row = table && table.rows[rowIdx];
-            if (table && row) showQuickViewModal(row, table, colIdx);
+            if (table && row) showQuickViewModal(row, table);
         });
 
-        // 行动选项面板交互（彻底杜绝旧版重复绑定 click 导致多次发送的问题）
-        $body.on(`click${EVENT_NS}`, '.acu-opt-ctrl-bar', function (e) {
+        // 行动选项面板交互（骰子风 .acu-opt-header + .acu-opt-btn）
+        $body.on(`click${EVENT_NS}`, `.acu-embedded-options-container.${ROOT_CLASS} .acu-opt-header`, function (e) {
             e.stopPropagation();
             toggleEmbeddedOptionsCollapse($(this).closest('.acu-embedded-options-container'));
         });
-        $body.on(`click${EVENT_NS}`, '.acu-opt-btn', function (e) {
+        $body.on(`click${EVENT_NS}`, `.acu-embedded-options-container.${ROOT_CLASS} .acu-opt-btn`, function (e) {
             e.preventDefault();
             e.stopPropagation();
             $(this).blur();
@@ -1101,13 +1116,8 @@ export function createVisualizerApp() {
             '--acu-opt-cols': `repeat(${computeOptionGridColumns(optionItems.length)}, minmax(0, 1fr))`,
         }));
         if (config.showDashboard && config.dashboardPosition === 'embedded') {
-            const dashContent = renderDashboardHtml(state.regularTables, {
-                isEmbedded: true,
-                isDashEditing: state.isDashEditing,
-            });
-            mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline, {
-                isDashEditing: state.isDashEditing,
-            });
+            const dashContent = renderDashboardHtml(state.regularTables, { isEmbedded: true });
+            mountEmbeddedDashboard(dashContent, themeClass, cssVarsInline);
         }
         if (config.showOptionPanel && optionItems.length > 0 && !state.hideOptionsUntilUpdate) {
             mountEmbeddedOptions(optionItems, themeClass, cssVarsInline, { hidden: false });
@@ -1120,7 +1130,6 @@ export function createVisualizerApp() {
         const $chat = $('#chat');
         if (!$chat.length) return;
         if (chatObserver) chatObserver.disconnect();
-        // 仅监听 #chat 的直接子消息列表变化（subtree: false），AI 流式吐字零开销！
         chatObserver = new MutationObserver(() => {
             onChatChildrenChanged();
         });
@@ -1129,8 +1138,9 @@ export function createVisualizerApp() {
 
     const handleTableUpdateCallback = (_updatedData, _meta) => {
         if (state.disposed) return;
-        state.isFillBusy = isFillInProgress();
+        state.isFillBusy = state.manualCallPending || isFillInProgress();
         updateManualBusyVisual();
+        if (!state.isFillBusy) stopFillWatcher();
         if (state.inFlightWrites > 0 || state.isEditingOrder) return;
         state.rawData = null;
         renderInterface(true);
@@ -1146,6 +1156,7 @@ export function createVisualizerApp() {
         }
         state.isFillBusy = true;
         updateManualBusyVisual();
+        ensureFillWatcher();
     };
 
     const dispose = () => {
@@ -1157,6 +1168,7 @@ export function createVisualizerApp() {
             clearTimeout(initPollTimer);
             initPollTimer = null;
         }
+        stopFillWatcher();
         debouncedSearchUpdate.cancel();
         onChatChildrenChanged.cancel();
 
@@ -1184,7 +1196,7 @@ export function createVisualizerApp() {
         if ($) {
             $('body').off(EVENT_NS);
             if (doc) $(doc).off(EVENT_NS);
-            $('.acu-wrapper, .acu-embedded-dashboard-container, .acu-embedded-options-container, .acu-edit-overlay, .acu-quick-view-overlay, .acu-cell-menu, .acu-menu-backdrop').remove();
+            $(`.${ROOT_CLASS}, .acu-menu-backdrop`).remove();
         }
         eventsBound = false;
         uninstallAllStyles();
@@ -1198,7 +1210,6 @@ export function createVisualizerApp() {
     const mount = () => {
         if (state.initialized || state.disposed) return;
 
-        // 卸载旧热重载实例，避免僵尸回调与双份 DOM
         const hostWin = getHostWindow();
         if (hostWin && hostWin[INSTANCE_KEY] && typeof hostWin[INSTANCE_KEY].dispose === 'function') {
             try {

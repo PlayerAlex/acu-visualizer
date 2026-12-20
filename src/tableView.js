@@ -1,14 +1,15 @@
 /**
- * 数据表格面板渲染：卡片网格/单列视图、搜索过滤、分页、Diff 高亮、2.2+ 锁定角标、空表新增行入口
+ * 数据表格面板渲染（骰子前端 UI 风格）：
+ * - 双行左标题（.acu-title-main + .acu-title-sub）与右侧分组幽灵动作条（.acu-table-action-set + .acu-panel-control-set）
+ * - 顶栏内置倒序切换、单列/双列切换、胶囊搜索框、新增行、多选删除、高度拖拽与关闭按钮
+ * - 单条记录表（如全局数据表、主角信息表）自动舒展铺满，多条记录按卡片宽度横向/竖向整齐排布
+ * - 完整保留 2.2+ 表锁角标、row_id 精确变更 Diff 高亮与全量 XSS 转义
  */
 
 import { isCellLocked, isRowLocked } from './data.js';
 import { getReverseOrderTables, getTableStyles } from './storage.js';
 import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
 
-/**
- * 构建分页按钮序列
- */
 function buildPageRange(currentPage, totalPages) {
     if (totalPages <= 7) {
         return Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -26,35 +27,43 @@ export function renderTablePanelHtml(table, state, config) {
     const tableName = table.name;
     const safeTableName = escapeHtml(tableName);
     const attrTableName = escapeAttr(tableName);
+    const iconClass = getIconForTableName(tableName);
     const hasPendingDeletes = state.pendingDeletes.size > 0;
 
-    // 空表状态：仍保留新增行、刷新、调整高度与关闭按钮，彻底解决旧版空表无法新建首行的问题
+    // 空表状态：采用骰子前端 .acu-empty-state，并保留新增行/刷新/高度/关闭控制
     if (!table || !table.rows.length) {
         return `
             <div class="acu-panel-header">
                 <div class="acu-panel-title">
-                    <i class="fa-solid ${escapeAttr(getIconForTableName(tableName))}"></i>
-                    <span>${safeTableName}</span>
-                    <span class="acu-panel-count">0</span>
+                    <div class="acu-title-main">
+                        <i class="fa-solid ${escapeAttr(iconClass)}"></i>
+                        <span class="acu-title-text">${safeTableName}</span>
+                    </div>
+                    <div class="acu-title-sub">暂无可浏览条目</div>
                 </div>
-                <div class="acu-header-actions">
-                    <button class="acu-header-btn" id="acu-btn-add-row" data-table="${attrTableName}" title="新增一行">
-                        <i class="fa-solid fa-plus"></i>
-                    </button>
-                    <button class="acu-header-btn acu-height-drag-handle" data-table="${attrTableName}" title="按住拖动调整高度 (双击标题栏重置)">
-                        <i class="fa-solid fa-arrows-up-down"></i>
-                    </button>
-                    <button class="acu-header-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '保存待删除行' : '刷新数据'}">
-                        <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
-                    </button>
-                    <button class="acu-header-btn" id="acu-btn-close" title="关闭">
-                        <i class="fa-solid fa-times"></i>
-                    </button>
+                <div class="acu-header-actions acu-table-header-actions">
+                    <div class="acu-table-action-set">
+                        <button type="button" class="acu-view-btn" id="acu-btn-add-row" data-table="${attrTableName}" title="新增一行">
+                            <i class="fa-solid fa-plus"></i>
+                        </button>
+                    </div>
+                    <div class="acu-panel-control-set">
+                        <button type="button" class="acu-view-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '确认删除已标记行' : '刷新数据'}">
+                            <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
+                        </button>
+                        <div class="acu-height-control">
+                            <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
+                        </div>
+                        <button type="button" class="acu-close-btn" id="acu-btn-close" title="关闭">
+                            <i class="fa-solid fa-times"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
             <div class="acu-panel-content">
-                <div style="text-align:center; color:var(--acu-text-sub); padding:28px 16px; font-size:13px;">
-                    暂无数据，点击右上角 <i class="fa-solid fa-plus"></i> 可直接新增记录
+                <div class="acu-empty-state">
+                    <i class="fa-regular fa-folder-open"></i>
+                    <span>暂无数据，点击右上角「+」可直接新增记录</span>
                 </div>
             </div>
         `;
@@ -67,7 +76,7 @@ export function renderTablePanelHtml(table, state, config) {
     const itemsPerPage = Math.max(1, Number(config.itemsPerPage) || 20);
     const savedStyles = getTableStyles();
     const currentStyle = savedStyles[tableName] || 'list';
-    const isListMode = currentStyle === 'list';
+    const isGridMode = currentStyle === 'grid';
 
     const checkRowChanged = row => {
         if (state.diffMap.has(`${table.key}::row::${row.rowId}`)) return true;
@@ -109,45 +118,64 @@ export function renderTablePanelHtml(table, state, config) {
     if (state.currentPage < 1) state.currentPage = 1;
 
     const startIdx = (state.currentPage - 1) * itemsPerPage;
-    const slicedRows = processedRows.slice(startIdx, startIdx + itemsPerPage);
+    const endIdx = startIdx + itemsPerPage;
+    const slicedRows = processedRows.slice(startIdx, endIdx);
 
     let selectedCount = 0;
     for (const item of state.pendingDeletes.values()) {
         if (item.sheetKey === table.key) selectedCount++;
     }
-    const countLabel = searchTerm ? `${displayTotal}/${totalCount}` : `${totalCount}`;
+
+    const subText = displayTotal === 0
+        ? `无匹配记录 (共 ${totalCount} 项)`
+        : `(${startIdx + 1}-${Math.min(endIdx, displayTotal)} / 共${displayTotal}项${searchTerm ? ` · 筛选自${totalCount}` : ''})`;
+    const isSingleCard = slicedRows.length === 1;
 
     let html = `
         <div class="acu-panel-header">
             <div class="acu-panel-title">
-                <i class="fa-solid ${escapeAttr(getIconForTableName(tableName))}"></i>
-                <span>${safeTableName}</span>
-                <span class="acu-panel-count">${escapeHtml(countLabel)}</span>
-                ${(state.isMultiSelectMode && selectedCount > 0) ? `<span class="acu-panel-pill">已选 ${selectedCount}</span>` : ''}
+                <div class="acu-title-main">
+                    <i class="fa-solid ${escapeAttr(iconClass)}"></i>
+                    <span class="acu-title-text">${safeTableName}</span>
+                </div>
+                <div class="acu-title-sub">
+                    <span>${escapeHtml(subText)}</span>
+                    ${isReversed ? '<span style="color:var(--acu-accent);">↓倒序</span>' : ''}
+                    ${(state.isMultiSelectMode && selectedCount > 0) ? `<span class="acu-panel-pill">已选 ${selectedCount}</span>` : ''}
+                </div>
             </div>
-            <div class="acu-header-actions">
-                <button class="acu-header-btn" id="acu-btn-search-toggle" title="搜索" style="${searchTerm ? 'display:none' : ''}">
-                    <i class="fa-solid fa-search"></i>
-                </button>
-                <input type="text" class="acu-search-input" id="acu-search-input" placeholder="搜索..." value="${escapeAttr(state.searchTerm || '')}" style="${searchTerm ? '' : 'display:none'}" />
-                <button class="acu-header-btn" id="acu-btn-add-row" data-table="${attrTableName}" title="新增一行">
-                    <i class="fa-solid fa-plus"></i>
-                </button>
-                ${state.isMultiSelectMode
-                    ? '<button class="acu-header-btn" id="acu-btn-exit-multiselect" title="退出多选"><i class="fa-solid fa-check-double" style="color:var(--acu-highlight)"></i></button>'
-                    : '<button class="acu-header-btn" id="acu-btn-multiselect" title="多选删除"><i class="fa-solid fa-check-square"></i></button>'}
-                <button class="acu-header-btn" id="acu-btn-switch-style" data-table="${attrTableName}" title="切换视图 (当前: ${isListMode ? '单列' : '双列'})">
-                    <i class="fa-solid ${isListMode ? 'fa-list' : 'fa-th-large'}"></i>
-                </button>
-                <button class="acu-header-btn acu-height-drag-handle" data-table="${attrTableName}" title="按住拖动调整高度 (双击标题栏重置)">
-                    <i class="fa-solid fa-arrows-up-down"></i>
-                </button>
-                <button class="acu-header-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '保存待删除行' : '刷新数据'}">
-                    <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
-                </button>
-                <button class="acu-header-btn" id="acu-btn-close" title="关闭">
-                    <i class="fa-solid fa-times"></i>
-                </button>
+            <div class="acu-header-actions acu-table-header-actions">
+                <div class="acu-table-action-set">
+                    <button type="button" class="acu-view-btn" id="acu-btn-add-row" data-table="${attrTableName}" title="新增一行">
+                        <i class="fa-solid fa-plus"></i>
+                    </button>
+                    ${state.isMultiSelectMode
+                        ? '<button type="button" class="acu-view-btn active" id="acu-btn-exit-multiselect" title="退出多选"><i class="fa-solid fa-check-double"></i></button>'
+                        : '<button type="button" class="acu-view-btn" id="acu-btn-multiselect" title="多选删除"><i class="fa-solid fa-check-square"></i></button>'}
+                    ${totalCount > 1 ? `
+                        <button type="button" class="acu-view-btn acu-reverse-btn ${isReversed ? 'active' : ''}" data-table="${attrTableName}" data-reversed="${isReversed ? 'true' : 'false'}" title="${isReversed ? '当前：倒序（新→旧），点击切正序' : '当前：正序（旧→新），点击切倒序'}">
+                            <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                        </button>
+                    ` : ''}
+                    <button type="button" class="acu-view-btn" id="acu-btn-switch-style" data-table="${attrTableName}" title="切换视图 (当前：${isGridMode ? '双列网格' : '单列列表'})">
+                        <i class="fa-solid ${isGridMode ? 'fa-th-large' : 'fa-list'}"></i>
+                    </button>
+                    <div class="acu-search-wrapper">
+                        <i class="fa-solid fa-search acu-search-icon"></i>
+                        <input type="text" class="acu-search-input" id="acu-search-input" placeholder="搜索全部..." value="${escapeAttr(state.searchTerm || '')}" />
+                    </div>
+                </div>
+                <div class="acu-panel-control-set">
+                    <button type="button" class="acu-view-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '确认删除已标记行' : '刷新数据'}">
+                        <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
+                    </button>
+                    <div class="acu-height-control">
+                        <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
+                    </div>
+                    <button type="button" class="acu-close-btn" id="acu-btn-close" title="关闭">
+                        <i class="fa-solid fa-times"></i>
+                    </button>
+                </div>
             </div>
         </div>
         <div class="acu-panel-content">
@@ -155,7 +183,7 @@ export function renderTablePanelHtml(table, state, config) {
     `;
 
     if (slicedRows.length === 0) {
-        html += `<div style="text-align:center; color:var(--acu-text-sub); padding:28px 16px; width:100%;">未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</div>`;
+        html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
     }
 
     for (const { row } of slicedRows) {
@@ -167,41 +195,20 @@ export function renderTablePanelHtml(table, state, config) {
         const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
         const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
 
-        html += `
-            <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
-                <div class="acu-card-header">
-                    <span class="acu-card-index">
-                        ${showDefaultIndex ? `#${realIndex + 1}` : ''}
-                        ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
-                    </span>
-                    <span class="acu-cell acu-editable-title ${isRowNew ? 'acu-highlight-changed' : ''}"
-                          data-key="${escapeAttr(table.key)}"
-                          data-tname="${attrTableName}"
-                          data-row="${realIndex}"
-                          data-rowid="${escapeAttr(row.rowId)}"
-                          data-col="${titleColIndex}"
-                          title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(rawTitle)}</span>
-                    <input type="checkbox" class="acu-card-checkbox"
-                           data-delete-key="${escapeAttr(deleteKey)}"
-                           data-sheet-key="${escapeAttr(table.key)}"
-                           data-row-id="${escapeAttr(row.rowId)}"
-                           data-tname="${attrTableName}"
-                           ${isPendingDelete ? 'checked' : ''}
-                           style="${state.isMultiSelectMode ? 'visibility:visible;' : 'visibility:hidden;'}" />
-                </div>
-                <div class="acu-card-body">
-        `;
+        const bodyCols = table.visibleColIndices.filter(cIdx => {
+            if (cIdx === titleColIndex) return false;
+            const trimmed = normalizeCellValue(row.cells[cIdx]).trim();
+            return trimmed !== 'auto_merged';
+        });
 
-        let gridHtml = '';
-        let fullHtml = '';
+        let bodyRowsHtml = '';
+        let gridColCount = 0;
 
-        for (const cIdx of table.visibleColIndices) {
-            if (cIdx === titleColIndex) continue;
+        for (let i = 0; i < bodyCols.length; i++) {
+            const cIdx = bodyCols[i];
             const headerName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
             const cellText = normalizeCellValue(row.cells[cIdx]);
             const trimmed = cellText.trim();
-            if (trimmed === 'auto_merged') continue;
 
             const cellLocked = isCellLocked(table, realIndex, cIdx);
             const isCellChanged = Boolean(
@@ -211,24 +218,62 @@ export function renderTablePanelHtml(table, state, config) {
             );
             const highlightCls = isCellChanged ? 'acu-highlight-changed' : '';
             const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
-            const lockTag = cellLocked && !rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此单元格/列已锁定"></i>' : '';
+            const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
+
+            const isLongValue = trimmed.length > 42 || trimmed.includes('\n');
+            let spanFull = false;
+            if (isGridMode) {
+                if (isLongValue || codeIdx > 0) {
+                    spanFull = true;
+                    gridColCount = 0;
+                } else {
+                    gridColCount++;
+                    const nextIdx = bodyCols[i + 1];
+                    const nextIsLong = nextIdx === undefined
+                        || normalizeCellValue(row.cells[nextIdx]).trim().length > 42
+                        || normalizeCellValue(row.cells[nextIdx]).includes('\n');
+                    if (gridColCount % 2 === 1 && nextIsLong) {
+                        spanFull = true;
+                        gridColCount = 0;
+                    }
+                }
+            }
 
             const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
-            const safeHeader = escapeHtml(headerName);
-            const safeVal = escapeHtml(trimmed);
-
-            if (isListMode) {
-                fullHtml += `<div class="acu-cell acu-inline-item ${lockedCls}" ${attrs}><div class="acu-inline-label">${safeHeader}${lockTag}</div><div class="acu-inline-value ${highlightCls}">${safeVal}</div></div>`;
-            } else if (codeIdx > 0 || cellText.length > 50) {
-                fullHtml += `<div class="acu-cell acu-full-item ${lockedCls}" ${attrs}><div class="acu-full-label">${safeHeader}${lockTag}</div><div class="acu-full-value ${highlightCls}">${safeVal}</div></div>`;
-            } else {
-                gridHtml += `<div class="acu-cell acu-grid-item ${lockedCls}" ${attrs}><div class="acu-grid-label">${safeHeader}${lockTag}</div><div class="acu-grid-value ${highlightCls}">${safeVal}</div></div>`;
-            }
+            bodyRowsHtml += `
+                <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${lockedCls}" ${attrs}>
+                    <div class="acu-card-label"><span>${escapeHtml(headerName)}${lockTag}</span></div>
+                    <div class="acu-card-value ${highlightCls}">${escapeHtml(trimmed || '—')}</div>
+                </div>
+            `;
         }
 
-        if (gridHtml) html += `<div class="acu-card-main-grid">${gridHtml}</div>`;
-        if (fullHtml) html += `<div class="acu-card-full-area">${fullHtml}</div>`;
-        html += '</div></div>';
+        html += `
+            <div class="acu-data-card ${isSingleCard ? 'acu-single-card' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                <div class="acu-card-header">
+                    ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
+                    <span class="acu-cell acu-editable-title ${isRowNew ? 'acu-highlight-changed' : ''}"
+                          data-key="${escapeAttr(table.key)}"
+                          data-tname="${attrTableName}"
+                          data-row="${realIndex}"
+                          data-rowid="${escapeAttr(row.rowId)}"
+                          data-col="${titleColIndex}"
+                          title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(rawTitle)}</span>
+                    ${state.isMultiSelectMode ? `
+                        <input type="checkbox" class="acu-card-checkbox"
+                               data-delete-key="${escapeAttr(deleteKey)}"
+                               data-sheet-key="${escapeAttr(table.key)}"
+                               data-row-id="${escapeAttr(row.rowId)}"
+                               data-tname="${attrTableName}"
+                               ${isPendingDelete ? 'checked' : ''} />
+                    ` : ''}
+                </div>
+                <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
+                    ${bodyRowsHtml || '<div class="acu-empty-hint">无其他字段</div>'}
+                </div>
+            </div>
+        `;
     }
 
     html += '</div></div>';
@@ -238,17 +283,17 @@ export function renderTablePanelHtml(table, state, config) {
         const pageBtns = range.map(p => (
             p === '...'
                 ? '<span class="acu-page-info">...</span>'
-                : `<button class="acu-page-btn ${p === state.currentPage ? 'active' : ''}" data-page="${p}">${p}</button>`
+                : `<button type="button" class="acu-page-btn ${p === state.currentPage ? 'active' : ''}" data-page="${p}">${p}</button>`
         )).join('');
 
         html += `
             <div class="acu-panel-footer">
-                <button class="acu-page-btn" data-page="${state.currentPage - 1}" ${state.currentPage <= 1 ? 'disabled' : ''}>
-                    <i class="fa-solid fa-angle-left"></i>
+                <button type="button" class="acu-page-btn" data-page="${state.currentPage - 1}" ${state.currentPage <= 1 ? 'disabled' : ''}>
+                    <i class="fa-solid fa-chevron-left"></i>
                 </button>
                 ${pageBtns}
-                <button class="acu-page-btn" data-page="${state.currentPage + 1}" ${state.currentPage >= totalPages ? 'disabled' : ''}>
-                    <i class="fa-solid fa-angle-right"></i>
+                <button type="button" class="acu-page-btn" data-page="${state.currentPage + 1}" ${state.currentPage >= totalPages ? 'disabled' : ''}>
+                    <i class="fa-solid fa-chevron-right"></i>
                 </button>
             </div>
         `;

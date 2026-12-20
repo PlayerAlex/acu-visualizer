@@ -1,18 +1,16 @@
 /**
- * 弹窗与交互菜单模块：
- * - 单元格上下文菜单（支持编辑、整行编辑、新增行、2.2+ 锁定/解锁行与单元格、删除/恢复）
- * - 单元格编辑弹窗（DOM .val() 设值，彻底杜绝 </textarea> 注入）
- * - 整行卡片编辑弹窗（展示锁状态并对锁定列设只读）
- * - 新增行表单弹窗（直接走 api.insertRow，适配 SQLite 与 V2 增量帧）
- * - 仪表盘快速查看与卡槽配置弹窗
- * - 全能设置弹窗（零内联 <style>、清理死代码、同步 2.2+ 主题）
+ * 弹窗与交互菜单模块（骰子前端 UI 风格）：
+ * - 骰子风格卡片快速预览（.acu-preview-overlay > .acu-data-card）
+ * - 单元格上下文菜单（编辑、整行编辑、新增行、2.2+ 锁定/解锁行与单元格、删除/恢复）
+ * - 单元格 / 整行 / 新增行编辑弹窗（DOM .val() 设值，彻底杜绝 </textarea> 注入）
+ * - 骰子风格 380px 设置弹窗（可折叠分组、分段开关、步进器、内置表格显示/倒序/排序管理、2.2+ 主题同步）
  */
 
 import {
-    DASHBOARD_SLOT_IDS,
     EVENT_NS,
     FONTS,
     HIGHLIGHT_COLORS,
+    ROOT_CLASS,
     SCRIPT_VERSION,
     THEMES,
 } from './constants.js';
@@ -26,17 +24,18 @@ import { getDB, getHostDocument, getHostWindow, getJQ, showToast } from './host.
 import {
     getActiveTabState,
     getConfig,
-    getDashConfig,
     getHiddenTables,
     getReverseOrderTables,
+    getSavedTableOrder,
+    getSettingsExpandedGroups,
     getTableStyles,
     saveConfig,
-    saveDashConfig,
     saveHiddenTables,
     saveReverseOrderTables,
+    saveSettingsExpandedGroups,
     saveTableOrder,
 } from './storage.js';
-import { applyConfigStyles } from './styles.js';
+import { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
 import {
     clamp,
     escapeAttr,
@@ -59,51 +58,68 @@ function bindEscToClose(closeFn) {
     return () => $(doc).off(`keydown${ns}`);
 }
 
+function getOverlayStyleAttr(config) {
+    return escapeAttr(cssVarsToInlineStyle(buildCssVarsObject(config)));
+}
+
+function renderSegmented(id, label, options, selectedValue) {
+    return `
+        <div class="acu-setting-segmented" id="${escapeAttr(id)}" role="radiogroup" aria-label="${escapeAttr(label)}">
+            ${options.map(opt => {
+                const active = String(opt.value) === String(selectedValue);
+                return `<button type="button" class="acu-setting-segmented-option ${active ? 'active' : ''}" data-value="${escapeAttr(opt.value)}" role="radio" aria-checked="${active ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`;
+            }).join('')}
+        </div>
+    `;
+}
+
 export function showQuickViewModal(row, table, titleColIdx) {
     const $ = getJQ();
     if (!$ || !row || !table) return;
     const config = getConfig();
-    $('.acu-quick-view-overlay').remove();
+    $('.acu-preview-overlay').remove();
 
     const headers = table.headers || [];
-    const codeIdx = headers.findIndex((h, idx) => idx > 0 && h && (String(h).includes('编码') || String(h).includes('索引')));
     const currentStyle = getTableStyles()[table.name] || 'list';
+    const isGridMode = currentStyle === 'grid';
+    const resolvedTitleCol = (Number.isInteger(titleColIdx) && titleColIdx > 0)
+        ? titleColIdx
+        : (table.visibleColIndices[0] || 1);
+    const titleVal = normalizeCellValue(row.cells[resolvedTitleCol]).trim() || table.name;
 
-    let gridHtml = '';
-    let fullHtml = '';
+    const bodyCols = table.visibleColIndices.filter(cIdx => {
+        const trimmed = normalizeCellValue(row.cells[cIdx]).trim();
+        return trimmed !== 'auto_merged';
+    });
 
-    for (const cIdx of table.visibleColIndices) {
+    const rowsHtml = bodyCols.map((cIdx, i) => {
         const headerName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
-        const cellStr = normalizeCellValue(row.cells[cIdx]);
-        const trimmed = cellStr.trim();
-        if (trimmed === 'auto_merged') continue;
+        const val = normalizeCellValue(row.cells[cIdx]).trim() || '—';
+        const isLastOdd = isGridMode && i === bodyCols.length - 1 && bodyCols.length % 2 === 1;
+        const isLong = isGridMode && (val.length > 42 || val.includes('\n'));
+        return `
+            <div class="acu-card-row ${isLastOdd || isLong ? 'acu-grid-span-full' : ''}" style="cursor:default;">
+                <div class="acu-card-label"><span>${escapeHtml(headerName)}</span></div>
+                <div class="acu-card-value">${escapeHtml(val)}</div>
+            </div>
+        `;
+    }).join('');
 
-        const safeHeader = escapeHtml(headerName);
-        const safeVal = escapeHtml(trimmed);
-        if (currentStyle === 'list' || codeIdx > 0) {
-            fullHtml += `<div class="acu-inline-item" style="cursor:default;"><div class="acu-inline-label">${safeHeader}</div><div class="acu-inline-value">${safeVal}</div></div>`;
-        } else if (cellStr.length > 50) {
-            fullHtml += `<div class="acu-full-item" style="cursor:default;"><div class="acu-full-label">${safeHeader}</div><div class="acu-full-value">${safeVal}</div></div>`;
-        } else {
-            gridHtml += `<div class="acu-grid-item" style="cursor:default;"><div class="acu-grid-label">${safeHeader}</div><div class="acu-grid-value">${safeVal}</div></div>`;
-        }
-    }
-
-    const titleVal = normalizeCellValue(row.cells[titleColIdx ?? 1]).trim() || '详情';
+    const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
     const $overlay = $(`
-        <div class="acu-quick-view-overlay">
-            <div class="acu-quick-view-card acu-theme-${escapeAttr(config.theme)}" style="--acu-font-size:${config.fontSize}px; font-size:${config.fontSize}px;">
-                <div class="acu-quick-view-header">
-                    <span><i class="fa-solid ${escapeAttr(getIconForTableName(table.name))}"></i> ${escapeHtml(titleVal)}</span>
-                    <button class="acu-header-btn" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+        <div class="acu-preview-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
+            <div class="acu-data-card">
+                <div class="acu-card-header">
+                    <span class="acu-card-index"><i class="fa-solid ${escapeAttr(getIconForTableName(table.name))}"></i> ${escapeHtml(table.name)}</span>
+                    <span class="acu-editable-title" style="cursor:default;">${escapeHtml(titleVal)}</span>
+                    <button type="button" class="acu-card-preview-close" id="qv-close" title="关闭"><i class="fa-solid fa-times"></i></button>
                 </div>
-                <div class="acu-quick-view-body">
-                    ${gridHtml ? `<div class="acu-card-main-grid">${gridHtml}</div>` : ''}
-                    ${fullHtml ? `<div class="acu-card-full-area">${fullHtml}</div>` : ''}
+                <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
+                    ${rowsHtml || '<div class="acu-empty-hint">暂无内容</div>'}
                 </div>
             </div>
         </div>
-    `);
+    `.trim());
     $('body').append($overlay);
 
     let unbindEsc = () => {};
@@ -115,7 +131,7 @@ export function showQuickViewModal(row, table, titleColIdx) {
 
     $overlay.find('#qv-close').on('click', close);
     $overlay.on('click', e => {
-        if ($(e.target).hasClass('acu-quick-view-overlay')) close();
+        if ($(e.target).hasClass('acu-preview-overlay')) close();
     });
 }
 
@@ -124,24 +140,25 @@ export function showEditCellModal({ title = '编辑单元格内容', initialValu
     if (!$) return;
     const config = getConfig();
     $('.acu-edit-overlay').remove();
+    const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
 
     const $dialog = $(`
-        <div class="acu-edit-overlay">
-            <div class="acu-edit-dialog acu-theme-${escapeAttr(config.theme)}">
+        <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
+            <div class="acu-edit-dialog ${themeCls}">
                 <div class="acu-edit-header">
                     <span>${escapeHtml(title)}</span>
                     <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 保存</span>
                 </div>
-                <div class="acu-settings-content">
+                <div class="acu-edit-body">
                     <textarea class="acu-edit-textarea" spellcheck="false"></textarea>
                 </div>
                 <div class="acu-dialog-btns">
-                    <button class="acu-dialog-btn" id="dlg-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                    <button class="acu-dialog-btn acu-btn-confirm" id="dlg-save"><i class="fa-solid fa-check"></i> 保存</button>
+                    <button type="button" class="acu-dialog-btn" id="dlg-cancel"><i class="fa-solid fa-times"></i> 取消</button>
+                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-save"><i class="fa-solid fa-check"></i> 保存</button>
                 </div>
             </div>
         </div>
-    `);
+    `.trim());
     const $textarea = $dialog.find('.acu-edit-textarea');
     $textarea.val(initialValue);
     $('body').append($dialog);
@@ -178,6 +195,7 @@ export function showCardEditModal(table, row, { onSave }) {
     if (!$ || !table || !row) return;
     const config = getConfig();
     $('.acu-edit-overlay').remove();
+    const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
 
     const fieldsHtml = table.visibleColIndices.map(cIdx => {
         const headerName = normalizeCellValue(table.headers[cIdx]) || `列${cIdx}`;
@@ -194,20 +212,20 @@ export function showCardEditModal(table, row, { onSave }) {
     }).join('');
 
     const $dialog = $(`
-        <div class="acu-edit-overlay">
-            <div class="acu-edit-dialog acu-theme-${escapeAttr(config.theme)}">
+        <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
+            <div class="acu-edit-dialog ${themeCls}">
                 <div class="acu-edit-header">
                     <span>整体编辑：${escapeHtml(table.name)} (#${row.dataRowIdx + 1})</span>
                     <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 保存</span>
                 </div>
-                <div class="acu-settings-content">${fieldsHtml}</div>
+                <div class="acu-edit-body">${fieldsHtml}</div>
                 <div class="acu-dialog-btns">
-                    <button class="acu-dialog-btn" id="dlg-card-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                    <button class="acu-dialog-btn acu-btn-confirm" id="dlg-card-save"><i class="fa-solid fa-check"></i> 保存</button>
+                    <button type="button" class="acu-dialog-btn" id="dlg-card-cancel"><i class="fa-solid fa-times"></i> 取消</button>
+                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-card-save"><i class="fa-solid fa-check"></i> 保存</button>
                 </div>
             </div>
         </div>
-    `);
+    `.trim());
     $('body').append($dialog);
 
     // 通过 DOM .val() 赋值，彻底避免 HTML/textarea 闭合标签注入
@@ -215,10 +233,10 @@ export function showCardEditModal(table, row, { onSave }) {
         const colIdx = Number($(this).data('col'));
         $(this).val(normalizeCellValue(row.cells[colIdx]));
         this.style.height = 'auto';
-        this.style.height = `${Math.min(220, Math.max(38, this.scrollHeight + 4))}px`;
+        this.style.height = `${Math.min(220, Math.max(36, this.scrollHeight + 4))}px`;
     }).on('input', function () {
         this.style.height = 'auto';
-        this.style.height = `${Math.min(260, Math.max(38, this.scrollHeight + 4))}px`;
+        this.style.height = `${Math.min(260, Math.max(36, this.scrollHeight + 4))}px`;
     });
 
     let unbindEsc = () => {};
@@ -264,6 +282,7 @@ export function showAddRowModal(table, { onSubmit }) {
     if (!$ || !table) return;
     const config = getConfig();
     $('.acu-edit-overlay').remove();
+    const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
 
     const fieldsHtml = table.visibleColIndices.map(cIdx => {
         const headerName = normalizeCellValue(table.headers[cIdx]) || `列${cIdx}`;
@@ -276,20 +295,20 @@ export function showAddRowModal(table, { onSubmit }) {
     }).join('');
 
     const $dialog = $(`
-        <div class="acu-edit-overlay">
-            <div class="acu-edit-dialog acu-theme-${escapeAttr(config.theme)}">
+        <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
+            <div class="acu-edit-dialog ${themeCls}">
                 <div class="acu-edit-header">
-                    <span><i class="fa-solid fa-plus" style="color:var(--acu-highlight); margin-right:6px;"></i>新增记录：${escapeHtml(table.name)}</span>
+                    <span><i class="fa-solid fa-plus" style="color:var(--acu-accent); margin-right:6px;"></i>新增记录：${escapeHtml(table.name)}</span>
                     <span style="font-size:11px; color:var(--acu-text-sub); font-weight:normal;">Ctrl+Enter 提交</span>
                 </div>
-                <div class="acu-settings-content">${fieldsHtml}</div>
+                <div class="acu-edit-body">${fieldsHtml}</div>
                 <div class="acu-dialog-btns">
-                    <button class="acu-dialog-btn" id="dlg-add-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                    <button class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save"><i class="fa-solid fa-check"></i> 新增</button>
+                    <button type="button" class="acu-dialog-btn" id="dlg-add-cancel"><i class="fa-solid fa-times"></i> 取消</button>
+                    <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save"><i class="fa-solid fa-check"></i> 新增</button>
                 </div>
             </div>
         </div>
-    `);
+    `.trim());
     $('body').append($dialog);
 
     let unbindEsc = () => {};
@@ -323,13 +342,14 @@ export function showAddRowModal(table, { onSubmit }) {
     $dialog.find('.acu-card-edit-input').first().focus();
 }
 
-export function showCellContextMenu(e, cellEl, { table, row, colIdx, state, actions }) {
+export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, actions }) {
     const $ = getJQ();
     const hostWin = getHostWindow();
     if (!$ || !table || !row) return;
 
     $('.acu-cell-menu, .acu-menu-backdrop').remove();
     const config = getConfig();
+    const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
     const deleteKey = `${table.key}::${row.rowId}`;
     const isPendingDelete = state.pendingDeletes.has(deleteKey);
     const rowLocked = isRowLocked(table, row.dataRowIdx);
@@ -340,7 +360,7 @@ export function showCellContextMenu(e, cellEl, { table, row, colIdx, state, acti
 
     const $backdrop = $('<div class="acu-menu-backdrop"></div>');
     const $menu = $(`
-        <div class="acu-cell-menu acu-theme-${escapeAttr(config.theme)}">
+        <div class="acu-cell-menu ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
             <div class="acu-cell-menu-item ${cellLocked ? 'is-disabled' : ''}" id="act-edit">
                 <i class="fa-solid fa-pen"></i><span>${cellLocked ? '已锁定 (不可编辑)' : '编辑内容'}</span>
             </div>
@@ -368,7 +388,7 @@ export function showCellContextMenu(e, cellEl, { table, row, colIdx, state, acti
                 <i class="fa-solid fa-times"></i><span>关闭菜单</span>
             </div>
         </div>
-    `);
+    `.trim());
 
     $('body').append($backdrop, $menu);
 
@@ -377,10 +397,10 @@ export function showCellContextMenu(e, cellEl, { table, row, colIdx, state, acti
     const winW = (hostWin && hostWin.innerWidth) || $(window).width() || 1024;
     const winH = (hostWin && hostWin.innerHeight) || $(window).height() || 768;
 
-    let left = e.clientX + 6;
-    let top = e.clientY + 6;
-    if (left + mWidth > winW - 8) left = e.clientX - mWidth - 6;
-    if (top + mHeight > winH - 8) top = e.clientY - mHeight - 6;
+    let left = (e.clientX || 100) + 6;
+    let top = (e.clientY || 100) + 6;
+    if (left + mWidth > winW - 8) left = (e.clientX || 100) - mWidth - 6;
+    if (top + mHeight > winH - 8) top = (e.clientY || 100) - mHeight - 6;
     left = Math.max(8, left);
     top = Math.max(8, top);
     $menu.css({ top: `${top}px`, left: `${left}px` });
@@ -469,489 +489,295 @@ export function showCellContextMenu(e, cellEl, { table, row, colIdx, state, acti
     });
 }
 
-export function showDashSlotSettingsModal(slotId, tablesByName, { onUpdated }) {
-    const $ = getJQ();
-    if (!$) return;
-    const config = getConfig();
-    const currentDashCfg = getDashConfig();
-    const defaults = {};
-    for (const id of DASHBOARD_SLOT_IDS) defaults[id] = { isEmpty: true };
-    const currentSlotCfg = { ...defaults[slotId], ...(currentDashCfg[slotId] || {}) };
-
-    const tableNames = Object.keys(tablesByName || {});
-    let activeTableName = currentSlotCfg.text || '';
-    if (activeTableName && !tableNames.includes(activeTableName)) {
-        activeTableName = tableNames.find(k => k.includes(activeTableName)) || '';
-    }
-
-    $('.acu-edit-overlay').remove();
-    const $dialog = $(`
-        <div class="acu-edit-overlay">
-            <div class="acu-edit-dialog acu-dialog-sm acu-theme-${escapeAttr(config.theme)}">
-                <div class="acu-edit-header">
-                    <button id="dlg-slot-reset" class="acu-dialog-btn" style="padding:4px 10px !important; font-size:12px !important;">
-                        <i class="fa-solid fa-undo"></i> 重置
-                    </button>
-                    <span>仪表盘卡槽配置</span>
-                    <div style="width:52px;"></div>
-                </div>
-                <div class="acu-settings-content" style="display:flex; flex-direction:column; gap:14px;">
-                    <div>
-                        <label class="acu-card-edit-label">显示标题</label>
-                        <input type="text" id="slot-title" class="acu-card-edit-input" />
-                    </div>
-                    <div>
-                        <label class="acu-card-edit-label">绑定表格</label>
-                        <select id="slot-table" class="acu-nice-select" style="width:100% !important;">
-                            <option value="">-- 请选择 --</option>
-                            ${tableNames.map(n => `<option value="${escapeAttr(n)}" ${n === activeTableName ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="acu-card-edit-label">展示规则</label>
-                        <select id="slot-rule" class="acu-nice-select" style="width:100% !important;">
-                            <option value="kv" ${currentSlotCfg.rule === 'kv' ? 'selected' : ''}>卡片展示 (键值)</option>
-                            <option value="capsule" ${currentSlotCfg.rule !== 'kv' ? 'selected' : ''}>表格总览 (胶囊)</option>
-                        </select>
-                    </div>
-                    <div id="set-kv-area" style="display:none; flex-direction:column; gap:12px;">
-                        <div>
-                            <label class="acu-card-edit-label">选择记录</label>
-                            <select id="slot-kv-card" class="acu-nice-select" style="width:100% !important;"></select>
-                        </div>
-                        <div>
-                            <label class="acu-card-edit-label">展示列 (多选)</label>
-                            <div id="slot-kv-cols" style="display:flex; flex-direction:column; gap:6px; max-height:150px; overflow-y:auto; background:var(--acu-input-bg); padding:8px; border-radius:8px; border:1px solid var(--acu-border);"></div>
-                        </div>
-                    </div>
-                    <div id="set-cap-area" style="display:none; flex-direction:column; gap:12px;">
-                        <div>
-                            <label class="acu-card-edit-label">选择展示列</label>
-                            <select id="slot-cap-col" class="acu-nice-select" style="width:100% !important;"></select>
-                        </div>
-                        <div>
-                            <label class="acu-card-edit-label">每行列数</label>
-                            <select id="slot-cap-cols-count" class="acu-nice-select" style="width:100% !important;">
-                                <option value="0">自动</option>
-                                <option value="2">2 列 (带图标)</option>
-                                <option value="3">3 列</option>
-                                <option value="4">4 列</option>
-                            </select>
-                        </div>
-                    </div>
-                </div>
-                <div class="acu-dialog-btns">
-                    <button class="acu-dialog-btn" id="dlg-slot-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                    <button class="acu-dialog-btn acu-btn-confirm" id="dlg-slot-save"><i class="fa-solid fa-check"></i> 保存</button>
-                </div>
-            </div>
-        </div>
-    `);
-    $dialog.find('#slot-title').val(currentSlotCfg.title || '');
-    $('body').append($dialog);
-
-    const refreshOptions = () => {
-        const tName = $dialog.find('#slot-table').val();
-        const rule = $dialog.find('#slot-rule').val();
-        if (!tName || !tablesByName[tName]) {
-            $dialog.find('#set-kv-area, #set-cap-area').hide();
-            return;
-        }
-        const table = tablesByName[tName];
-        const $cardSel = $dialog.find('#slot-kv-card').empty();
-        const $colsDiv = $dialog.find('#slot-kv-cols').empty();
-        const $capColSel = $dialog.find('#slot-cap-col').empty();
-
-        for (const r of table.rows) {
-            const label = normalizeCellValue(r.cells[1]).trim() || `第 ${r.dataRowIdx + 1} 行`;
-            const $opt = $('<option>').val(label).text(label);
-            if (currentSlotCfg.card === label) $opt.prop('selected', true);
-            $cardSel.append($opt);
-        }
-
-        for (const cIdx of table.visibleColIndices) {
-            const hName = normalizeCellValue(table.headers[cIdx]) || `列${cIdx}`;
-            const checked = currentSlotCfg.showCols === undefined
-                || (Array.isArray(currentSlotCfg.showCols) && currentSlotCfg.showCols.includes(cIdx));
-            $colsDiv.append(`
-                <label style="display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer;">
-                    <input type="checkbox" class="acu-kv-col-check" value="${cIdx}" ${checked ? 'checked' : ''} />
-                    <span>${escapeHtml(hName)}</span>
-                </label>
-            `);
-
-            const $capOpt = $('<option>').val(String(cIdx)).text(hName);
-            if (Number(currentSlotCfg.capCol) === cIdx || (currentSlotCfg.capCol === undefined && cIdx === table.visibleColIndices[0])) {
-                $capOpt.prop('selected', true);
-            }
-            $capColSel.append($capOpt);
-        }
-
-        $dialog.find('#slot-cap-cols-count').val(String(currentSlotCfg.capCols || 0));
-        if (rule === 'kv') {
-            $dialog.find('#set-kv-area').css('display', 'flex');
-            $dialog.find('#set-cap-area').hide();
-        } else {
-            $dialog.find('#set-kv-area').hide();
-            $dialog.find('#set-cap-area').css('display', 'flex');
-        }
-    };
-
-    $dialog.find('#slot-table').on('change', function () {
-        refreshOptions();
-        const val = $(this).val();
-        if (val) {
-            $dialog.find('#slot-title').val(val.endsWith('表') ? val.slice(0, -1) : val);
-        }
-    });
-    $dialog.find('#slot-rule').on('change', refreshOptions);
-    refreshOptions();
-
-    let unbindEsc = () => {};
-    const close = () => {
-        unbindEsc();
-        $dialog.remove();
-    };
-    unbindEsc = bindEscToClose(close);
-
-    $dialog.find('#dlg-slot-reset').on('click', () => {
-        currentDashCfg[slotId] = { isEmpty: true };
-        saveDashConfig(currentDashCfg);
-        close();
-        if (onUpdated) onUpdated();
-    });
-    $dialog.find('#dlg-slot-cancel').on('click', close);
-    $dialog.find('#dlg-slot-save').on('click', () => {
-        const newText = $dialog.find('#slot-table').val();
-        if (!newText) {
-            showToast('warning', '请先选择要绑定的表格');
-            return;
-        }
-        const newRule = $dialog.find('#slot-rule').val();
-        const entry = {
-            isEmpty: false,
-            title: $dialog.find('#slot-title').val() || newText,
-            text: newText,
-            rule: newRule,
-        };
-        if (newRule === 'kv') {
-            entry.card = $dialog.find('#slot-kv-card').val();
-            const cols = [];
-            $dialog.find('.acu-kv-col-check:checked').each(function () {
-                cols.push(Number($(this).val()));
-            });
-            entry.showCols = cols;
-        } else {
-            entry.capCol = Number($dialog.find('#slot-cap-col').val()) || 1;
-            entry.capCols = Number($dialog.find('#slot-cap-cols-count').val()) || 0;
-        }
-        currentDashCfg[slotId] = entry;
-        saveDashConfig(currentDashCfg);
-        close();
-        if (onUpdated) onUpdated();
-    });
-    $dialog.on('click', e => {
-        if ($(e.target).hasClass('acu-edit-overlay')) close();
-    });
-}
-
-export function showSettingsModal(allTableNames, { onRender, onEnterSort, onResetOrder }) {
+export function showSettingsModal(allTableNames, { onRender, onEnterSort, onResetOrder } = {}) {
     const $ = getJQ();
     if (!$) return;
     $('.acu-edit-overlay').remove();
 
+    const safeTableNames = Array.isArray(allTableNames) ? allTableNames.filter(Boolean) : [];
     const config = getConfig();
-    const reversedTables = getReverseOrderTables();
-    const hiddenTables = getHiddenTables();
-    const hasOptionTable = allTableNames.some(n => n.includes('选项'));
+    const expandedGroups = getSettingsExpandedGroups();
+    const isExpanded = id => expandedGroups.includes(id);
+    const chevronOf = id => (isExpanded(id) ? 'fa-chevron-down' : 'fa-chevron-right');
 
-    const isCustomHighlight = Boolean(config.highlightColor && !HIGHLIGHT_COLORS[config.highlightColor] && String(config.highlightColor).startsWith('#'));
-    const isCustomTitle = Boolean(config.titleColor && !HIGHLIGHT_COLORS[config.titleColor] && String(config.titleColor).startsWith('#'));
+    const isCustomHighlight = Boolean(
+        config.highlightColor && !HIGHLIGHT_COLORS[config.highlightColor] && String(config.highlightColor).startsWith('#')
+    );
     const rainbowGrad = 'conic-gradient(red, orange, yellow, green, blue, indigo, violet, red)';
 
-    const $dialog = $(`
-        <div class="acu-edit-overlay">
-            <div class="acu-edit-dialog acu-theme-${escapeAttr(config.theme)}">
-                <div class="acu-edit-header">
-                    <span>前端设置 <small style="color:var(--acu-text-sub); font-weight:normal;">v${SCRIPT_VERSION}</small></span>
-                    <button id="dlg-close" class="acu-close-pill">完成</button>
+    const getOrderedTablesForManager = () => {
+        const savedOrder = getSavedTableOrder();
+        if (!savedOrder || savedOrder.length === 0) return [...safeTableNames];
+        const validSaved = savedOrder.filter(name => safeTableNames.includes(name));
+        const remainder = safeTableNames.filter(name => !validSaved.includes(name));
+        return validSaved.concat(remainder);
+    };
+
+    const buildTableManagerHtml = () => {
+        const ordered = getOrderedTablesForManager();
+        const hiddenList = getHiddenTables();
+        const reversedList = getReverseOrderTables();
+        if (ordered.length === 0) {
+            return '<div class="acu-empty-hint">暂未检测到数据表</div>';
+        }
+        return ordered.map((tName, idx) => {
+            const isHidden = hiddenList.includes(tName);
+            const isReversed = reversedList.includes(tName);
+            const attrName = escapeAttr(tName);
+            return `
+                <div class="acu-table-manager-item ${isHidden ? 'hidden-table' : ''}" data-table="${attrName}">
+                    <button type="button" class="acu-table-mini-btn acu-table-toggle-vis ${isHidden ? '' : 'active'}" data-table="${attrName}" title="${isHidden ? '点击显示' : '点击隐藏'}">
+                        <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'}"></i>
+                    </button>
+                    <div class="acu-table-item-icon"><i class="fa-solid ${escapeAttr(getIconForTableName(tName))}"></i></div>
+                    <div class="acu-table-item-name" title="${attrName}">${escapeHtml(tName)}</div>
+                    <button type="button" class="acu-table-mini-btn acu-table-toggle-rev ${isReversed ? 'active' : ''}" data-table="${attrName}" title="${isReversed ? '当前倒序，点击切正序' : '当前正序，点击切倒序'}">
+                        <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
+                    </button>
+                    <button type="button" class="acu-table-mini-btn acu-table-move-up" data-table="${attrName}" ${idx === 0 ? 'disabled style="opacity:0.3;"' : ''} title="上移">
+                        <i class="fa-solid fa-arrow-up"></i>
+                    </button>
+                    <button type="button" class="acu-table-mini-btn acu-table-move-down" data-table="${attrName}" ${idx === ordered.length - 1 ? 'disabled style="opacity:0.3;"' : ''} title="下移">
+                        <i class="fa-solid fa-arrow-down"></i>
+                    </button>
                 </div>
-                <div class="acu-settings-content">
-                    <div class="acu-section-header active" data-target="sec-appearance">
-                        <div class="acu-section-title"><i class="fa-solid fa-palette"></i> 主题与外观</div>
-                        <i class="fa-solid fa-chevron-right acu-section-icon"></i>
+            `;
+        }).join('');
+    };
+
+    const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
+    const enableDisableOpts = [
+        { value: 'enabled', label: '启用' },
+        { value: 'disabled', label: '禁用' },
+    ];
+
+    const $dialog = $(`
+        <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
+            <div class="acu-edit-dialog acu-settings-dialog ${themeCls}">
+                <div class="acu-settings-header">
+                    <div class="acu-settings-title">
+                        <span class="acu-settings-title-icon"><i class="fa-solid fa-cog"></i></span>
+                        <span>设置</span>
                     </div>
-                    <div class="acu-section-content" id="sec-appearance" style="display:block;">
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">前端主题</span></div>
-                            <div class="acu-input-col">
-                                <select id="cfg-theme" class="acu-nice-select">
+                    <div class="acu-settings-header-right">
+                        <span class="acu-version-badge">v${SCRIPT_VERSION}</span>
+                        <button type="button" class="acu-close-btn" id="dlg-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                </div>
+
+                <div class="acu-settings-body">
+                    <!-- 1. 外观样式 -->
+                    <div class="acu-settings-group ${isExpanded('appearance') ? '' : 'collapsed'}" data-group="appearance">
+                        <div class="acu-settings-group-title">
+                            <span class="acu-settings-group-title-main">
+                                <i class="fa-solid ${chevronOf('appearance')} acu-group-chevron"></i>
+                                <i class="fa-solid fa-palette"></i>
+                                <span>外观样式</span>
+                            </span>
+                        </div>
+                        <div class="acu-settings-group-body">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">背景主题</span>
+                                </div>
+                                <select id="cfg-theme" class="acu-setting-select">
                                     ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.theme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
                                 </select>
                             </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col">
-                                <span class="acu-label-main">数据库面板主题覆写</span>
-                                <span class="acu-label-sub">同步美化龙血玄黄 2.2+ 新 UI (#acu-app-v2)</span>
-                            </div>
-                            <div class="acu-input-col">
-                                <select id="cfg-db-theme" class="acu-nice-select">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">数据库面板主题</span>
+                                    <span class="acu-setting-hint">同步美化 2.2+ #acu-app-v2</span>
+                                </div>
+                                <select id="cfg-db-theme" class="acu-setting-select">
                                     <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>保持数据库原生</option>
                                     ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.dbTheme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
                                 </select>
                             </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">字体样式</span></div>
-                            <div class="acu-input-col">
-                                <select id="cfg-font-family" class="acu-nice-select">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">字体风格</span>
+                                </div>
+                                <select id="cfg-font-family" class="acu-setting-select">
                                     ${FONTS.map(f => `<option value="${f.id}" ${f.id === config.fontFamily ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
                                 </select>
                             </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">正文字体大小</span></div>
-                            <div class="acu-input-col">
-                                <div class="acu-stepper">
-                                    <button class="acu-step-btn minus" data-key="fontSize" data-step="1" data-min="10" data-max="20"><i class="fa-solid fa-minus"></i></button>
-                                    <div class="acu-step-val" id="val-fontSize">${config.fontSize}</div>
-                                    <button class="acu-step-btn plus" data-key="fontSize" data-step="1" data-min="10" data-max="20"><i class="fa-solid fa-plus"></i></button>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">字体大小（界面）</span>
+                                </div>
+                                <div class="acu-stepper" data-key="fontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
+                                    <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
+                                    <span class="acu-stepper-value" id="val-fontSize">${config.fontSize}px</span>
+                                    <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
                                 </div>
                             </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">卡片宽度 (px)</span></div>
-                            <div class="acu-input-col">
-                                <div class="acu-stepper">
-                                    <button class="acu-step-btn minus" data-key="cardWidth" data-step="10" data-min="220" data-max="520"><i class="fa-solid fa-minus"></i></button>
-                                    <div class="acu-step-val" id="val-cardWidth">${config.cardWidth}</div>
-                                    <button class="acu-step-btn plus" data-key="cardWidth" data-step="10" data-min="220" data-max="520"><i class="fa-solid fa-plus"></i></button>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">字体大小（选项）</span>
+                                </div>
+                                <div class="acu-stepper" data-key="optionFontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
+                                    <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
+                                    <span class="acu-stepper-value" id="val-optionFontSize">${config.optionFontSize || 12}px</span>
+                                    <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
                                 </div>
                             </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col">
-                                <span class="acu-label-main">新增/变更内容高亮</span>
-                                <span class="acu-label-sub">按稳定 row_id 精确比对本轮变更</span>
-                            </div>
-                            <div class="acu-input-col">
-                                <label class="acu-switch">
-                                    <input type="checkbox" id="cfg-new" ${config.highlightNew ? 'checked' : ''} />
-                                    <span class="acu-slider-switch"></span>
-                                </label>
-                            </div>
-                        </div>
-                        <div class="acu-control-row" id="row-highlight-color" style="display:${config.highlightNew ? 'flex' : 'none'};">
-                            <div class="acu-color-row" id="cfg-color-opts">
-                                ${Object.keys(HIGHLIGHT_COLORS).map(k => `<div class="acu-color-circle ${config.highlightColor === k ? 'selected' : ''}" data-val="${k}" data-type="highlight" title="${HIGHLIGHT_COLORS[k].name}" style="background-color:${HIGHLIGHT_COLORS[k].main}"></div>`).join('')}
-                                <div class="acu-custom-color-btn ${isCustomHighlight ? 'selected' : ''}" title="自定义高亮色">
-                                    <div class="acu-custom-bg" style="background:${isCustomHighlight ? escapeAttr(config.highlightColor) : rainbowGrad}"></div>
-                                    <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(config.highlightColor) : '#d35400'}" />
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">高亮表格更新</span>
+                                    <span class="acu-setting-hint">按 row_id 精确比对本轮变更</span>
                                 </div>
+                                ${renderSegmented('cfg-highlight-new', '高亮表格更新', enableDisableOpts, config.highlightNew ? 'enabled' : 'disabled')}
                             </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">字段标题自定义颜色</span></div>
-                            <div class="acu-input-col">
-                                <label class="acu-switch">
-                                    <input type="checkbox" id="cfg-custom-title" ${config.customTitleColor ? 'checked' : ''} />
-                                    <span class="acu-slider-switch"></span>
-                                </label>
-                            </div>
-                        </div>
-                        <div class="acu-control-row" id="row-title-color" style="display:${config.customTitleColor ? 'flex' : 'none'};">
-                            <div class="acu-color-row" id="cfg-title-color-opts">
-                                ${Object.keys(HIGHLIGHT_COLORS).map(k => `<div class="acu-color-circle ${config.titleColor === k ? 'selected' : ''}" data-val="${k}" data-type="title" title="${HIGHLIGHT_COLORS[k].name}" style="background-color:${HIGHLIGHT_COLORS[k].main}"></div>`).join('')}
-                                <div class="acu-custom-color-btn ${isCustomTitle ? 'selected' : ''}" title="自定义标题色">
-                                    <div class="acu-custom-bg" style="background:${isCustomTitle ? escapeAttr(config.titleColor) : rainbowGrad}"></div>
-                                    <input type="color" id="cfg-title-custom" value="${isCustomTitle ? escapeAttr(config.titleColor) : '#d35400'}" />
-                                </div>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col">
-                                <span class="acu-label-main">长文本限高折叠</span>
-                                <span class="acu-label-sub">限制单个长字段高度并允许内部滚动</span>
-                            </div>
-                            <div class="acu-input-col">
-                                <label class="acu-switch">
-                                    <input type="checkbox" id="cfg-limit-height" ${config.limitLongText ? 'checked' : ''} />
-                                    <span class="acu-slider-switch"></span>
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="acu-section-header" data-target="sec-layout">
-                        <div class="acu-section-title"><i class="fa-solid fa-layer-group"></i> 布局与交互</div>
-                        <i class="fa-solid fa-chevron-right acu-section-icon"></i>
-                    </div>
-                    <div class="acu-section-content" id="sec-layout">
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">卡片排列方向</span></div>
-                            <div class="acu-input-col">
-                                <select id="cfg-layout" class="acu-nice-select">
-                                    <option value="vertical" ${config.layout === 'vertical' ? 'selected' : ''}>竖向瀑布流</option>
-                                    <option value="horizontal" ${config.layout === 'horizontal' ? 'selected' : ''}>横向滚动画廊</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">前端挂载位置</span></div>
-                            <div class="acu-input-col">
-                                <select id="cfg-frontend-pos" class="acu-nice-select">
-                                    <option value="bottom" ${config.frontendPosition === 'bottom' ? 'selected' : ''}>聊天上下文底部</option>
-                                    <option value="message" ${config.frontendPosition === 'message' ? 'selected' : ''}>最新消息内部</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">导航标签列数</span></div>
-                            <div class="acu-input-col">
-                                <select id="cfg-grid-cols" class="acu-nice-select">
-                                    <option value="0" ${!config.gridColumns ? 'selected' : ''}>自适应</option>
-                                    <option value="2" ${Number(config.gridColumns) === 2 ? 'selected' : ''}>2 列</option>
-                                    <option value="3" ${Number(config.gridColumns) === 3 ? 'selected' : ''}>3 列</option>
-                                    <option value="4" ${Number(config.gridColumns) === 4 ? 'selected' : ''}>4 列</option>
-                                    <option value="5" ${Number(config.gridColumns) === 5 ? 'selected' : ''}>5 列</option>
-                                    <option value="6" ${Number(config.gridColumns) === 6 ? 'selected' : ''}>6 列</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">收起外观</span></div>
-                            <div class="acu-input-col">
-                                <select id="cfg-collapse-pos" class="acu-nice-select" style="display:${config.collapseStyle === 'pill' ? 'block' : 'none'}; min-width:76px;">
-                                    <option value="left" ${config.collapsePosition === 'left' ? 'selected' : ''}>左侧</option>
-                                    <option value="center" ${config.collapsePosition === 'center' ? 'selected' : ''}>居中</option>
-                                    <option value="right" ${config.collapsePosition === 'right' ? 'selected' : ''}>右侧</option>
-                                </select>
-                                <select id="cfg-collapse-style" class="acu-nice-select">
-                                    <option value="bar" ${config.collapseStyle === 'bar' ? 'selected' : ''}>全宽窄条</option>
-                                    <option value="pill" ${config.collapseStyle === 'pill' ? 'selected' : ''}>胶囊按钮</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">每页显示卡片数</span></div>
-                            <div class="acu-input-col">
-                                <div class="acu-stepper">
-                                    <button class="acu-step-btn minus" data-key="itemsPerPage" data-step="5" data-min="5" data-max="100"><i class="fa-solid fa-minus"></i></button>
-                                    <div class="acu-step-val" id="val-itemsPerPage">${config.itemsPerPage || 20}</div>
-                                    <button class="acu-step-btn plus" data-key="itemsPerPage" data-step="5" data-min="5" data-max="100"><i class="fa-solid fa-plus"></i></button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="acu-section-header" data-target="sec-actions">
-                        <div class="acu-section-title">
-                            <i class="fa-solid fa-list-check"></i> 行动选项面板
-                            ${!hasOptionTable ? '<span style="font-size:11px; color:#e74c3c; font-weight:normal;">(当前未检测到选项表)</span>' : ''}
-                        </div>
-                        <i class="fa-solid fa-chevron-right acu-section-icon"></i>
-                    </div>
-                    <div class="acu-section-content" id="sec-actions">
-                        <div class="acu-control-row">
-                            <div class="acu-label-col">
-                                <span class="acu-label-main">独立选项面板</span>
-                                <span class="acu-label-sub">关闭后选项表将作为普通标签页展示</span>
-                            </div>
-                            <div class="acu-input-col">
-                                <label class="acu-switch">
-                                    <input type="checkbox" id="cfg-show-option" ${config.showOptionPanel ? 'checked' : ''} />
-                                    <span class="acu-slider-switch"></span>
-                                </label>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">点击选项直接发送</span></div>
-                            <div class="acu-input-col">
-                                <label class="acu-switch">
-                                    <input type="checkbox" id="cfg-auto-send" ${config.clickOptionToAutoSend ? 'checked' : ''} />
-                                    <span class="acu-slider-switch"></span>
-                                </label>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">选项字体大小</span></div>
-                            <div class="acu-input-col">
-                                <div class="acu-stepper">
-                                    <button class="acu-step-btn minus" data-key="optionFontSize" data-step="1" data-min="10" data-max="20"><i class="fa-solid fa-minus"></i></button>
-                                    <div class="acu-step-val" id="val-optionFontSize">${config.optionFontSize || 13}</div>
-                                    <button class="acu-step-btn plus" data-key="optionFontSize" data-step="1" data-min="10" data-max="20"><i class="fa-solid fa-plus"></i></button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="acu-section-header" data-target="sec-dashboard">
-                        <div class="acu-section-title"><i class="fa-solid fa-tachometer-alt"></i> 仪表盘</div>
-                        <i class="fa-solid fa-chevron-right acu-section-icon"></i>
-                    </div>
-                    <div class="acu-section-content" id="sec-dashboard">
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">启用仪表盘</span></div>
-                            <div class="acu-input-col">
-                                <label class="acu-switch">
-                                    <input type="checkbox" id="cfg-show-dash" ${config.showDashboard ? 'checked' : ''} />
-                                    <span class="acu-slider-switch"></span>
-                                </label>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">仪表盘位置</span></div>
-                            <div class="acu-input-col">
-                                <select id="cfg-dash-pos" class="acu-nice-select">
-                                    <option value="embedded" ${config.dashboardPosition === 'embedded' ? 'selected' : ''}>嵌入最新消息内</option>
-                                    <option value="panel" ${config.dashboardPosition === 'panel' ? 'selected' : ''}>导航悬浮标签页</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="acu-control-row">
-                            <div class="acu-label-col"><span class="acu-label-main">仪表盘字体大小</span></div>
-                            <div class="acu-input-col">
-                                <div class="acu-stepper">
-                                    <button class="acu-step-btn minus" data-key="dashboardFontSize" data-step="1" data-min="10" data-max="20"><i class="fa-solid fa-minus"></i></button>
-                                    <div class="acu-step-val" id="val-dashboardFontSize">${config.dashboardFontSize || 13}</div>
-                                    <button class="acu-step-btn plus" data-key="dashboardFontSize" data-step="1" data-min="10" data-max="20"><i class="fa-solid fa-plus"></i></button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="acu-section-header" data-target="sec-table-mgmt">
-                        <div class="acu-section-title"><i class="fa-solid fa-table"></i> 表格管理 (${allTableNames.length})</div>
-                        <i class="fa-solid fa-chevron-right acu-section-icon"></i>
-                    </div>
-                    <div class="acu-section-content" id="sec-table-mgmt">
-                        ${allTableNames.map(tName => {
-                            const isHidden = hiddenTables.includes(tName);
-                            const isReversed = reversedTables.includes(tName);
-                            return `
-                                <div class="acu-control-row">
-                                    <div class="acu-label-col"><span class="acu-label-main">${escapeHtml(tName)}</span></div>
-                                    <div class="acu-input-col">
-                                        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-                                            <input type="checkbox" class="acu-reverse-check" value="${escapeAttr(tName)}" ${isReversed ? 'checked' : ''} />
-                                            <span style="font-size:12px; color:var(--acu-text-sub);">倒序</span>
-                                        </label>
-                                        <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'} acu-visibility-toggle" data-table="${escapeAttr(tName)}" style="cursor:pointer; color:var(--acu-text-sub); font-size:15px; width:20px; text-align:center;" title="${isHidden ? '点击显示' : '点击隐藏'}"></i>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-highlight-color" ${config.highlightNew ? '' : 'hidden'}>
+                                <div class="acu-setting-info"><span class="acu-setting-label">高亮色</span></div>
+                                <div class="acu-color-row" id="cfg-color-opts">
+                                    ${Object.keys(HIGHLIGHT_COLORS).map(k => `<div class="acu-color-circle ${config.highlightColor === k ? 'selected' : ''}" data-val="${k}" title="${HIGHLIGHT_COLORS[k].name}" style="background-color:${HIGHLIGHT_COLORS[k].main}"></div>`).join('')}
+                                    <div class="acu-custom-color-btn ${isCustomHighlight ? 'selected' : ''}" title="自定义高亮色">
+                                        <div class="acu-custom-bg" style="background:${isCustomHighlight ? escapeAttr(config.highlightColor) : rainbowGrad}"></div>
+                                        <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(config.highlightColor) : '#d35400'}" />
                                     </div>
                                 </div>
-                            `;
-                        }).join('')}
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">长文本限高折叠</span>
+                                </div>
+                                ${renderSegmented('cfg-limit-height', '长文本限高折叠', enableDisableOpts, config.limitLongText ? 'enabled' : 'disabled')}
+                            </div>
+                        </div>
                     </div>
 
-                    <div style="display:flex; gap:10px; margin-top:12px;">
-                        <button class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 调整导航排序</button>
-                        <button class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 重置默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认表序</button>
+                    <!-- 2. 布局与浏览 -->
+                    <div class="acu-settings-group ${isExpanded('layout') ? '' : 'collapsed'}" data-group="layout">
+                        <div class="acu-settings-group-title">
+                            <span class="acu-settings-group-title-main">
+                                <i class="fa-solid ${chevronOf('layout')} acu-group-chevron"></i>
+                                <i class="fa-solid fa-th-large"></i>
+                                <span>布局与浏览</span>
+                            </span>
+                        </div>
+                        <div class="acu-settings-group-body">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">布局模式</span></div>
+                                ${renderSegmented('cfg-layout', '布局模式', [
+                                    { value: 'horizontal', label: '横向滚动' },
+                                    { value: 'vertical', label: '竖向滚动' },
+                                ], config.layout === 'vertical' ? 'vertical' : 'horizontal')}
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">卡片宽度</span></div>
+                                <div class="acu-stepper" data-key="cardWidth" data-min="220" data-max="520" data-step="10" data-unit="px">
+                                    <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
+                                    <span class="acu-stepper-value" id="val-cardWidth">${config.cardWidth || 280}px</span>
+                                    <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
+                                </div>
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">每页卡片数</span></div>
+                                <div class="acu-stepper" data-key="itemsPerPage" data-min="5" data-max="100" data-step="5" data-unit="">
+                                    <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
+                                    <span class="acu-stepper-value" id="val-itemsPerPage">${config.itemsPerPage || 20}</span>
+                                    <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
+                                </div>
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">导航栏列数</span></div>
+                                ${renderSegmented('cfg-grid-cols', '导航栏列数', [
+                                    { value: '0', label: '自动' },
+                                    { value: '3', label: '3列' },
+                                    { value: '4', label: '4列' },
+                                    { value: '5', label: '5列' },
+                                    { value: '6', label: '6列' },
+                                ], String(config.gridColumns || 0))}
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">仪表盘</span></div>
+                                ${renderSegmented('cfg-show-dash', '仪表盘', enableDisableOpts, config.showDashboard ? 'enabled' : 'disabled')}
+                            </div>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-dash-pos" ${config.showDashboard ? '' : 'hidden'}>
+                                <div class="acu-setting-info"><span class="acu-setting-label">仪表盘位置</span></div>
+                                ${renderSegmented('cfg-dash-pos', '仪表盘位置', [
+                                    { value: 'panel', label: '表格导航栏' },
+                                    { value: 'embedded', label: '消息内嵌' },
+                                ], config.dashboardPosition === 'embedded' ? 'embedded' : 'panel')}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 3. 面板与交互 -->
+                    <div class="acu-settings-group ${isExpanded('position') ? '' : 'collapsed'}" data-group="position">
+                        <div class="acu-settings-group-title">
+                            <span class="acu-settings-group-title-main">
+                                <i class="fa-solid ${chevronOf('position')} acu-group-chevron"></i>
+                                <i class="fa-solid fa-sliders"></i>
+                                <span>面板与交互</span>
+                            </span>
+                        </div>
+                        <div class="acu-settings-group-body">
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">导航挂载位置</span></div>
+                                ${renderSegmented('cfg-frontend-pos', '导航挂载位置', [
+                                    { value: 'bottom', label: '聊天底部' },
+                                    { value: 'message', label: '最新消息' },
+                                ], config.frontendPosition === 'message' ? 'message' : 'bottom')}
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">收起样式</span></div>
+                                ${renderSegmented('cfg-collapse-style', '收起样式', [
+                                    { value: 'bar', label: '长条' },
+                                    { value: 'pill', label: '胶囊' },
+                                ], config.collapseStyle === 'pill' ? 'pill' : 'bar')}
+                            </div>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-collapse-pos" ${config.collapseStyle === 'pill' ? '' : 'hidden'}>
+                                <div class="acu-setting-info"><span class="acu-setting-label">胶囊位置</span></div>
+                                ${renderSegmented('cfg-collapse-pos', '胶囊位置', [
+                                    { value: 'left', label: '靠左' },
+                                    { value: 'center', label: '居中' },
+                                    { value: 'right', label: '靠右' },
+                                ], config.collapsePosition || 'center')}
+                            </div>
+                            <div class="acu-setting-row">
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">独立选项面板</span>
+                                    <span class="acu-setting-hint">关闭后选项表归入普通标签</span>
+                                </div>
+                                ${renderSegmented('cfg-show-option', '独立选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                            </div>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-auto-send" ${config.showOptionPanel ? '' : 'hidden'}>
+                                <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
+                                ${renderSegmented('cfg-auto-send', '点击选项后', [
+                                    { value: 'input', label: '填入输入框' },
+                                    { value: 'send', label: '直接发送' },
+                                ], config.clickOptionToAutoSend ? 'send' : 'input')}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 4. 表格与导航管理 -->
+                    <div class="acu-settings-group ${isExpanded('tables') ? '' : 'collapsed'}" data-group="tables">
+                        <div class="acu-settings-group-title">
+                            <span class="acu-settings-group-title-main">
+                                <i class="fa-solid ${chevronOf('tables')} acu-group-chevron"></i>
+                                <i class="fa-solid fa-table"></i>
+                                <span>表格与导航管理 (${safeTableNames.length})</span>
+                            </span>
+                        </div>
+                        <div class="acu-settings-group-body">
+                            <div class="acu-table-manager-list" id="acu-table-manager-list">
+                                ${buildTableManagerHtml()}
+                            </div>
+                            <div class="acu-settings-actions-row">
+                                <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏排序</button>
+                                <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复默认表序"><i class="fa-solid fa-rotate-left"></i> 恢复默认表序</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
-    `);
+    `.trim());
+
     $('body').append($dialog);
 
     const updateCfg = (patch, shouldRender = false) => {
@@ -960,117 +786,153 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
         if (shouldRender && onRender) onRender(false);
     };
 
-    $dialog.find('.acu-section-header').on('click', function () {
-        const $this = $(this);
-        const $target = $dialog.find(`#${$this.data('target')}`);
-        const isOpen = $this.hasClass('active');
-        $dialog.find('.acu-section-header.active').not(this).removeClass('active');
-        $dialog.find('.acu-section-content:visible').not($target).slideUp(180);
-        if (isOpen) {
-            $this.removeClass('active');
-            $target.slideUp(180);
-        } else {
-            $this.addClass('active');
-            $target.slideDown(180);
-        }
+    const bindSegmented = (id, onSelect) => {
+        $dialog.find(`#${id}`).on('click', '.acu-setting-segmented-option', function () {
+            const $opt = $(this);
+            const val = $opt.attr('data-value');
+            $opt.siblings().removeClass('active').attr('aria-checked', 'false');
+            $opt.addClass('active').attr('aria-checked', 'true');
+            onSelect(val);
+        });
+    };
+
+    // 分组展开/折叠并持久化
+    $dialog.find('.acu-settings-group-title').on('click', function () {
+        const $group = $(this).closest('.acu-settings-group');
+        const nextCollapsed = !$group.hasClass('collapsed');
+        $group.toggleClass('collapsed', nextCollapsed);
+        $group.find('.acu-group-chevron')
+            .toggleClass('fa-chevron-down', !nextCollapsed)
+            .toggleClass('fa-chevron-right', nextCollapsed);
+
+        const nextExpanded = [];
+        $dialog.find('.acu-settings-group').each(function () {
+            if (!$(this).hasClass('collapsed')) {
+                const g = $(this).attr('data-group');
+                if (g) nextExpanded.push(g);
+            }
+        });
+        saveSettingsExpandedGroups(nextExpanded);
     });
 
+    // 外观控件
     $dialog.find('#cfg-theme').on('change', function () {
-        const newTheme = $(this).val();
+        const newTheme = String($(this).val() || 'dark');
         const allThemes = THEMES.map(t => `acu-theme-${t.id}`).join(' ');
+        $dialog.removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
         $dialog.find('.acu-edit-dialog').removeClass(allThemes).addClass(`acu-theme-${newTheme}`);
         updateCfg({ theme: newTheme });
     });
-    $dialog.find('#cfg-db-theme').on('change', function () { updateCfg({ dbTheme: $(this).val() }); });
-    $dialog.find('#cfg-font-family').on('change', function () { updateCfg({ fontFamily: $(this).val() }); });
-    $dialog.find('#cfg-layout').on('change', function () { updateCfg({ layout: $(this).val() }, true); });
-    $dialog.find('#cfg-frontend-pos').on('change', function () { updateCfg({ frontendPosition: $(this).val() }, true); });
-    $dialog.find('#cfg-grid-cols').on('change', function () { updateCfg({ gridColumns: Number($(this).val()) || 0 }, true); });
-    $dialog.find('#cfg-collapse-style').on('change', function () {
-        const val = $(this).val();
-        $dialog.find('#cfg-collapse-pos').toggle(val === 'pill');
-        updateCfg({ collapseStyle: val }, true);
+    $dialog.find('#cfg-db-theme').on('change', function () {
+        updateCfg({ dbTheme: String($(this).val() || 'default') });
     });
-    $dialog.find('#cfg-collapse-pos').on('change', function () { updateCfg({ collapsePosition: $(this).val() }, true); });
-    $dialog.find('#cfg-limit-height').on('change', function () { updateCfg({ limitLongText: $(this).is(':checked') }, true); });
-    $dialog.find('#cfg-show-option').on('change', function () { updateCfg({ showOptionPanel: $(this).is(':checked') }, true); });
-    $dialog.find('#cfg-auto-send').on('change', function () { updateCfg({ clickOptionToAutoSend: $(this).is(':checked') }); });
-    $dialog.find('#cfg-show-dash').on('change', function () { updateCfg({ showDashboard: $(this).is(':checked') }, true); });
-    $dialog.find('#cfg-dash-pos').on('change', function () { updateCfg({ dashboardPosition: $(this).val() }, true); });
+    $dialog.find('#cfg-font-family').on('change', function () {
+        updateCfg({ fontFamily: String($(this).val() || 'default') });
+    });
 
-    $dialog.find('#cfg-new').on('change', function () {
-        const checked = $(this).is(':checked');
-        $dialog.find('#row-highlight-color').css('display', checked ? 'flex' : 'none');
-        updateCfg({ highlightNew: checked }, true);
+    bindSegmented('cfg-highlight-new', val => {
+        const enabled = val === 'enabled';
+        $dialog.find('#row-highlight-color').prop('hidden', !enabled);
+        updateCfg({ highlightNew: enabled }, true);
     });
-    $dialog.find('#cfg-custom-title').on('change', function () {
-        const checked = $(this).is(':checked');
-        $dialog.find('#row-title-color').css('display', checked ? 'flex' : 'none');
-        updateCfg({ customTitleColor: checked });
+    bindSegmented('cfg-limit-height', val => {
+        updateCfg({ limitLongText: val === 'enabled' }, true);
     });
 
     $dialog.find('.acu-color-circle').on('click', function () {
-        const type = $(this).data('type');
-        const val = $(this).data('val');
+        const val = $(this).attr('data-val');
         $(this).siblings('.acu-color-circle').removeClass('selected');
         $(this).addClass('selected');
         $(this).parent().find('.acu-custom-color-btn').removeClass('selected')
             .find('.acu-custom-bg').css('background', rainbowGrad);
-        updateCfg(type === 'highlight' ? { highlightColor: val } : { titleColor: val });
+        updateCfg({ highlightColor: val });
     });
-
     $dialog.find('#cfg-highlight-custom').on('input change', function () {
-        const hex = $(this).val();
+        const hex = String($(this).val() || '#d35400');
         $dialog.find('#cfg-color-opts .acu-color-circle').removeClass('selected');
         $(this).closest('.acu-custom-color-btn').addClass('selected').find('.acu-custom-bg').css('background', hex);
         updateCfg({ highlightColor: hex });
     });
-    $dialog.find('#cfg-title-custom').on('input change', function () {
-        const hex = $(this).val();
-        $dialog.find('#cfg-title-color-opts .acu-color-circle').removeClass('selected');
-        $(this).closest('.acu-custom-color-btn').addClass('selected').find('.acu-custom-bg').css('background', hex);
-        updateCfg({ titleColor: hex });
-    });
 
-    $dialog.find('.acu-step-btn').on('click', function () {
+    // 步进器
+    $dialog.find('.acu-stepper-btn').on('click', function () {
         const $btn = $(this);
-        const key = String($btn.data('key'));
-        const step = Number($btn.data('step')) || 1;
-        const min = Number($btn.data('min')) || 0;
-        const max = Number($btn.data('max')) || 999;
-        const $disp = $dialog.find(`#val-${key}`);
-        const curr = Number($disp.text());
-        const next = clamp((Number.isFinite(curr) ? curr : min) + ($btn.hasClass('plus') ? step : -step), min, max);
-        $disp.text(next);
+        const $stepper = $btn.closest('.acu-stepper');
+        const key = String($stepper.attr('data-key'));
+        const step = Number($stepper.attr('data-step')) || 1;
+        const min = Number($stepper.attr('data-min')) || 0;
+        const max = Number($stepper.attr('data-max')) || 999;
+        const unit = String($stepper.attr('data-unit') || '');
+        const $valEl = $stepper.find('.acu-stepper-value');
+        const curr = parseInt($valEl.text(), 10);
+        const next = clamp((Number.isFinite(curr) ? curr : min) + ($btn.hasClass('acu-stepper-inc') ? step : -step), min, max);
+        $valEl.text(`${next}${unit}`);
         updateCfg({ [key]: next }, key === 'itemsPerPage');
     });
 
-    $dialog.find('.acu-reverse-check').on('change', function () {
-        const tName = $(this).val();
-        const checked = $(this).is(':checked');
-        let list = getReverseOrderTables();
-        if (checked) {
-            if (!list.includes(tName)) list.push(tName);
-        } else {
-            list = list.filter(n => n !== tName);
-        }
-        saveReverseOrderTables(list);
-        if (getActiveTabState() === tName && onRender) onRender(false);
+    // 布局与浏览控件
+    bindSegmented('cfg-layout', val => updateCfg({ layout: val }, true));
+    bindSegmented('cfg-grid-cols', val => updateCfg({ gridColumns: Number(val) || 0 }, true));
+    bindSegmented('cfg-show-dash', val => {
+        const enabled = val === 'enabled';
+        $dialog.find('#row-dash-pos').prop('hidden', !enabled);
+        updateCfg({ showDashboard: enabled }, true);
     });
+    bindSegmented('cfg-dash-pos', val => updateCfg({ dashboardPosition: val }, true));
 
-    $dialog.find('.acu-visibility-toggle').on('click', function () {
-        const tName = $(this).data('table');
-        let list = getHiddenTables();
-        if (list.includes(tName)) {
-            list = list.filter(n => n !== tName);
-            $(this).removeClass('fa-eye-slash').addClass('fa-eye').attr('title', '点击隐藏');
-        } else {
-            list.push(tName);
-            $(this).removeClass('fa-eye').addClass('fa-eye-slash').attr('title', '点击显示');
-        }
-        saveHiddenTables(list);
-        if (onRender) onRender(false);
+    // 面板与交互控件
+    bindSegmented('cfg-frontend-pos', val => updateCfg({ frontendPosition: val }, true));
+    bindSegmented('cfg-collapse-style', val => {
+        $dialog.find('#row-collapse-pos').prop('hidden', val !== 'pill');
+        updateCfg({ collapseStyle: val }, true);
     });
+    bindSegmented('cfg-collapse-pos', val => updateCfg({ collapsePosition: val }, true));
+    bindSegmented('cfg-show-option', val => {
+        const enabled = val === 'enabled';
+        $dialog.find('#row-auto-send').prop('hidden', !enabled);
+        updateCfg({ showOptionPanel: enabled }, true);
+    });
+    bindSegmented('cfg-auto-send', val => updateCfg({ clickOptionToAutoSend: val === 'send' }));
+
+    // 表格与导航管理（事件委托支持实时重排刷新）
+    const refreshTableManagerList = () => {
+        $dialog.find('#acu-table-manager-list').html(buildTableManagerHtml());
+    };
+    $dialog.find('#acu-table-manager-list')
+        .on('click', '.acu-table-toggle-vis', function () {
+            const tName = $(this).attr('data-table');
+            if (!tName) return;
+            let list = getHiddenTables();
+            if (list.includes(tName)) list = list.filter(n => n !== tName);
+            else list.push(tName);
+            saveHiddenTables(list);
+            refreshTableManagerList();
+            if (onRender) onRender(false);
+        })
+        .on('click', '.acu-table-toggle-rev', function () {
+            const tName = $(this).attr('data-table');
+            if (!tName) return;
+            let list = getReverseOrderTables();
+            if (list.includes(tName)) list = list.filter(n => n !== tName);
+            else list.push(tName);
+            saveReverseOrderTables(list);
+            refreshTableManagerList();
+            if (getActiveTabState() === tName && onRender) onRender(false);
+        })
+        .on('click', '.acu-table-move-up, .acu-table-move-down', function () {
+            const tName = $(this).attr('data-table');
+            if (!tName) return;
+            const ordered = getOrderedTablesForManager();
+            const idx = ordered.indexOf(tName);
+            if (idx < 0) return;
+            const delta = $(this).hasClass('acu-table-move-up') ? -1 : 1;
+            const targetIdx = idx + delta;
+            if (targetIdx < 0 || targetIdx >= ordered.length) return;
+            [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
+            saveTableOrder(ordered);
+            refreshTableManagerList();
+            if (onRender) onRender(false);
+        });
 
     let unbindEsc = () => {};
     const close = () => {
@@ -1087,6 +949,7 @@ export function showSettingsModal(allTableNames, { onRender, onEnterSort, onRese
     });
     $dialog.find('#btn-reset-order').on('click', () => {
         saveTableOrder([]);
+        refreshTableManagerList();
         showToast('info', '已恢复按数据库 orderNo 排序');
         if (onResetOrder) onResetOrder();
     });
