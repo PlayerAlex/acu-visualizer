@@ -80,9 +80,11 @@ import {
     applyConfigStyles,
     buildCssVarsObject,
     cssVarsToInlineStyle,
+    injectDatabaseStyles,
     installMainStyles,
     uninstallAllStyles,
 } from './styles.js';
+import { resolveSpecializedOptionTables } from './specialize.js';
 import { renderTablePanelHtml } from './tableView.js';
 import {
     debounce,
@@ -90,7 +92,6 @@ import {
     escapeHtml,
     getIconForTableName,
     rafThrottle,
-    resolveOptionTables,
 } from './utils.js';
 
 export function createVisualizerApp() {
@@ -259,7 +260,7 @@ export function createVisualizerApp() {
         state.regularTables = processed.tablesByName;
         state.regularOrderedNames = processed.orderedNames;
         state.optionTables = config.showOptionPanel
-            ? resolveOptionTables(processed.tablesByName, processed.orderedNames, config)
+            ? resolveSpecializedOptionTables(processed.tablesByName, processed.orderedNames, config)
             : [];
         state.isFillBusy = state.manualCallPending || isFillInProgress();
         if (state.isFillBusy) ensureFillWatcher();
@@ -1006,8 +1007,10 @@ export function createVisualizerApp() {
                     openSettingsSafely();
                 } else if (id === 'acu-btn-open-db') {
                     await openDatabaseHome();
+                    injectDatabaseStyles(getConfig());
                 } else if (id === 'acu-btn-open-visualizer') {
                     await openDatabaseVisualizer();
+                    injectDatabaseStyles(getConfig());
                 } else if (id === 'acu-btn-manual-update') {
                     state.manualCallPending = true;
                     state.isFillBusy = true;
@@ -1593,6 +1596,7 @@ export function createVisualizerApp() {
             const api = getDB();
             const $ = getJQ();
             if (api && typeof api.exportTableAsJson === 'function' && $) {
+                injectDatabaseStyles(getConfig());
                 bindDelegatedEvents();
                 renderInterface(true);
                 startChatObserver();

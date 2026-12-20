@@ -20,23 +20,48 @@ import {
     getIconForTableName,
     normalizeCellValue,
 } from '../src/utils.js';
-import { buildCssVarsObject, buildDatabaseThemeCss, buildMainStylesText } from '../src/styles.js';
+import {
+    buildCssVarsObject,
+    buildDatabaseThemeCss,
+    buildMainStylesText,
+    buildNoticeBubbleAppearance,
+    resolveEffectiveDbThemeId,
+    syncDatabaseNoticeBubble,
+} from '../src/styles.js';
+import {
+    createDefaultSpecializationsClone,
+    matchSpecializationByKeywords,
+    parseKeywordInput,
+    resolveTableSpecialization,
+} from '../src/specialize.js';
 import {
     buildCharacterRefIndex,
     formatCardTitleDisplay,
     formatDisplayHeader,
+    getDiceBadgeStyle,
     parseAttributeString,
     parseCharacterName,
+    parseNumericCompoundValue,
     parseRelationshipString,
     renderDiceCellContent,
 } from '../src/diceCompat.js';
 import { renderTablePanelHtml } from '../src/tableView.js';
 import { renderDashboardHtml } from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
-import { showSettingsModal } from '../src/modals.js';
+import { showCellContextMenu, showSettingsModal } from '../src/modals.js';
 import { clearLocalFrontendCache, clearStorageCacheForTests, getConfig } from '../src/storage.js';
 import { resetHostCacheForTests } from '../src/host.js';
-import { ACTION_BUTTON_DEFS, CONFIG_VERSION, DEFAULT_CONFIG, ROOT_CLASS, SCRIPT_VERSION, STORAGE_KEYS, TAB_DASHBOARD } from '../src/constants.js';
+import {
+    ACTION_BUTTON_DEFS,
+    CONFIG_VERSION,
+    DEFAULT_CONFIG,
+    ROOT_CLASS,
+    SCRIPT_VERSION,
+    STORAGE_KEYS,
+    TAB_DASHBOARD,
+    THEMES,
+    THEME_VARS,
+} from '../src/constants.js';
 import { buildBundle } from '../scripts/build.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -272,6 +297,99 @@ test('选项表特化与自定义绑定: 仅特化选项表，支持在设置内
     assert.equal(renderTablePanelHtml(tablesByName['选项表'], state, disabledOptCfg).includes('acu-option-table-panel'), false);
 });
 
+test('独立表格特化系统: 内置关键词匹配、优先级、按表指定覆盖与 4 种特化视图渲染', () => {
+    // 默认仅开启选项列表，不擅自特化其他表格
+    assert.equal(resolveTableSpecialization('选项表', DEFAULT_CONFIG), 'option');
+    assert.equal(resolveTableSpecialization('纪要表', DEFAULT_CONFIG), 'default');
+    assert.equal(resolveTableSpecialization('备忘录', DEFAULT_CONFIG), 'default');
+    assert.equal(resolveTableSpecialization('物品表', DEFAULT_CONFIG), 'default');
+    assert.equal(resolveTableSpecialization('核心人物表', DEFAULT_CONFIG), 'default');
+
+    // 开启全部内置关键词规则后：按优先级准确命中（如“角色日记表”命中 timeline 而非 character）
+    const allEnabled = createDefaultSpecializationsClone();
+    for (const rule of Object.values(allEnabled.rules)) rule.enabled = true;
+    const allOnCfg = { ...DEFAULT_CONFIG, specializations: allEnabled };
+    assert.equal(resolveTableSpecialization('纪要表', allOnCfg), 'timeline');
+    assert.equal(resolveTableSpecialization('角色日记表', allOnCfg), 'timeline');
+    assert.equal(resolveTableSpecialization('备忘录', allOnCfg), 'checklist');
+    assert.equal(resolveTableSpecialization('物品表', allOnCfg), 'catalog');
+    assert.equal(resolveTableSpecialization('核心人物表', allOnCfg), 'character');
+
+    // 支持自定义关键词与按表手动指定（含强制回退默认卡片）
+    assert.deepEqual(parseKeywordInput('航行日志，星历; chronicle'), ['航行日志', '星历', 'chronicle']);
+    allEnabled.rules.timeline.keywords.push('航行日志');
+    assert.equal(matchSpecializationByKeywords('晨星号航行日志', allOnCfg), 'timeline');
+    allEnabled.tableOverrides['选项表'] = 'default';
+    allEnabled.tableOverrides['船舰货舱'] = 'catalog';
+    assert.equal(resolveTableSpecialization('选项表', allOnCfg), 'default');
+    assert.equal(resolveTableSpecialization('船舰货舱', allOnCfg), 'catalog');
+
+    // 验证 4 套通用特化页面（timeline / checklist / catalog / character）完整渲染与 XSS 转义
+    const xss = '<img src=x onerror=alert(1)>';
+    const raw = {
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_tl: {
+            uid: 'sheet_tl',
+            name: '纪要表',
+            orderNo: 0,
+            content: [
+                ['row_id', '编码索引', '时间', '概览', '核心内容', '对话摘录'],
+                ['1', 'AM001', '第1日', `事件${xss}`, '抵达码头', '“准备登船”'],
+            ],
+        },
+        sheet_task: {
+            uid: 'sheet_task',
+            name: '备忘录',
+            orderNo: 1,
+            content: [
+                ['row_id', '任务名称', '状态', '重要度', '详情'],
+                ['1', '修复引擎', '已完成', '高', '已替换冷却管'],
+            ],
+        },
+        sheet_cat: {
+            uid: 'sheet_cat',
+            name: '物品表',
+            orderNo: 2,
+            content: [
+                ['row_id', '物品名称', '类型', '数量', '说明'],
+                ['1', '脉冲扳手', '工具', '1', '维修必备'],
+            ],
+        },
+        sheet_char: {
+            uid: 'sheet_char',
+            name: '核心人物表',
+            orderNo: 3,
+            content: [
+                ['row_id', '姓名', '在场状态', '一句话介绍', '备注'],
+                ['1', '林越,舰长', '在场', '冷静的舰长', '偏好黑咖啡'],
+            ],
+        },
+    };
+    const { tablesByName } = processJsonData(raw);
+    const state = {
+        regularTables: tablesByName,
+        diffMap: new Set(['sheet_tl::row::1']),
+        pendingDeletes: new Map(),
+        isMultiSelectMode: false,
+        currentPage: 1,
+        searchTerm: '',
+    };
+
+    const tlHtml = renderTablePanelHtml(tablesByName['纪要表'], state, allOnCfg);
+    assert.ok(tlHtml.includes('acu-spec-timeline-list') && tlHtml.includes('acu-spec-tl-quote') && tlHtml.includes('AM001'));
+    assert.ok(tlHtml.includes('acu-spec-tl-card acu-data-card') && tlHtml.includes('data-row-id="1"'), '时间线卡片应承载完整多选删除 data-* 属性');
+    assert.equal(tlHtml.includes('<img src=x'), false, '时间线视图必须完整转义 XSS');
+
+    const taskHtml = renderTablePanelHtml(tablesByName['备忘录'], state, allOnCfg);
+    assert.ok(taskHtml.includes('acu-spec-task-card is-done') && taskHtml.includes('修复引擎') && taskHtml.includes('acu-spec-pill-done'));
+
+    const catHtml = renderTablePanelHtml(tablesByName['物品表'], state, allOnCfg);
+    assert.ok(catHtml.includes('acu-spec-catalog-card') && catHtml.includes('脉冲扳手') && catHtml.includes('工具'));
+
+    const charHtml = renderTablePanelHtml(tablesByName['核心人物表'], state, allOnCfg);
+    assert.ok(charHtml.includes('acu-spec-char-card') && charHtml.includes('acu-spec-avatar') && charHtml.includes('>林<') && charHtml.includes('冷静的舰长'));
+});
+
 test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系拆分、属性网格、别名主名与开关切换', () => {
     const raw = {
         mate: { type: 'chatSheets', version: 2 },
@@ -389,6 +507,70 @@ test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系
     assert.ok(rawNetHtml.includes('周砚;千早;赵师傅'), '关闭兼容后应原样展示原始文本');
     const rawCoreHtml = renderTablePanelHtml(tablesByName['核心人物表'], state, { ...DEFAULT_CONFIG, diceDisplayCompat: false });
     assert.ok(rawCoreHtml.includes('千早爱音,千早,爱音') && rawCoreHtml.includes('>备注<'), '关闭兼容后应完整显示原始标题与“无”字段');
+
+    // 6. 关系说明与数值兼容（覆盖带冒号/括号的关系说明、多行结构化关系说明、分数/负数/百分比/范围复合数值与空格属性键值对）
+    const relDescColon = renderDiceCellContent({
+        rawHeaderName: '关系说明',
+        cell: '核心定位：周砚日常工作的小型修理厂',
+        config: { diceDisplayCompat: true },
+    });
+    assert.equal(relDescColon.hideLabel, false, '带冒号的叙述型“关系说明”绝不应隐藏列标签');
+    assert.equal(relDescColon.contentHtml.includes('acu-relation-badge'), false, '叙述型“关系说明”绝不应被误拆为人物关系徽章');
+
+    const relDescParen = renderDiceCellContent({
+        rawHeaderName: '关系说明',
+        cell: '城东修理厂（周砚日常工作处）',
+        config: { diceDisplayCompat: true },
+    });
+    assert.equal(relDescParen.hideLabel, false, '带括号注释的“关系说明”绝不应隐藏列标签');
+    assert.equal(relDescParen.contentHtml.includes('acu-relation-badge'), false);
+
+    const relDescStructured = renderDiceCellContent({
+        rawHeaderName: '关系说明',
+        cell: '周砚:员工; 林川:库管; 赵师傅:老板',
+        config: { diceDisplayCompat: true },
+    });
+    assert.equal(relDescStructured.hideLabel, false, '结构化“关系说明”应保留列标签便于识别');
+    assert.ok(relDescStructured.contentHtml.includes('acu-relation-container') && relDescStructured.contentHtml.includes('库管'));
+
+    const multilineRel = renderDiceCellContent({
+        rawHeaderName: '人际关系',
+        cell: '周砚:哥哥,依赖\n何敏:班主任',
+        config: { diceDisplayCompat: true },
+    });
+    assert.equal(multilineRel.hideLabel, true);
+    assert.ok(multilineRel.contentHtml.includes('acu-relation-container') && multilineRel.contentHtml.includes('班主任'));
+
+    // 数值兼容：分数、负数、小数、百分比、Lv.N、MVU 范围复合值、空格键值对属性
+    assert.equal(getDiceBadgeStyle('80/100'), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('-20'), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('92.5%'), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('Lv.5'), 'acu-badge-green');
+    assert.equal(getDiceBadgeStyle('3天后出发'), 'acu-badge-neutral');
+
+    assert.deepEqual(parseNumericCompoundValue('85,[0,100] 信赖'), { value: '85', range: '[0,100]', desc: '信赖' });
+    assert.deepEqual(parseNumericCompoundValue('80/100,轻伤'), { value: '80/100', range: '', desc: '轻伤' });
+    assert.equal(parseNumericCompoundValue('3天后出发'), null);
+
+    const rangeCell = renderDiceCellContent({
+        rawHeaderName: '好感度',
+        cell: '85,[0,100] 信赖',
+        config: { diceDisplayCompat: true },
+    });
+    assert.ok(rangeCell.contentHtml.includes('acu-num-compound') && rangeCell.contentHtml.includes('acu-badge-green') && rangeCell.contentHtml.includes('[0,100]') && rangeCell.contentHtml.includes('信赖'));
+
+    assert.deepEqual(parseAttributeString('力量 80; 敏捷 70'), [
+        { name: '力量', value: '80' },
+        { name: '敏捷', value: '70' },
+    ]);
+    assert.deepEqual(parseAttributeString('HP:80/100; 好感:85,[0,100]'), [
+        { name: 'HP', value: '80/100' },
+        { name: '好感', value: '85 [0,100]' },
+    ]);
+    assert.deepEqual(parseAttributeString('{"HP":"80/100","暴击":"15%"}'), [
+        { name: 'HP', value: '80/100' },
+        { name: '暴击', value: '15%' },
+    ]);
 });
 
 test('通用三列卡槽仪表盘: 零模板特化，对任意表名自动按单行/多行排版、支持自定义卡槽与更新高亮', () => {
@@ -523,6 +705,8 @@ test('storage 配置迁移: 旧版 embedded 仪表盘自动迁至表格导航栏
         assert.equal(cfg.highlightNew, true, '升级迁移后更新高亮应默认启用');
         assert.equal(cfg.highlightColor, 'cyan', '升级迁移后高亮色应默认为独立极夜青色块 (cyan)');
         assert.equal(cfg.optionTable, 'auto', '选项表特化应默认为自动识别');
+        assert.equal(cfg.dbTheme, 'sync', '升级迁移后数据库面板主题默认跟随前端 (sync)');
+        assert.equal(cfg.syncDbPopup, true, '升级迁移后默认同步美化数据库浮动弹窗');
         assert.equal(cfg.theme, 'dark', '非法主题应安全回退至极夜深空 dark');
         assert.equal(cfg.fontSize, 15, '用户原有字体大小等配置应完整保留');
 
@@ -689,12 +873,76 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
     ]);
 });
 
-test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-app-v2 Token 与 .acu-fe-root 强隔离', () => {
-    const dbCss = buildDatabaseThemeCss({ dbTheme: 'dark', highlightColor: 'orange', fontFamily: 'default' });
-    assert.ok(dbCss.includes('#acu-app-v2'));
-    assert.ok(dbCss.includes('--acu-bg-0: #252525 !important'));
-    assert.ok(dbCss.includes('--acu-accent: #9b8cd9 !important'));
+test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、跟随酒馆与 #acu-app-v2 / noticeBubble 弹窗夺舍', () => {
+    assert.ok(THEMES.some(t => t.id === 'default-dark' && t.name === '玄墨深色'), '应内置数据库官方深色配色“玄墨深色”');
+    assert.ok(THEMES.some(t => t.id === 'default-light' && t.name === '素笺浅色'), '应内置数据库官方浅色配色“素笺浅色”');
+    assert.equal(THEME_VARS['default-dark'].v2Bg0, '#1F2428');
+    assert.equal(THEME_VARS['default-dark'].v2Accent, '#7FD6CA');
+    assert.ok(THEME_VARS.native.v2Bg0.includes('--SmartThemeBlurTintColor'), '跟随酒馆的 V2 Token 应真实读取酒馆 --SmartTheme* 变量');
+
+    assert.equal(resolveEffectiveDbThemeId({ theme: 'default-dark', dbTheme: 'sync' }), 'default-dark');
+    assert.equal(resolveEffectiveDbThemeId({ theme: 'dark', dbTheme: 'default' }), null);
+    assert.equal(buildDatabaseThemeCss({ theme: 'dark', dbTheme: 'default' }), '', '不覆写时不应输出数据库覆写 CSS');
+
+    const dbCss = buildDatabaseThemeCss({ theme: 'default-dark', dbTheme: 'sync', highlightColor: 'cyan', fontFamily: 'default' });
+    assert.ok(dbCss.includes('html body #acu-app-v2'), '应以高优先级 html body #acu-app-v2 压过懒加载注入的 #acu-app-v2');
+    assert.ok(dbCss.includes('--acu-bg-0: #1F2428 !important'));
+    assert.ok(dbCss.includes('--acu-accent: #7FD6CA !important'));
+    assert.ok(dbCss.includes('--acu-radius-lg:') && dbCss.includes('--acu-font-mono:'), '应覆盖全部 23 项 V2 Token');
     assert.equal(/^\s*!important;\s*$/m.test(dbCss), false);
+
+    // 验证 noticeBubble 浮动弹窗夺舍与恢复
+    const bubbleUpdates = [];
+    const bubbleResets = [];
+    const storageMap = new Map();
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        document: { head: null, body: null, querySelector: () => null },
+        localStorage: {
+            getItem: k => (storageMap.has(k) ? storageMap.get(k) : null),
+            setItem: (k, v) => storageMap.set(k, String(v)),
+            removeItem: k => storageMap.delete(k),
+        },
+        AutoCardUpdaterAPI: {
+            noticeBubble: {
+                updateAppearance: patch => bubbleUpdates.push(patch),
+                resetAppearance: keys => bubbleResets.push(keys),
+            },
+        },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+    try {
+        // 1. 跟随前端（玄墨深色）推送全部具体色值
+        assert.equal(syncDatabaseNoticeBubble({ theme: 'default-dark', dbTheme: 'sync', syncDbPopup: true, fontFamily: 'default' }), true);
+        assert.equal(bubbleUpdates.length, 1);
+        const darkColors = bubbleUpdates[0].colors;
+        assert.equal(darkColors.background, '#24292E');
+        assert.equal(darkColors.info, '#7FD6CA');
+        for (const [k, v] of Object.entries(darkColors)) {
+            assert.equal(/var\(|color-mix\(|;/i.test(v), false, `noticeBubble 颜色字段 ${k} 不得含 var()/color-mix()`);
+        }
+
+        // 2. 跟随酒馆（native）同样必须输出具体色值而非 var(...)
+        const nativeAppearance = buildNoticeBubbleAppearance({ theme: 'native', dbTheme: 'sync', syncDbPopup: true, fontFamily: 'kaiti' });
+        assert.ok(nativeAppearance && nativeAppearance.colors);
+        for (const [k, v] of Object.entries(nativeAppearance.colors)) {
+            assert.equal(/var\(|color-mix\(|;/i.test(v), false, `native 主题下 noticeBubble 颜色字段 ${k} 必须为具体色值`);
+        }
+        assert.equal(/[^\x20-\x7E]/.test(nativeAppearance.fontFamily), false, 'noticeBubble fontFamily 应清理非 ASCII 字符避免校验报错');
+
+        // 3. 切回“不覆写”后自动 resetAppearance 释放夺舍
+        assert.equal(syncDatabaseNoticeBubble({ theme: 'default-dark', dbTheme: 'default', syncDbPopup: true }), false);
+        assert.equal(bubbleResets.length, 1);
+        assert.deepEqual(bubbleResets[0], ['colors', 'fontFamily']);
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+    }
 
     const vars = buildCssVarsObject(DEFAULT_CONFIG);
     assert.equal(vars['--acu-highlight'], '#00d2d3', '默认更新高亮色应为骰子前端独立极夜青 (#00d2d3)');
@@ -705,11 +953,14 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.ok(mainCss.includes(`.acu-wrapper.${ROOT_CLASS} .acu-title-main`));
     assert.ok(mainCss.includes('flex-direction: row !important'));
     assert.ok(mainCss.includes('.acu-theme-dark'));
+    assert.ok(mainCss.includes('.acu-theme-default-dark'));
+    assert.ok(mainCss.includes('.acu-theme-default-light'));
     assert.ok(mainCss.includes('--acu-bg-panel: #252525'));
     assert.ok(mainCss.includes('.acu-theme-native'));
     assert.ok(mainCss.includes('.acu-settings-dialog'));
     assert.ok(mainCss.includes('.acu-dash-grid'));
     assert.ok(mainCss.includes('.acu-option-table-row'), '应包含选项表特化样式');
+    assert.ok(mainCss.includes('.acu-spec-timeline-list') && mainCss.includes('.acu-spec-char-header') && mainCss.includes('.acu-spec-avatar'), '应包含独立表格特化视图样式');
     assert.equal(mainCss.includes('.acu-nav-dash-btn i'), false, '仪表盘导航按钮图标应与其他表格按钮保持完全一致的美化样式');
     assert.ok(mainCss.includes('.acu-nav-container.acu-actions-bottom-right:not(.collapsed)'), '应包含骰子前端式导航布局样式');
     assert.ok(mainCss.includes('flex-wrap: wrap !important') && mainCss.includes('width: fit-content !important'), '兼容骰子前端导航默认应采用骰子前端原版紧凑流式换行与 fit-content 按钮宽度');
@@ -723,7 +974,65 @@ test('样式生成: 极夜深空纯色主题、跟随酒馆主题、2.2+ #acu-ap
     assert.equal(mainCss.includes('.acu-color-theme-chip'), false, '高亮色区不应存在“默认”按钮样式');
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-info'), false, '单元格菜单应保持统一素雅配色，去除多色高亮');
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-warn'), false, '单元格菜单不应出现橙色锁定项');
+    assert.ok(mainCss.includes('color: var(--acu-menu-text, var(--acu-text-main)) !important;'), '单元格菜单常规项颜色应带 !important 隔离外部污染');
     assert.equal(mainCss.includes('@import url'), false);
+});
+
+test('showCellContextMenu: 使用独立 #acu-fe-act-* ID，彻底免疫骰子前端 #act-edit-card/#act-insert 撞色', () => {
+    const appended = [];
+    const makeStubJq = html => {
+        const obj = {
+            htmlStr: typeof html === 'string' ? html : '',
+            append(...children) { appended.push(...children); return this; },
+            remove() { return this; },
+            find() { return obj; },
+            on() { return this; },
+            off() { return this; },
+            css() { return this; },
+            outerWidth() { return 170; },
+            outerHeight() { return 220; },
+            width() { return 1280; },
+            height() { return 800; },
+        };
+        return obj;
+    };
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        innerHeight: 800,
+        document: { head: null, body: {}, querySelector: () => null },
+        jQuery: arg => makeStubJq(arg),
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        AutoCardUpdaterAPI: { toggleTableRowLock: () => true },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+
+    try {
+        showCellContextMenu(
+            { clientX: 120, clientY: 120 },
+            null,
+            {
+                table: { key: 'sheet_a', name: '物品表', headers: ['row_id', '名称'], locks: { rows: new Set(), cols: new Set(), cells: new Set() } },
+                row: { rowId: '1', dataRowIdx: 0, cells: ['1', '火把'] },
+                colIdx: 1,
+                state: { pendingDeletes: new Map() },
+                actions: {},
+            }
+        );
+        const menuNode = appended.find(n => typeof n.htmlStr === 'string' && n.htmlStr.includes('acu-cell-menu'));
+        assert.ok(menuNode, '应挂载单元格上下文菜单');
+        assert.ok(menuNode.htmlStr.includes('id="acu-fe-act-edit-card"'), '整体编辑必须使用独立前缀 ID');
+        assert.ok(menuNode.htmlStr.includes('id="acu-fe-act-insert"'), '新增一行必须使用独立前缀 ID');
+        assert.equal(menuNode.htmlStr.includes('id="act-edit-card"'), false, '绝不应使用与骰子前端冲突的裸 ID act-edit-card');
+        assert.equal(menuNode.htmlStr.includes('id="act-insert"'), false, '绝不应使用与骰子前端冲突的裸 ID act-insert');
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+    }
 });
 
 test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹窗', () => {
@@ -778,13 +1087,19 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.ok(html.includes('id="cfg-actions-pos"') && html.includes('功能按钮位置'), '面板与交互应提供底部/顶部功能按钮位置切换');
         assert.ok(html.includes('id="cfg-collapse-style"') && html.includes('浮球'), '收起样式应支持长条/胶囊/浮球三种模式');
         assert.ok(html.includes('id="cfg-open-table-manager"') && html.includes('id="acu-table-manager-modal"'), '面板与交互应通过独立“表格管理 → 管理”按钮打开二级弹窗');
+        assert.ok(html.includes('id="cfg-open-specialize-manager"') && html.includes('id="acu-specialize-modal"'), '表格特化应独立为单独的二级管理弹窗');
+        assert.ok(html.includes('id="acu-spec-rules-list"') && html.includes('id="acu-spec-overrides-list"'), '表格特化弹窗应包含内置关键词规则与按表指定特化');
         assert.ok(html.includes('id="cfg-open-nav-manager"') && html.includes('id="acu-nav-manager-modal"'), '面板与交互应通过独立“导航管理 → 管理”按钮打开二级弹窗');
+        assert.ok(html.includes('value="sync"') && html.includes('>跟随前端<') && html.includes('>不覆写<'), '数据库面板主题应提供清晰的“跟随前端 / 不覆写”，消除与“跟随酒馆”的歧义');
+        assert.equal(html.includes('>保持原生<'), false, '不应再保留易与“跟随酒馆”混淆的“保持原生”标签');
+        assert.ok(html.includes('id="row-sync-db-popup"') && html.includes('id="cfg-sync-db-popup"'), '外观样式应包含“同步数据库弹窗”开关');
+        assert.ok(html.includes('>玄墨深色<') && html.includes('>素笺浅色<'), '主题列表应包含数据库官方深色/浅色配色');
         assert.ok(html.includes('data-group="compat"'), '设置应包含独立的“兼容选项”分组');
         assert.ok(html.includes('data-group="maintenance"') && html.includes('id="cfg-clear-local-cache"') && html.includes('id="acu-clear-cache-modal"'), '应包含“清空本地缓存”功能及确认弹窗');
         assert.ok(html.includes('id="cfg-dice-compat"'), '兼容选项应提供“兼容骰子前端显示”切换按钮');
         assert.ok(html.includes('id="row-dice-char-preview"') && html.includes('id="cfg-dice-char-preview"'), '开启兼容骰子前端显示后应展开“关联角色点击预览”子选项');
         assert.equal(html.includes('data-group="special"'), false, '通用前端不应内置面向特定模板的多槽特殊表格分组');
-        assert.ok(html.includes('id="cfg-option-table"'), '表格管理应提供唯一的选项表特化自定义下拉');
+        assert.equal(html.includes('id="cfg-option-table"'), false, '旧版表格管理内嵌的单一选项表下拉应迁出至独立的“表格特化”弹窗');
         assert.ok(html.includes('id="acu-table-manager-list"'), '表格管理应包含仪表盘与数据表统一列表');
         assert.ok(html.includes(`data-nav-key="${TAB_DASHBOARD}"`), '表格管理列表应包含仪表盘');
         assert.ok(html.includes('acu-table-move-up') && html.includes('acu-table-move-down'), '表格管理应直接提供仪表盘与数据表的上下排序按钮');

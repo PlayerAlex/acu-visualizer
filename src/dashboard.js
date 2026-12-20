@@ -13,12 +13,12 @@ import {
     renderDiceCellContent,
 } from './diceCompat.js';
 import { getJQ } from './host.js';
+import { isTableOptionSpecialized } from './specialize.js';
 import { getDashConfig, getDashEmbCollapsed, saveDashEmbCollapsed } from './storage.js';
 import {
     escapeAttr,
     escapeHtml,
     getIconForTableName,
-    isTableSpecializedAsOption,
     normalizeCellValue,
 } from './utils.js';
 
@@ -100,7 +100,7 @@ export function resolveEffectiveDashSlots(tablesByName, orderedNames = null, con
         ? orderedNames
         : Object.keys(tables);
     const candidates = names
-        .filter(name => tables[name] && !isTableSpecializedAsOption(name, config))
+        .filter(name => tables[name] && !isTableOptionSpecialized(name, config))
         .slice(0, DASHBOARD_AUTO_SLOT_ORDER.length);
 
     candidates.forEach((name, idx) => {

@@ -15,8 +15,13 @@ import {
     renderDiceCellContent,
 } from './diceCompat.js';
 import { extractOptionEntries } from './optionsPanel.js';
+import {
+    getSpecializationDef,
+    renderSpecializedRowsHtml,
+    resolveTableSpecialization,
+} from './specialize.js';
 import { getReverseOrderTables, getTableStyles } from './storage.js';
-import { escapeAttr, escapeHtml, getIconForTableName, isTableSpecializedAsOption, normalizeCellValue } from './utils.js';
+import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
 
 function buildPageRange(currentPage, totalPages) {
     if (totalPages <= 7) {
@@ -166,9 +171,11 @@ function renderOptionTablePanelHtml(table, state, config) {
 }
 
 export function renderTablePanelHtml(table, state, config) {
-    if (table && isTableSpecializedAsOption(table.name, config)) {
+    const specId = table ? resolveTableSpecialization(table.name, config) : 'default';
+    if (table && specId === 'option') {
         return renderOptionTablePanelHtml(table, state, config);
     }
+    const specDef = specId !== 'default' ? getSpecializationDef(specId) : null;
 
     const tableName = table.name;
     const safeTableName = escapeHtml(tableName);
@@ -281,6 +288,7 @@ export function renderTablePanelHtml(table, state, config) {
                 </div>
                 <div class="acu-title-sub">
                     <span>${escapeHtml(subText)}</span>
+                    ${specDef ? `<span class="acu-spec-badge-tag"><i class="fa-solid ${escapeAttr(specDef.icon)}"></i>${escapeHtml(specDef.name)}</span>` : ''}
                     ${isReversed ? '<span style="color:var(--acu-accent);">↓倒序</span>' : ''}
                     ${(state.isMultiSelectMode && selectedCount > 0) ? `<span class="acu-panel-pill">已选 ${selectedCount}</span>` : ''}
                 </div>
@@ -298,9 +306,11 @@ export function renderTablePanelHtml(table, state, config) {
                             <i class="fa-solid ${isReversed ? 'fa-sort-amount-up' : 'fa-sort-amount-down'}"></i>
                         </button>
                     ` : ''}
-                    <button type="button" class="acu-view-btn" id="acu-btn-switch-style" data-table="${attrTableName}" title="切换视图 (当前：${isGridMode ? '双列网格' : '单列列表'})">
-                        <i class="fa-solid ${isGridMode ? 'fa-th-large' : 'fa-list'}"></i>
-                    </button>
+                    ${specId === 'default' ? `
+                        <button type="button" class="acu-view-btn" id="acu-btn-switch-style" data-table="${attrTableName}" title="切换视图 (当前：${isGridMode ? '双列网格' : '单列列表'})">
+                            <i class="fa-solid ${isGridMode ? 'fa-th-large' : 'fa-list'}"></i>
+                        </button>
+                    ` : ''}
                     <div class="acu-search-wrapper">
                         <i class="fa-solid fa-search acu-search-icon"></i>
                         <input type="text" class="acu-search-input" id="acu-search-input" placeholder="搜索全部..." value="${escapeAttr(state.searchTerm || '')}" />
@@ -320,122 +330,131 @@ export function renderTablePanelHtml(table, state, config) {
             </div>
         </div>
         <div class="acu-panel-content">
-            <div class="acu-card-grid">
     `;
 
-    const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
+    const specializedHtml = (slicedRows.length > 0 && specId !== 'default')
+        ? renderSpecializedRowsHtml(specId, table, slicedRows, state, config)
+        : null;
 
-    if (slicedRows.length === 0) {
-        html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
-    }
+    if (specializedHtml) {
+        html += `${specializedHtml}</div>`;
+    } else {
+        html += '<div class="acu-card-grid">';
 
-    for (const { row } of slicedRows) {
-        const realIndex = row.dataRowIdx;
-        const deleteKey = `${table.key}::${row.rowId}`;
-        const isPendingDelete = state.pendingDeletes.has(deleteKey);
-        const rowLocked = isRowLocked(table, realIndex);
-        const rawTitle = normalizeCellValue(row.cells[titleColIndex]).trim() || '未命名';
-        const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
-        const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
-        const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-        const selfContext = { tableName, dataRowIdx: realIndex };
+        const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
 
-        const bodyCols = table.visibleColIndices.filter(cIdx => {
-            if (cIdx === titleColIndex) return false;
-            const trimmed = normalizeCellValue(row.cells[cIdx]).trim();
-            return trimmed !== 'auto_merged';
-        });
-
-        const preparedBodyCells = [];
-        for (const cIdx of bodyCols) {
-            const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
-            const cellText = normalizeCellValue(row.cells[cIdx]);
-            const trimmed = cellText.trim();
-            const rendered = renderDiceCellContent({
-                rawHeaderName,
-                cell: cellText,
-                config,
-                charRefIndex,
-                selfContext,
-                allowHideLabel: true,
-                hideInvalid: true,
-            });
-            if (!rendered.shouldRender) continue;
-            const isFullWidth = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || trimmed.includes('\n');
-            preparedBodyCells.push({ cIdx, trimmed, rendered, isFullWidth });
+        if (slicedRows.length === 0) {
+            html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
         }
 
-        let bodyRowsHtml = '';
-        let gridColCount = 0;
+        for (const { row } of slicedRows) {
+            const realIndex = row.dataRowIdx;
+            const deleteKey = `${table.key}::${row.rowId}`;
+            const isPendingDelete = state.pendingDeletes.has(deleteKey);
+            const rowLocked = isRowLocked(table, realIndex);
+            const rawTitle = normalizeCellValue(row.cells[titleColIndex]).trim() || '未命名';
+            const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
+            const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
+            const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
+            const selfContext = { tableName, dataRowIdx: realIndex };
 
-        for (let i = 0; i < preparedBodyCells.length; i++) {
-            const { cIdx, rendered, isFullWidth } = preparedBodyCells[i];
+            const bodyCols = table.visibleColIndices.filter(cIdx => {
+                if (cIdx === titleColIndex) return false;
+                const trimmed = normalizeCellValue(row.cells[cIdx]).trim();
+                return trimmed !== 'auto_merged';
+            });
 
-            const cellLocked = isCellLocked(table, realIndex, cIdx);
-            const isCellChanged = Boolean(
-                config.highlightNew && (
-                    isRowNew || state.diffMap.has(`${table.key}::cell::${row.rowId}::${cIdx}`)
-                )
-            );
-            const highlightCls = isCellChanged ? 'acu-highlight-changed' : '';
-            const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
-            const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
-
-            let spanFull = false;
-            if (isGridMode) {
-                if (isFullWidth || codeIdx > 0) {
-                    spanFull = true;
-                    gridColCount = 0;
-                } else {
-                    gridColCount++;
-                    const nextItem = preparedBodyCells[i + 1];
-                    const nextIsFull = !nextItem || nextItem.isFullWidth;
-                    if (gridColCount % 2 === 1 && nextIsFull) {
-                        spanFull = true;
-                        gridColCount = 0;
-                    }
-                }
+            const preparedBodyCells = [];
+            for (const cIdx of bodyCols) {
+                const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
+                const cellText = normalizeCellValue(row.cells[cIdx]);
+                const trimmed = cellText.trim();
+                const rendered = renderDiceCellContent({
+                    rawHeaderName,
+                    cell: cellText,
+                    config,
+                    charRefIndex,
+                    selfContext,
+                    allowHideLabel: true,
+                    hideInvalid: true,
+                });
+                if (!rendered.shouldRender) continue;
+                const isFullWidth = rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || trimmed.includes('\n');
+                preparedBodyCells.push({ cIdx, trimmed, rendered, isFullWidth });
             }
 
-            const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
-            const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
-            bodyRowsHtml += `
-                <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${attrs}>
-                    <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
-                    <div class="acu-card-value ${highlightCls}">${rendered.contentHtml}</div>
+            let bodyRowsHtml = '';
+            let gridColCount = 0;
+
+            for (let i = 0; i < preparedBodyCells.length; i++) {
+                const { cIdx, rendered, isFullWidth } = preparedBodyCells[i];
+
+                const cellLocked = isCellLocked(table, realIndex, cIdx);
+                const isCellChanged = Boolean(
+                    config.highlightNew && (
+                        isRowNew || state.diffMap.has(`${table.key}::cell::${row.rowId}::${cIdx}`)
+                    )
+                );
+                const highlightCls = isCellChanged ? 'acu-highlight-changed' : '';
+                const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
+                const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
+
+                let spanFull = false;
+                if (isGridMode) {
+                    if (isFullWidth || codeIdx > 0) {
+                        spanFull = true;
+                        gridColCount = 0;
+                    } else {
+                        gridColCount++;
+                        const nextItem = preparedBodyCells[i + 1];
+                        const nextIsFull = !nextItem || nextItem.isFullWidth;
+                        if (gridColCount % 2 === 1 && nextIsFull) {
+                            spanFull = true;
+                            gridColCount = 0;
+                        }
+                    }
+                }
+
+                const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
+                const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
+                bodyRowsHtml += `
+                    <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${attrs}>
+                        <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
+                        <div class="acu-card-value ${highlightCls}">${rendered.contentHtml}</div>
+                    </div>
+                `;
+            }
+
+            html += `
+                <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                    ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                    <div class="acu-card-header">
+                        ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
+                        <span class="acu-cell acu-editable-title ${isRowNew ? 'acu-highlight-changed' : ''}"
+                              data-key="${escapeAttr(table.key)}"
+                              data-tname="${attrTableName}"
+                              data-row="${realIndex}"
+                              data-rowid="${escapeAttr(row.rowId)}"
+                              data-col="${titleColIndex}"
+                              title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(displayTitle)}</span>
+                        ${state.isMultiSelectMode ? `
+                            <input type="checkbox" class="acu-card-checkbox"
+                                   data-delete-key="${escapeAttr(deleteKey)}"
+                                   data-sheet-key="${escapeAttr(table.key)}"
+                                   data-row-id="${escapeAttr(row.rowId)}"
+                                   data-tname="${attrTableName}"
+                                   ${isPendingDelete ? 'checked' : ''} />
+                        ` : ''}
+                    </div>
+                    <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
+                        ${bodyRowsHtml || '<div class="acu-empty-hint">无其他字段</div>'}
+                    </div>
                 </div>
             `;
         }
 
-        html += `
-            <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
-                <div class="acu-card-header">
-                    ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
-                    <span class="acu-cell acu-editable-title ${isRowNew ? 'acu-highlight-changed' : ''}"
-                          data-key="${escapeAttr(table.key)}"
-                          data-tname="${attrTableName}"
-                          data-row="${realIndex}"
-                          data-rowid="${escapeAttr(row.rowId)}"
-                          data-col="${titleColIndex}"
-                          title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(displayTitle)}</span>
-                    ${state.isMultiSelectMode ? `
-                        <input type="checkbox" class="acu-card-checkbox"
-                               data-delete-key="${escapeAttr(deleteKey)}"
-                               data-sheet-key="${escapeAttr(table.key)}"
-                               data-row-id="${escapeAttr(row.rowId)}"
-                               data-tname="${attrTableName}"
-                               ${isPendingDelete ? 'checked' : ''} />
-                    ` : ''}
-                </div>
-                <div class="acu-card-body ${isGridMode ? 'view-grid' : 'view-list'}">
-                    ${bodyRowsHtml || '<div class="acu-empty-hint">无其他字段</div>'}
-                </div>
-            </div>
-        `;
+        html += '</div></div>';
     }
-
-    html += '</div></div>';
 
     if (totalPages > 1) {
         const range = buildPageRange(state.currentPage, totalPages);

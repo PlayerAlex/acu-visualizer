@@ -14,6 +14,7 @@ import {
     HIGHLIGHT_COLORS,
     ROOT_CLASS,
     SCRIPT_VERSION,
+    SPECIALIZATION_DEFS,
     TAB_DASHBOARD,
     THEMES,
 } from './constants.js';
@@ -34,6 +35,13 @@ import {
     renderDiceCellContent,
 } from './diceCompat.js';
 import { getDB, getHostDocument, getHostWindow, getJQ, showToast } from './host.js';
+import {
+    createDefaultSpecializationsClone,
+    getNormalizedSpecializations,
+    getSpecializationDef,
+    matchSpecializationByKeywords,
+    parseKeywordInput,
+} from './specialize.js';
 import {
     clearLocalFrontendCache,
     getActiveTabState,
@@ -56,12 +64,10 @@ import {
 } from './storage.js';
 import { applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
 import {
-    autoMatchOptionTable,
     clamp,
     escapeAttr,
     escapeHtml,
     getIconForTableName,
-    getOptionTableBinding,
     normalizeCellValue,
 } from './utils.js';
 
@@ -445,30 +451,30 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
     const $backdrop = $('<div class="acu-menu-backdrop"></div>');
     const $menu = $(`
         <div class="acu-cell-menu ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
-            <div class="acu-cell-menu-item ${cellLocked ? 'is-disabled' : ''}" id="act-edit">
+            <div class="acu-cell-menu-item ${cellLocked ? 'is-disabled' : ''}" id="acu-fe-act-edit">
                 <i class="fa-solid fa-pen"></i><span>${cellLocked ? '已锁定 (不可编辑)' : '编辑内容'}</span>
             </div>
-            <div class="acu-cell-menu-item ${rowLocked ? 'is-disabled' : ''}" id="act-edit-card">
+            <div class="acu-cell-menu-item ${rowLocked ? 'is-disabled' : ''}" id="acu-fe-act-edit-card">
                 <i class="fa-solid fa-edit"></i><span>${rowLocked ? '整行已锁定' : '整体编辑'}</span>
             </div>
-            <div class="acu-cell-menu-item" id="act-insert">
+            <div class="acu-cell-menu-item" id="acu-fe-act-insert">
                 <i class="fa-solid fa-plus"></i><span>新增一行</span>
             </div>
             ${supportsLockApi ? `
                 <div class="acu-cell-menu-sep"></div>
-                <div class="acu-cell-menu-item" id="act-lock-cell">
+                <div class="acu-cell-menu-item" id="acu-fe-act-lock-cell">
                     <i class="fa-solid ${cellLocked ? 'fa-unlock' : 'fa-lock'}"></i><span>${cellLocked ? '解锁此格' : '锁定此格'}</span>
                 </div>
-                <div class="acu-cell-menu-item" id="act-lock-row">
+                <div class="acu-cell-menu-item" id="acu-fe-act-lock-row">
                     <i class="fa-solid ${rowLocked ? 'fa-unlock-keyhole' : 'fa-shield-halved'}"></i><span>${rowLocked ? '解锁整行' : '锁定整行'}</span>
                 </div>
             ` : ''}
             <div class="acu-cell-menu-sep"></div>
             ${isPendingDelete
-                ? '<div class="acu-cell-menu-item" id="act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
-                : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '标记删除整行'}</span></div>`
+                ? '<div class="acu-cell-menu-item" id="acu-fe-act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
+                : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '标记删除整行'}</span></div>`
             }
-            <div class="acu-cell-menu-item is-muted" id="act-close">
+            <div class="acu-cell-menu-item is-muted" id="acu-fe-act-close">
                 <i class="fa-solid fa-times"></i><span>关闭菜单</span>
             </div>
         </div>
@@ -498,9 +504,9 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
     unbindEsc = bindEscToClose(closeAll);
 
     $backdrop.on('click', ev => { ev.stopPropagation(); closeAll(); });
-    $menu.find('#act-close').on('click', closeAll);
+    $menu.find('#acu-fe-act-close').on('click', closeAll);
 
-    $menu.find('#act-edit').on('click', () => {
+    $menu.find('#acu-fe-act-edit').on('click', () => {
         closeAll();
         if (cellLocked) {
             showToast('warning', '该单元格或其所在行/列已锁定，请先解锁');
@@ -518,7 +524,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         });
     });
 
-    $menu.find('#act-edit-card').on('click', () => {
+    $menu.find('#acu-fe-act-edit-card').on('click', () => {
         closeAll();
         if (rowLocked) {
             showToast('warning', '该行已锁定，请先解锁后再整体编辑');
@@ -531,7 +537,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         });
     });
 
-    $menu.find('#act-insert').on('click', () => {
+    $menu.find('#acu-fe-act-insert').on('click', () => {
         closeAll();
         showAddRowModal(table, {
             onSubmit: async dataObj => {
@@ -540,7 +546,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         });
     });
 
-    $menu.find('#act-lock-cell').on('click', () => {
+    $menu.find('#acu-fe-act-lock-cell').on('click', () => {
         closeAll();
         const ok = crudService.toggleCellLock(api, table.key, row.dataRowIdx, colIdx);
         if (ok) {
@@ -549,7 +555,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         }
     });
 
-    $menu.find('#act-lock-row').on('click', () => {
+    $menu.find('#acu-fe-act-lock-row').on('click', () => {
         closeAll();
         const ok = crudService.toggleRowLock(api, table.key, row.dataRowIdx);
         if (ok) {
@@ -558,7 +564,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         }
     });
 
-    $menu.find('#act-delete').on('click', () => {
+    $menu.find('#acu-fe-act-delete').on('click', () => {
         closeAll();
         if (deleteBlocked) {
             showToast('warning', '此行已被锁定或包含锁定单元格，无法删除');
@@ -567,7 +573,7 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         actions.markPendingDelete(table.key, table.name, row.rowId);
     });
 
-    $menu.find('#act-restore').on('click', () => {
+    $menu.find('#acu-fe-act-restore').on('click', () => {
         closeAll();
         actions.unmarkPendingDelete(table.key, row.rowId);
     });
@@ -801,9 +807,6 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     $('.acu-edit-overlay').remove();
 
     const safeTableNames = Array.isArray(allTableNames) ? allTableNames.filter(Boolean) : [];
-    const tablesMap = tablesByName && typeof tablesByName === 'object'
-        ? tablesByName
-        : Object.fromEntries(safeTableNames.map(name => [name, { name }]));
     const config = getConfig();
     const expandedGroups = getSettingsExpandedGroups();
     const isExpanded = id => expandedGroups.includes(id);
@@ -835,18 +838,56 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         return validSaved.concat(remainder);
     };
 
-    const buildOptionTableSelectHtml = () => {
+    const buildSpecRulesHtml = () => {
         const currCfg = getConfig();
-        const autoHit = autoMatchOptionTable(tablesMap, safeTableNames);
-        const currentVal = getOptionTableBinding(currCfg);
-        const autoLabel = autoHit ? `自动 (${autoHit.name})` : '自动 (未匹配)';
-        const hasCustomMissing = currentVal !== 'auto' && currentVal !== 'none' && !safeTableNames.includes(currentVal);
-        return `
-            <option value="auto" ${currentVal === 'auto' ? 'selected' : ''}>${escapeHtml(autoLabel)}</option>
-            <option value="none" ${currentVal === 'none' ? 'selected' : ''}>禁用</option>
-            ${hasCustomMissing ? `<option value="${escapeAttr(currentVal)}" selected>${escapeHtml(currentVal)}</option>` : ''}
-            ${safeTableNames.map(name => `<option value="${escapeAttr(name)}" ${currentVal === name ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
-        `;
+        const { rules } = getNormalizedSpecializations(currCfg);
+        return SPECIALIZATION_DEFS.map(def => {
+            const rule = rules[def.id] || { enabled: def.defaultEnabled, keywords: def.defaultKeywords };
+            const kwStr = (rule.keywords || []).join(', ');
+            return `
+                <div class="acu-spec-rule-card" data-spec-id="${escapeAttr(def.id)}">
+                    <div class="acu-spec-rule-head">
+                        <span class="acu-spec-rule-title">
+                            <i class="fa-solid ${escapeAttr(def.icon)}"></i>
+                            <span>${escapeHtml(def.name)}</span>
+                        </span>
+                        <div class="acu-setting-segmented acu-spec-rule-toggle" data-spec-id="${escapeAttr(def.id)}" role="radiogroup" aria-label="${escapeAttr(def.name)}">
+                            <button type="button" class="acu-setting-segmented-option ${rule.enabled ? 'active' : ''}" data-value="enabled" role="radio" aria-checked="${rule.enabled ? 'true' : 'false'}">启用</button>
+                            <button type="button" class="acu-setting-segmented-option ${!rule.enabled ? 'active' : ''}" data-value="disabled" role="radio" aria-checked="${!rule.enabled ? 'true' : 'false'}">禁用</button>
+                        </div>
+                    </div>
+                    <input type="text" class="acu-spec-kw-input" data-spec-id="${escapeAttr(def.id)}" placeholder="关键词（逗号分隔，自动匹配表名）" value="${escapeAttr(kwStr)}" />
+                </div>
+            `;
+        }).join('');
+    };
+
+    const buildSpecOverridesHtml = () => {
+        const currCfg = getConfig();
+        const { tableOverrides } = getNormalizedSpecializations(currCfg);
+        if (safeTableNames.length === 0) {
+            return '<div class="acu-empty-hint">当前聊天暂无数据表</div>';
+        }
+        return safeTableNames.map(tName => {
+            const matchedId = matchSpecializationByKeywords(tName, currCfg);
+            const matchedDef = matchedId !== 'default' ? getSpecializationDef(matchedId) : null;
+            const autoLabel = matchedDef ? `自动 (${matchedDef.name})` : '自动 (默认卡片)';
+            const overrideVal = Object.prototype.hasOwnProperty.call(tableOverrides, tName) ? tableOverrides[tName] : 'auto';
+            const iconClass = getIconForTableName(tName);
+            return `
+                <div class="acu-spec-override-row">
+                    <span class="acu-spec-override-name" title="${escapeAttr(tName)}">
+                        <i class="fa-solid ${escapeAttr(iconClass)}"></i>
+                        <span>${escapeHtml(tName)}</span>
+                    </span>
+                    <select class="acu-setting-select acu-spec-table-select" data-table="${escapeAttr(tName)}">
+                        <option value="auto" ${overrideVal === 'auto' ? 'selected' : ''}>${escapeHtml(autoLabel)}</option>
+                        <option value="default" ${overrideVal === 'default' ? 'selected' : ''}>默认卡片</option>
+                        ${SPECIALIZATION_DEFS.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.name)}</option>`).join('')}
+                    </select>
+                </div>
+            `;
+        }).join('');
     };
 
     // 表格管理：统一管理仪表盘与全部数据表（显隐、正/倒序、单列/双列视图及上下排序）
@@ -958,9 +999,16 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     <span class="acu-setting-label">数据库面板主题</span>
                                 </div>
                                 <select id="cfg-db-theme" class="acu-setting-select">
-                                    <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>保持原生</option>
+                                    <option value="sync" ${config.dbTheme === 'sync' ? 'selected' : ''}>跟随前端</option>
+                                    <option value="default" ${config.dbTheme === 'default' ? 'selected' : ''}>不覆写</option>
                                     ${THEMES.map(t => `<option value="${t.id}" ${t.id === config.dbTheme ? 'selected' : ''}>${escapeHtml(t.name)}</option>`).join('')}
                                 </select>
+                            </div>
+                            <div class="acu-setting-row acu-setting-dependent-row" id="row-sync-db-popup" ${config.dbTheme === 'default' ? 'hidden' : ''}>
+                                <div class="acu-setting-info">
+                                    <span class="acu-setting-label">同步数据库弹窗</span>
+                                </div>
+                                ${renderSegmented('cfg-sync-db-popup', '同步数据库弹窗', enableDisableOpts, config.syncDbPopup !== false ? 'enabled' : 'disabled')}
                             </div>
                             <div class="acu-setting-row">
                                 <div class="acu-setting-info">
@@ -1133,6 +1181,12 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                 </button>
                             </div>
                             <div class="acu-setting-row">
+                                <div class="acu-setting-info"><span class="acu-setting-label">表格特化</span></div>
+                                <button type="button" id="cfg-open-specialize-manager" class="acu-setting-action-btn">
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i> 管理
+                                </button>
+                            </div>
+                            <div class="acu-setting-row">
                                 <div class="acu-setting-info"><span class="acu-setting-label">导航管理</span></div>
                                 <button type="button" id="cfg-open-nav-manager" class="acu-setting-action-btn">
                                     <i class="fa-solid fa-cog"></i> 管理
@@ -1208,16 +1262,43 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                         <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
                     </div>
                     <div class="acu-settings-manager-body">
-                        <div class="acu-setting-row">
-                            <div class="acu-setting-info">
-                                <span class="acu-setting-label">选项表特化</span>
-                            </div>
-                            <select id="cfg-option-table" class="acu-setting-select">
-                                ${buildOptionTableSelectHtml()}
-                            </select>
-                        </div>
                         <div class="acu-table-manager-list acu-manager-list-tall" id="acu-table-manager-list">
                             ${buildTableManagerHtml()}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 二级弹窗：表格特化 -->
+            <div class="acu-settings-manager-overlay" id="acu-specialize-modal" role="dialog" aria-modal="true" hidden>
+                <div class="acu-settings-manager-backdrop" data-manager-close="true"></div>
+                <div class="acu-settings-manager-dialog ${themeCls}">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-settings-title-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+                            <span>表格特化</span>
+                        </div>
+                        <button type="button" class="acu-close-btn acu-manager-close-btn" data-manager-close="true" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="acu-settings-manager-body">
+                        <div class="acu-settings-subhead acu-settings-subhead-first">
+                            <i class="fa-solid fa-tags"></i>
+                            <span>内置关键词特化</span>
+                        </div>
+                        <div class="acu-spec-rule-list" id="acu-spec-rules-list">
+                            ${buildSpecRulesHtml()}
+                        </div>
+                        <div class="acu-settings-subhead">
+                            <i class="fa-solid fa-table-list"></i>
+                            <span>按表指定特化 (${safeTableNames.length})</span>
+                        </div>
+                        <div class="acu-spec-override-list" id="acu-spec-overrides-list">
+                            ${buildSpecOverridesHtml()}
+                        </div>
+                        <div class="acu-settings-actions-row">
+                            <button type="button" class="acu-btn-block" id="btn-reset-specializations">
+                                <i class="fa-solid fa-rotate-left"></i> 恢复默认特化
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -1300,6 +1381,12 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     const refreshActionManagerList = () => {
         $dialog.find('#acu-action-manager-list').html(buildActionManagerHtml());
     };
+    const refreshSpecializeRulesList = () => {
+        $dialog.find('#acu-spec-rules-list').html(buildSpecRulesHtml());
+    };
+    const refreshSpecializeOverridesList = () => {
+        $dialog.find('#acu-spec-overrides-list').html(buildSpecOverridesHtml());
+    };
 
     // 分组展开/折叠并持久化
     $dialog.find('.acu-settings-group-title').on('click', function () {
@@ -1329,7 +1416,12 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         updateCfg({ theme: newTheme });
     });
     $dialog.find('#cfg-db-theme').on('change', function () {
-        updateCfg({ dbTheme: String($(this).val() || 'default') });
+        const nextDbTheme = String($(this).val() || 'sync');
+        $dialog.find('#row-sync-db-popup').prop('hidden', nextDbTheme === 'default');
+        updateCfg({ dbTheme: nextDbTheme });
+    });
+    bindSegmented('cfg-sync-db-popup', val => {
+        updateCfg({ syncDbPopup: val === 'enabled' });
     });
     $dialog.find('#cfg-font-family').on('change', function () {
         updateCfg({ fontFamily: String($(this).val() || 'default') });
@@ -1406,6 +1498,10 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         $dialog.find('.acu-settings-manager-overlay').prop('hidden', true);
         if (id === 'acu-table-manager-modal') refreshTableManagerList();
         if (id === 'acu-nav-manager-modal') refreshActionManagerList();
+        if (id === 'acu-specialize-modal') {
+            refreshSpecializeRulesList();
+            refreshSpecializeOverridesList();
+        }
         $dialog.find(`#${id}`).prop('hidden', false);
     };
     const closeSubModals = () => {
@@ -1417,6 +1513,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         return false;
     };
     $dialog.find('#cfg-open-table-manager').on('click', () => openSubModal('acu-table-manager-modal'));
+    $dialog.find('#cfg-open-specialize-manager').on('click', () => openSubModal('acu-specialize-modal'));
     $dialog.find('#cfg-open-nav-manager').on('click', () => openSubModal('acu-nav-manager-modal'));
     $dialog.find('#cfg-clear-local-cache').on('click', () => openSubModal('acu-clear-cache-modal'));
     $dialog.on('click', '[data-manager-close="true"]', e => {
@@ -1424,11 +1521,47 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         closeSubModals();
     });
 
-    // 表格管理（仪表盘与全部数据表：选项表特化、显隐、正/倒序、单列/双列及上下排序）
-    $dialog.find('#cfg-option-table').on('change', function () {
+    // 表格特化（独立管理：内置关键词规则 + 按表指定特化）
+    $dialog.find('#acu-spec-rules-list')
+        .on('click', '.acu-spec-rule-toggle .acu-setting-segmented-option', function () {
+            const $opt = $(this);
+            const $toggle = $opt.closest('.acu-spec-rule-toggle');
+            const specId = String($toggle.attr('data-spec-id') || '');
+            if (!specId) return;
+            const enabled = $opt.attr('data-value') === 'enabled';
+            $opt.siblings().removeClass('active').attr('aria-checked', 'false');
+            $opt.addClass('active').attr('aria-checked', 'true');
+            const specs = getNormalizedSpecializations(getConfig());
+            if (specs.rules[specId]) specs.rules[specId].enabled = enabled;
+            updateCfg({ specializations: specs, optionTable: 'auto' }, true);
+            refreshSpecializeOverridesList();
+        })
+        .on('change', '.acu-spec-kw-input', function () {
+            const specId = String($(this).attr('data-spec-id') || '');
+            if (!specId) return;
+            const keywords = parseKeywordInput($(this).val());
+            const specs = getNormalizedSpecializations(getConfig());
+            if (specs.rules[specId]) specs.rules[specId].keywords = keywords;
+            updateCfg({ specializations: specs, optionTable: 'auto' }, true);
+            refreshSpecializeOverridesList();
+        });
+    $dialog.find('#acu-spec-overrides-list').on('change', '.acu-spec-table-select', function () {
+        const tName = String($(this).attr('data-table') || '');
         const val = String($(this).val() || 'auto');
-        updateCfg({ optionTable: val }, true);
+        if (!tName) return;
+        const specs = getNormalizedSpecializations(getConfig());
+        if (val === 'auto') delete specs.tableOverrides[tName];
+        else specs.tableOverrides[tName] = val;
+        updateCfg({ specializations: specs, optionTable: 'auto' }, true);
     });
+    $dialog.find('#btn-reset-specializations').on('click', () => {
+        updateCfg({ specializations: createDefaultSpecializationsClone(), optionTable: 'auto' }, true);
+        refreshSpecializeRulesList();
+        refreshSpecializeOverridesList();
+        showToast('info', '已恢复默认表格特化规则');
+    });
+
+    // 表格管理（仪表盘与全部数据表：显隐、正/倒序、单列/双列及上下排序）
     $dialog.find('#acu-table-manager-list')
         .on('click', '.acu-table-toggle-vis', function () {
             const navKey = $(this).attr('data-nav-key');

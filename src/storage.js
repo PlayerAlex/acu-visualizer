@@ -113,6 +113,14 @@ export function getConfig() {
             }
             delete merged.specialTables;
         }
+        if (savedVer < 6) {
+            if (!saved.dbTheme || saved.dbTheme === 'default') {
+                merged.dbTheme = 'sync';
+            }
+            if (typeof saved.syncDbPopup !== 'boolean') {
+                merged.syncDbPopup = true;
+            }
+        }
         writeJson(STORAGE_KEYS.UI_CONFIG, merged);
     }
 
@@ -125,8 +133,11 @@ export function getConfig() {
     if (!merged.theme || !THEME_VARS[merged.theme]) {
         merged.theme = DEFAULT_CONFIG.theme;
     }
-    if (merged.dbTheme && merged.dbTheme !== 'default' && !THEME_VARS[merged.dbTheme]) {
-        merged.dbTheme = 'default';
+    if (merged.dbTheme && merged.dbTheme !== 'default' && merged.dbTheme !== 'sync' && !THEME_VARS[merged.dbTheme]) {
+        merged.dbTheme = 'sync';
+    }
+    if (typeof merged.syncDbPopup !== 'boolean') {
+        merged.syncDbPopup = true;
     }
     return merged;
 }
@@ -245,6 +256,14 @@ export function getDashEmbCollapsed() {
 
 export function saveDashEmbCollapsed(collapsed) {
     writeRaw(STORAGE_KEYS.DASH_EMB_COLLAPSE, collapsed ? 'true' : 'false');
+}
+
+export function getDbBubbleSynced() {
+    return readRaw(STORAGE_KEYS.DB_BUBBLE_SYNCED) === 'true';
+}
+
+export function setDbBubbleSynced(synced) {
+    writeRaw(STORAGE_KEYS.DB_BUBBLE_SYNCED, synced ? 'true' : 'false');
 }
 
 /**

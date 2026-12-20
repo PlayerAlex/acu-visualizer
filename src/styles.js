@@ -7,7 +7,8 @@
  */
 
 import { FONTS, ROOT_CLASS, SCRIPT_ID, THEMES, THEME_VARS } from './constants.js';
-import { getHostDocument, getJQ } from './host.js';
+import { getDB, getHostDocument, getHostWindow, getJQ } from './host.js';
+import { getDbBubbleSynced, setDbBubbleSynced } from './storage.js';
 import { resolveColor, resolveTitleColor } from './utils.js';
 
 export const STYLE_IDS = {
@@ -111,12 +112,202 @@ function buildThemeVariablesCss() {
 }
 
 /**
- * 构建 龙血玄黄·数据库 2.2+ (#acu-app-v2) + 旧版 (.auto-card-updater-popup) 的双轨主题覆写 CSS
+ * 解析当前实际生效的数据库面板/弹窗主题 ID：
+ * - 'default'（不覆写）→ null
+ * - 'sync'（跟随前端）→ 使用 config.theme
+ * - 具体主题 ID → 若存在于 THEME_VARS 中则采用
+ */
+export function resolveEffectiveDbThemeId(config) {
+    if (!config || !config.dbTheme || config.dbTheme === 'default') return null;
+    if (config.dbTheme === 'sync') {
+        return THEME_VARS[config.theme] ? config.theme : 'dark';
+    }
+    return THEME_VARS[config.dbTheme] ? config.dbTheme : null;
+}
+
+const CONCRETE_COLOR_RE = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.\s,%/-]+\)|hsla?\(\s*[\d.\s,%a-z/-]+\)|[a-z]{3,24})$/i;
+
+function isConcreteBubbleColor(val) {
+    if (typeof val !== 'string') return false;
+    const s = val.trim();
+    if (!s || /var\(|color-mix\(|url\(|;/i.test(s)) return false;
+    return CONCRETE_COLOR_RE.test(s);
+}
+
+function pickConcreteColor(val, fallback) {
+    return isConcreteBubbleColor(val) ? val.trim() : fallback;
+}
+
+function toOpaqueBubbleColor(val, fallback) {
+    const s = pickConcreteColor(val, fallback);
+    const m = s.match(/^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/i);
+    if (m) {
+        return `rgb(${Math.round(Number(m[1]))}, ${Math.round(Number(m[2]))}, ${Math.round(Number(m[3]))})`;
+    }
+    return s;
+}
+
+function probeNativeSmartThemeColors() {
+    const fallback = {
+        bg0: '#1f2228',
+        bg1: '#272b33',
+        bg2: '#313640',
+        border: '#444852',
+        text: '#dddddd',
+        muted: '#aaaaaa',
+        accent: '#88aadd',
+    };
+    const doc = getHostDocument();
+    const win = getHostWindow();
+    if (!doc || !doc.body || !win || typeof win.getComputedStyle !== 'function') {
+        return fallback;
+    }
+
+    const probe = doc.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;width:0;height:0;top:-9999px;';
+    try {
+        doc.body.appendChild(probe);
+        const readProp = (cssExpr, prop, fb, opaque = false) => {
+            probe.style[prop] = '';
+            probe.style[prop] = cssExpr;
+            const computed = win.getComputedStyle(probe)[prop];
+            return opaque ? toOpaqueBubbleColor(computed, fb) : pickConcreteColor(computed, fb);
+        };
+        return {
+            bg0: readProp('var(--SmartThemeBlurTintColor, #1f2228)', 'backgroundColor', fallback.bg0, true),
+            bg1: readProp('var(--SmartThemeChatTintColor, #272b33)', 'backgroundColor', fallback.bg1, true),
+            bg2: readProp('var(--SmartThemeBotMesBlurTintColor, #313640)', 'backgroundColor', fallback.bg2, true),
+            border: readProp('var(--SmartThemeBorderColor, #444852)', 'borderTopColor', fallback.border, false),
+            text: readProp('var(--SmartThemeBodyColor, #dddddd)', 'color', fallback.text, false),
+            muted: readProp('var(--SmartThemeEmColor, var(--SmartThemeQuoteColor, #aaaaaa))', 'color', fallback.muted, false),
+            accent: readProp('var(--SmartThemeQuoteColor, var(--SmartThemeBodyColor, #88aadd))', 'color', fallback.accent, false),
+        };
+    } catch {
+        return fallback;
+    } finally {
+        try { probe.remove(); } catch { /* ignore */ }
+    }
+}
+
+function sanitizeBubbleFontFamily(rawFontVal) {
+    const cleaned = String(rawFontVal || '')
+        .split(',')
+        .map(part => part.replace(/[^A-Za-z0-9\s'"._-]/g, '').trim())
+        .filter(part => part && part !== "''" && part !== '""')
+        .join(', ');
+    return cleaned || "'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif";
+}
+
+/**
+ * 构建 龙血玄黄·数据库 2.2+ noticeBubble 浮动弹窗的外观配置（全量具体色值，绝不含 var()）
+ */
+export function buildNoticeBubbleAppearance(config) {
+    const effectiveId = resolveEffectiveDbThemeId(config);
+    if (!effectiveId || config.syncDbPopup === false) return null;
+
+    const t = THEME_VARS[effectiveId] || THEME_VARS.dark;
+    const isDark = t.colorScheme === 'dark';
+    const fontObj = FONTS.find(f => f.id === config.fontFamily) || FONTS[0];
+    const fontFamily = sanitizeBubbleFontFamily(fontObj.val);
+
+    let bg;
+    let jokeBg;
+    let text;
+    let muted;
+    let border;
+    let accent;
+
+    if (t.isNative) {
+        const native = probeNativeSmartThemeColors();
+        bg = native.bg1;
+        jokeBg = native.bg2;
+        text = native.text;
+        muted = native.muted;
+        border = native.border;
+        accent = native.accent;
+    } else {
+        bg = toOpaqueBubbleColor(t.v2Bg1 || t.cardBg || t.bgPanel, isDark ? '#252525' : '#fbfaf6');
+        jokeBg = toOpaqueBubbleColor(t.v2Bg2 || t.bgNav || t.tableHead, isDark ? '#2d3035' : '#f3ead2');
+        text = pickConcreteColor(t.textMain, isDark ? '#eeeeee' : '#222222');
+        muted = pickConcreteColor(t.v2Text2 || t.textSub, isDark ? '#aaaaaa' : '#666666');
+        border = pickConcreteColor(t.v2Border2 || t.border, isDark ? '#444444' : '#cccccc');
+        accent = pickConcreteColor(t.v2Accent || t.accent || t.uiColor, isDark ? '#9b8cd9' : '#3b82f6');
+    }
+
+    const success = pickConcreteColor(t.successText, isDark ? '#4cd964' : '#2f855a');
+    const warning = pickConcreteColor(t.warningText, isDark ? '#ffa726' : '#b7791f');
+    const danger = pickConcreteColor(t.errorText, isDark ? '#ff6b6b' : '#c53030');
+
+    return {
+        colors: {
+            background: bg,
+            text,
+            muted,
+            border,
+            info: accent,
+            success,
+            warning,
+            error: danger,
+            joke: accent,
+            jokeBackground: jokeBg,
+            jokeHeading: accent,
+            danger,
+            dangerText: danger,
+        },
+        fontFamily,
+    };
+}
+
+/**
+ * 夺舍/同步 龙血玄黄·数据库 2.2+ 的浮动通知弹窗（AutoCardUpdaterAPI.noticeBubble）
+ * - 开启覆写且启用 syncDbPopup 时：实时推送对应主题配色与字体
+ * - 切回「不覆写」或禁用同步弹窗时：若曾由本前端接管则无损 resetAppearance 恢复原生
+ */
+export function syncDatabaseNoticeBubble(config) {
+    const api = getDB();
+    const bubble = api && api.noticeBubble;
+    if (!bubble || typeof bubble.updateAppearance !== 'function') return false;
+
+    const appearance = buildNoticeBubbleAppearance(config);
+    if (!appearance) {
+        if (getDbBubbleSynced() && typeof bubble.resetAppearance === 'function') {
+            try {
+                bubble.resetAppearance(['colors', 'fontFamily']);
+            } catch {
+                try {
+                    bubble.resetAppearance();
+                } catch {
+                    // ignore
+                }
+            }
+            setDbBubbleSynced(false);
+        }
+        return false;
+    }
+
+    try {
+        bubble.updateAppearance(appearance);
+        setDbBubbleSynced(true);
+        return true;
+    } catch {
+        try {
+            bubble.updateAppearance({ colors: appearance.colors });
+            setDbBubbleSynced(true);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+}
+
+/**
+ * 构建 龙血玄黄·数据库 2.2+ (#acu-app-v2 主界面/编辑器/AcuDialogHost 弹窗) + 旧版 (.auto-card-updater-popup) 的双轨主题覆写 CSS
  */
 export function buildDatabaseThemeCss(config) {
-    if (!config || !config.dbTheme || config.dbTheme === 'default') return '';
-    const t = THEME_VARS[config.dbTheme] || THEME_VARS.dark;
-    const h = resolveColor(config.highlightColor, 'orange');
+    const effectiveId = resolveEffectiveDbThemeId(config);
+    if (!effectiveId) return '';
+    const t = THEME_VARS[effectiveId] || THEME_VARS.dark;
+    const h = resolveColor(config.highlightColor === 'theme' ? 'cyan' : (config.highlightColor || 'cyan'), 'cyan');
     const fontVal = (FONTS.find(f => f.id === config.fontFamily) || FONTS[0]).val;
     const isDark = t.colorScheme === 'dark';
 
@@ -127,34 +318,47 @@ export function buildDatabaseThemeCss(config) {
     const v2Accent = t.v2Accent || t.accent || t.uiColor || h.main;
     const v2Accent2 = t.v2Accent2 || v2Accent;
     const v2OnAccent = t.v2OnAccent || t.btnActiveText || '#ffffff';
-    const v2Hover = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(17, 17, 15, 0.07)';
+    const v2AccentGlow = t.v2AccentGlow || t.hlDiffBg || h.bg;
+    const v2Hover = t.v2HoverOverlay || (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(17, 17, 15, 0.07)');
+    const v2Border = t.v2Border || t.border;
+    const v2Border2 = t.v2Border2 || t.border;
+    const v2Text2 = t.v2Text2 || t.textSub;
+    const v2Text3 = t.v2Text3 || t.textSub;
     const v2Success = t.successText || (isDark ? '#4cd964' : '#2f855a');
     const v2Warning = t.warningText || (isDark ? '#ffa726' : '#b7791f');
     const v2Danger = t.errorText || (isDark ? '#ff6b6b' : '#c53030');
+    const isSoftRadius = effectiveId === 'milk-dragon' || effectiveId === 'creamy-minimal' || effectiveId === 'jirai-kei';
+    const radiusLg = isSoftRadius ? '16px' : '10px';
+    const radiusMd = isSoftRadius ? '12px' : '8px';
+    const radiusSm = isSoftRadius ? '10px' : '6px';
 
     return `
-        /* 龙血玄黄·数据库 2.2+ Vue V2 UI (#acu-app-v2) 标准 Token 覆写 */
-        #acu-app-v2 {
-            color-scheme: ${t.colorScheme || 'dark'};
+        /* 龙血玄黄·数据库 2.2+ Vue V2 UI (#acu-app-v2 主壳层 / 表格编辑器 / AcuDialogHost 弹窗) 全 23 项 Token 夺舍覆写 */
+        html body #acu-app-v2 {
+            color-scheme: ${t.colorScheme || 'dark'} !important;
             --acu-bg-0: ${v2Bg0} !important;
             --acu-bg-1: ${v2Bg1} !important;
             --acu-bg-2: ${v2Bg2} !important;
             --acu-sidebar-bg: ${v2Sidebar} !important;
             --acu-hover-overlay: ${v2Hover} !important;
-            --acu-border: ${t.border} !important;
-            --acu-border-2: ${t.border} !important;
+            --acu-border: ${v2Border} !important;
+            --acu-border-2: ${v2Border2} !important;
             --acu-text-1: ${t.textMain} !important;
-            --acu-text-2: ${t.textSub} !important;
-            --acu-text-3: ${t.textSub} !important;
+            --acu-text-2: ${v2Text2} !important;
+            --acu-text-3: ${v2Text3} !important;
             --acu-accent: ${v2Accent} !important;
             --acu-accent-2: ${v2Accent2} !important;
             --acu-on-accent: ${v2OnAccent} !important;
-            --acu-accent-glow: ${h.bg} !important;
+            --acu-accent-glow: ${v2AccentGlow} !important;
             --acu-success: ${v2Success} !important;
             --acu-warning: ${v2Warning} !important;
             --acu-danger: ${v2Danger} !important;
             --acu-font-ui: ${fontVal} !important;
-            --acu-shadow: ${t.shadow} !important;
+            --acu-font-mono: Consolas, Menlo, Monaco, "Courier New", monospace !important;
+            --acu-radius-lg: ${radiusLg} !important;
+            --acu-radius-md: ${radiusMd} !important;
+            --acu-radius-sm: ${radiusSm} !important;
+            --acu-shadow: 0 14px 36px ${t.shadow} !important;
         }
 
         /* 兼容旧版数据库弹窗 (.auto-card-updater-popup / .acu-window) */
@@ -182,11 +386,11 @@ export function buildDatabaseThemeCss(config) {
             --acu-bg-0: ${v2Bg0} !important;
             --acu-bg-1: ${v2Bg1} !important;
             --acu-bg-2: ${v2Bg2} !important;
-            --acu-border: ${t.border} !important;
-            --acu-border-2: ${t.border} !important;
+            --acu-border: ${v2Border} !important;
+            --acu-border-2: ${v2Border2} !important;
             --acu-text-1: ${t.textMain} !important;
-            --acu-text-2: ${t.textSub} !important;
-            --acu-text-3: ${t.textSub} !important;
+            --acu-text-2: ${v2Text2} !important;
+            --acu-text-3: ${v2Text3} !important;
             --acu-accent: ${v2Accent} !important;
             font-family: ${fontVal} !important;
         }
@@ -220,6 +424,7 @@ export function injectDatabaseStyles(config) {
     const existing = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
     const css = buildDatabaseThemeCss(config);
     const v2Root = doc.getElementById('acu-app-v2');
+    const effectiveId = resolveEffectiveDbThemeId(config);
 
     if (css) {
         let styleEl = existing;
@@ -227,9 +432,12 @@ export function injectDatabaseStyles(config) {
             styleEl = doc.createElement('style');
             styleEl.id = STYLE_IDS.DB_BEAUTIFY;
             doc.head.appendChild(styleEl);
+        } else if (doc.head.lastElementChild !== styleEl) {
+            // 始终置于 head 末尾，压过数据库懒加载后追加的 <style id="acu-v2-theme">
+            doc.head.appendChild(styleEl);
         }
         styleEl.textContent = css;
-        const themeObj = THEME_VARS[config.dbTheme];
+        const themeObj = effectiveId ? THEME_VARS[effectiveId] : null;
         if (v2Root && themeObj?.colorScheme) {
             v2Root.style.colorScheme = themeObj.colorScheme;
         }
@@ -237,6 +445,8 @@ export function injectDatabaseStyles(config) {
         if (existing) existing.remove();
         if (v2Root) v2Root.style.removeProperty('color-scheme');
     }
+
+    syncDatabaseNoticeBubble(config);
 }
 
 function ensureWebFontLoaded(fontObj) {
@@ -1421,6 +1631,22 @@ export function buildMainStylesText() {
             font-size: 0.95em !important;
             flex-shrink: 0;
         }
+        ${R} .acu-num-compound {
+            display: inline-flex !important;
+            flex-wrap: wrap !important;
+            align-items: center !important;
+            gap: 5px !important;
+            vertical-align: middle;
+        }
+        ${R} .acu-num-range {
+            font-size: 0.82em;
+            color: var(--acu-text-sub);
+            font-family: Consolas, Monaco, 'Courier New', monospace;
+        }
+        ${R} .acu-num-desc {
+            color: var(--acu-text-main);
+            font-size: 0.95em;
+        }
 
         /* 统一复选框 */
         ${R} .acu-card-checkbox {
@@ -1945,16 +2171,16 @@ export function buildMainStylesText() {
             display: flex;
             gap: 10px;
             align-items: center;
-            color: var(--acu-text-main);
+            color: var(--acu-menu-text, var(--acu-text-main)) !important;
             font-weight: 500;
             transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
         }
-        .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; opacity: 0.85; }
+        .acu-cell-menu${R} .acu-cell-menu-item i { width: 16px; text-align: center; opacity: 0.85; color: inherit !important; }
         .acu-cell-menu${R} .acu-cell-menu-item:hover { background-color: var(--acu-table-hover); }
         .acu-cell-menu${R} .acu-cell-menu-item.is-disabled { opacity: 0.45; cursor: not-allowed; }
-        .acu-cell-menu${R} .acu-cell-menu-item.is-danger { color: var(--acu-error-text, #ff6b6b); }
+        .acu-cell-menu${R} .acu-cell-menu-item.is-danger { color: var(--acu-error-text, #ff6b6b) !important; }
         .acu-cell-menu${R} .acu-cell-menu-item.is-danger:hover { background-color: var(--acu-error-bg, rgba(231, 76, 60, 0.14)); }
-        .acu-cell-menu${R} .acu-cell-menu-item.is-muted { color: var(--acu-text-sub); }
+        .acu-cell-menu${R} .acu-cell-menu-item.is-muted { color: var(--acu-text-sub) !important; }
         .acu-cell-menu${R} .acu-cell-menu-sep { height: 1px; background: var(--acu-border); margin: 4px 0; opacity: 0.6; }
 
         /* ========== 遮罩、编辑弹窗、卡片预览与骰子风格设置面板 ========== */
@@ -2377,6 +2603,356 @@ export function buildMainStylesText() {
             text-align: center;
             color: var(--acu-text-sub);
             font-size: 12.5px;
+        }
+
+        /* ========== 独立表格特化视图（时间线 / 清单 / 人物档案 / 物品图鉴） ========== */
+        .acu-wrapper${R} .acu-spec-badge-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 1px 6px;
+            border-radius: 999px;
+            background: var(--acu-badge-bg);
+            border: 1px solid var(--acu-border);
+            color: var(--acu-accent);
+            font-size: 10.5px;
+            font-weight: 600;
+            line-height: 1.3;
+        }
+        .acu-wrapper${R} .acu-spec-title-left {
+            text-align: left !important;
+            justify-content: flex-start !important;
+        }
+        .acu-wrapper${R} .acu-spec-subbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 10px 4px;
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 55%, transparent);
+            background: var(--acu-card-bg);
+        }
+        .acu-wrapper${R} .acu-spec-pill,
+        .acu-wrapper${R} .acu-spec-pill-accent,
+        .acu-wrapper${R} .acu-spec-pill-done {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 500;
+            line-height: 1.35;
+            cursor: pointer;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            border: 1px solid var(--acu-border);
+            background: var(--acu-badge-bg);
+            color: var(--acu-text-main);
+        }
+        .acu-wrapper${R} .acu-spec-pill-accent {
+            border-color: color-mix(in srgb, var(--acu-accent) 48%, var(--acu-border));
+            background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-badge-bg));
+            color: var(--acu-accent);
+            font-weight: 600;
+        }
+        .acu-wrapper${R} .acu-spec-pill-done {
+            border-color: color-mix(in srgb, var(--acu-success-text, #4cd964) 48%, var(--acu-border));
+            background: var(--acu-success-bg, rgba(76, 217, 100, 0.16));
+            color: var(--acu-success-text, #4cd964);
+            font-weight: 600;
+        }
+        .acu-wrapper${R} .acu-spec-pill:hover,
+        .acu-wrapper${R} .acu-spec-pill-accent:hover,
+        .acu-wrapper${R} .acu-spec-pill-done:hover {
+            border-color: var(--acu-accent);
+        }
+
+        /* 1. 纪要时间线 */
+        .acu-wrapper${R} .acu-spec-timeline-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+            padding: 2px 0;
+        }
+        .acu-wrapper${R} .acu-spec-tl-item {
+            display: flex;
+            align-items: stretch;
+            gap: 10px;
+            width: 100%;
+        }
+        .acu-wrapper${R} .acu-spec-tl-rail {
+            position: relative;
+            flex: 0 0 18px;
+            display: flex;
+            justify-content: center;
+            padding-top: 14px;
+        }
+        .acu-wrapper${R} .acu-spec-tl-rail::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            bottom: -10px;
+            left: 50%;
+            width: 2px;
+            transform: translateX(-50%);
+            background: var(--acu-border);
+        }
+        .acu-wrapper${R} .acu-spec-tl-item:last-child .acu-spec-tl-rail::before {
+            bottom: 14px;
+        }
+        .acu-wrapper${R} .acu-spec-tl-dot {
+            position: relative;
+            z-index: 1;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--acu-accent);
+            border: 2px solid var(--acu-bg-panel);
+            box-shadow: 0 0 0 2px var(--acu-border);
+        }
+        .acu-wrapper${R} .acu-spec-tl-dot.is-new {
+            background: var(--acu-highlight);
+            box-shadow: 0 0 0 3px var(--acu-highlight-bg);
+        }
+        .acu-wrapper${R} .acu-spec-tl-card {
+            flex: 1 1 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            padding: 10px 12px !important;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .acu-wrapper${R} .acu-spec-tl-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .acu-wrapper${R} .acu-spec-meta-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 5px;
+            min-width: 0;
+        }
+        .acu-wrapper${R} .acu-spec-tl-headline {
+            font-size: calc(var(--acu-font-size, 13px) + 0.5px);
+            font-weight: 700;
+            color: var(--acu-title-color, var(--acu-text-main));
+            cursor: pointer;
+            line-height: 1.4;
+            word-break: break-word;
+        }
+        .acu-wrapper${R} .acu-spec-tl-body {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .acu-wrapper${R} .acu-spec-tl-body-block {
+            font-size: var(--acu-font-size, 13px);
+            line-height: 1.55;
+            color: var(--acu-text-main);
+            cursor: pointer;
+            padding: 2px 4px;
+            border-radius: 5px;
+            word-break: break-word;
+            white-space: pre-wrap;
+        }
+        .acu-wrapper${R} .acu-spec-tl-body-block:hover {
+            background: var(--acu-table-hover);
+        }
+        .acu-wrapper${R} .acu-spec-inline-label {
+            color: var(--acu-text-sub);
+            font-weight: 600;
+            font-size: 12px;
+        }
+        .acu-wrapper${R} .acu-spec-tl-quote {
+            display: flex;
+            align-items: flex-start;
+            gap: 7px;
+            padding: 6px 9px;
+            border-left: 3px solid var(--acu-accent);
+            border-radius: 0 6px 6px 0;
+            background: var(--acu-opt-bg, var(--acu-badge-bg));
+            color: var(--acu-text-sub);
+            font-size: 12px;
+            line-height: 1.5;
+            cursor: pointer;
+            word-break: break-word;
+        }
+        .acu-wrapper${R} .acu-spec-tl-quote i {
+            color: var(--acu-accent);
+            opacity: 0.75;
+            margin-top: 2px;
+            flex-shrink: 0;
+        }
+
+        /* 2. 任务备忘清单 */
+        .acu-wrapper${R} .acu-spec-task-card.is-done {
+            opacity: 0.78;
+        }
+        .acu-wrapper${R} .acu-spec-task-header {
+            justify-content: flex-start !important;
+            gap: 7px !important;
+        }
+        .acu-wrapper${R} .acu-spec-task-icon {
+            color: var(--acu-accent);
+            font-size: 13px;
+            flex-shrink: 0;
+        }
+        .acu-wrapper${R} .acu-spec-task-icon.is-done {
+            color: var(--acu-success-text, #4cd964);
+        }
+
+        /* 3. 人物档案卡 */
+        .acu-wrapper${R} .acu-spec-char-header {
+            justify-content: flex-start !important;
+            gap: 8px !important;
+        }
+        .acu-wrapper${R} .acu-spec-avatar {
+            flex: 0 0 24px;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: 700;
+            background: var(--acu-btn-active-bg);
+            color: var(--acu-btn-active-text);
+            user-select: none;
+        }
+        .acu-wrapper${R} .acu-spec-char-intro {
+            padding: 6px 10px;
+            font-size: 12px;
+            line-height: 1.45;
+            color: var(--acu-text-sub);
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 50%, transparent);
+            background: var(--acu-opt-bg, transparent);
+            cursor: pointer;
+            word-break: break-word;
+        }
+        .acu-wrapper${R} .acu-spec-char-intro:hover {
+            background: var(--acu-table-hover);
+        }
+
+        /* 4. 物品图鉴格 */
+        .acu-wrapper${R} .acu-spec-catalog-header {
+            justify-content: flex-start !important;
+            gap: 7px !important;
+        }
+        .acu-wrapper${R} .acu-spec-catalog-icon {
+            flex: 0 0 22px;
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11.5px;
+            background: var(--acu-badge-bg);
+            border: 1px solid var(--acu-border);
+            color: var(--acu-accent);
+        }
+
+        /* 表格特化独立管理弹窗 */
+        .acu-edit-overlay${R} .acu-spec-rule-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .acu-edit-overlay${R} .acu-spec-rule-card {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            padding: 8px 10px;
+            background: var(--acu-card-bg);
+            border: 1px solid var(--acu-border);
+            border-radius: 8px;
+        }
+        .acu-edit-overlay${R} .acu-spec-rule-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .acu-edit-overlay${R} .acu-spec-rule-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--acu-text-main);
+            min-width: 0;
+        }
+        .acu-edit-overlay${R} .acu-spec-rule-title i {
+            color: var(--acu-accent);
+            font-size: 12px;
+        }
+        .acu-edit-overlay${R} input.acu-spec-kw-input {
+            width: 100% !important;
+            height: 30px !important;
+            margin: 0 !important;
+            padding: 4px 8px !important;
+            border: 1px solid var(--acu-border) !important;
+            border-radius: 6px !important;
+            background: var(--acu-input-bg) !important;
+            color: var(--acu-text-main) !important;
+            font-size: 12px !important;
+            line-height: 1.3 !important;
+        }
+        .acu-edit-overlay${R} input.acu-spec-kw-input:focus {
+            border-color: var(--acu-accent) !important;
+        }
+        .acu-edit-overlay${R} .acu-spec-override-list {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            max-height: 220px;
+            overflow-y: auto;
+            padding: 2px 0;
+        }
+        .acu-edit-overlay${R} .acu-spec-override-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 5px 8px;
+            border: 1px solid var(--acu-border);
+            border-radius: 6px;
+        }
+        .acu-edit-overlay${R} .acu-spec-override-name {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex: 1 1 auto;
+            min-width: 0;
+            font-size: 12.5px;
+            color: var(--acu-text-main);
+            overflow: hidden;
+        }
+        .acu-edit-overlay${R} .acu-spec-override-name span {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .acu-edit-overlay${R} .acu-spec-override-name i {
+            color: var(--acu-accent);
+            font-size: 12px;
+            flex-shrink: 0;
+        }
+        .acu-edit-overlay${R} select.acu-setting-select.acu-spec-table-select {
+            min-width: 132px !important;
+            max-width: 158px !important;
+            padding: 4px 22px 4px 8px !important;
+            font-size: 11.5px !important;
         }
 
         /* 表格管理列表（骰子前端 .acu-table-manager-list） */

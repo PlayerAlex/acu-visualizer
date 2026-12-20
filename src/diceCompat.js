@@ -19,7 +19,15 @@ const INVALID_VALUES = new Set([
 
 const IDENTITY_HEADER_KEYWORDS = ['身份'];
 const RELATIONSHIP_HEADER_KEYWORDS = ['关系', '人际'];
+const RELATIONSHIP_NARRATIVE_EXCLUDE_KEYWORDS = [
+    '说明', '描述', '介绍', '备注', '详情', '背景', '影响', '进展', '总结', '摘要', '概览', '原因', '由来',
+];
 const STATUS_BADGE_VALUES = new Set(['是', '否', '有', '无', '死亡', '存活']);
+
+const NUMERIC_VALUE_TOKEN_RE = /^-?\d+(?:\.\d+)?%?(?:\/-?\d+(?:\.\d+)?)?$/;
+const NUMERIC_LEVEL_RE = /^Lv\.?\s*\d+$/i;
+const NUMERIC_RANGE_COMPOUND_RE = /^(-?\d+(?:\.\d+)?%?(?:\/-?\d+(?:\.\d+)?)?)\s*[,，]?\s*(\[\s*-?\d+(?:\.\d+)?\s*[,，~～-]\s*-?\d+(?:\.\d+)?\s*\])(?:\s*[,，]?\s*(.+))?$/;
+const NUMERIC_FRACTION_DESC_RE = /^(\d+(?:\.\d+)?\/\d+(?:\.\d+)?)\s*[,，]\s*(.+)$/;
 
 const CHARACTER_TABLE_KEYWORDS = [
     '主角', '角色', '人物', '对象', 'npc', '伙伴', '队友', '宠物', '弟子', '成员', 'player', 'character',
@@ -207,15 +215,51 @@ export function lookupCharacterRef(charRefIndex, name, selfContext = null) {
 export function getDiceBadgeStyle(text) {
     const str = String(text ?? '').trim();
     if (!str) return '';
-    if (/^[0-9]+%?$/.test(str) || /^Lv\.\d+$/i.test(str)) return 'acu-badge-green';
+    if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) return 'acu-badge-green';
     if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
     if (STATUS_BADGE_VALUES.has(str)) return 'acu-badge-neutral';
     return '';
 }
 
+/**
+ * 解析骰子前端 / MVU 复合数值格式：
+ * - "85,[0,100]" / "85,[0,100] 信赖" / "-20,[-100,100] 敌意"
+ * - "80/100,轻伤"
+ * 严格限定显式范围括号或分数+逗号结构，避免误伤普通日期或“3天后出发”等文本
+ */
+export function parseNumericCompoundValue(str) {
+    const rawStr = String(str ?? '').trim();
+    if (!rawStr || rawStr.includes('\n')) return null;
+
+    const rangeMatch = rawStr.match(NUMERIC_RANGE_COMPOUND_RE);
+    if (rangeMatch) {
+        return {
+            value: rangeMatch[1].trim(),
+            range: rangeMatch[2].replace(/\s+/g, ''),
+            desc: (rangeMatch[3] || '').trim(),
+        };
+    }
+
+    const fracMatch = rawStr.match(NUMERIC_FRACTION_DESC_RE);
+    if (fracMatch) {
+        return {
+            value: fracMatch[1].trim(),
+            range: '',
+            desc: fracMatch[2].trim(),
+        };
+    }
+
+    return null;
+}
+
 function isIdentityHeader(headerName) {
     const lower = String(headerName || '').toLowerCase();
     return IDENTITY_HEADER_KEYWORDS.some(kw => lower.includes(kw));
+}
+
+function isNarrativeRelationshipHeader(headerName) {
+    const lower = String(headerName || '').toLowerCase();
+    return RELATIONSHIP_NARRATIVE_EXCLUDE_KEYWORDS.some(kw => lower.includes(kw));
 }
 
 function isLinkedCharacterHeader(headerName) {
@@ -228,13 +272,13 @@ function isLinkedCharacterHeader(headerName) {
 
 /**
  * 解析人际关系字符串：
- * 支持「人名:关系; 人名:关系」「与人名:关系」「人名(关系);人名(关系)」
+ * 支持「人名:关系; 人名:关系」「与人名:关系」「人名(关系);人名(关系)」（兼容分号与换行分隔）
  */
 export function parseRelationshipString(str) {
     const rawStr = String(str ?? '').trim();
     if (!rawStr) return [];
     const results = [];
-    const parts = rawStr.split(/[;；]/);
+    const parts = rawStr.split(/[;；\n]+/);
 
     for (const part of parts) {
         const trimmed = part.trim();
@@ -261,18 +305,47 @@ export function parseRelationshipString(str) {
     return results;
 }
 
+function isStructuredRelationPair(rel, strictMode = false) {
+    if (!rel || !rel.name || !rel.relation) return false;
+    const maxNameLen = strictMode ? 12 : 16;
+    if (rel.name.length > maxNameLen) return false;
+    if (/[。！？\n]/.test(rel.name)) return false;
+    if (strictMode && /[，,、：:]/.test(rel.name)) return false;
+    if (strictMode && rel.relation.length > 24) return false;
+    return true;
+}
+
 function isRelationshipCandidate(value, headerName) {
     const str = String(value ?? '').trim();
     if (!str) return false;
     const lowerHeader = String(headerName || '').toLowerCase();
+    // 如“关系说明/关系描述/关系背景”等说明类叙述列：不直接按宽泛“关系”关键词吞掉整段说明，
+    // 仅当内容严格为多条结构化「人名:关系; 人名:关系」或「人名(关系); 人名(关系)」时才结构化拆分
+    if (isNarrativeRelationshipHeader(lowerHeader)) {
+        const parts = str.split(/[;；\n]+/).map(s => s.trim()).filter(Boolean);
+        if (parts.length < 2) return false;
+        const parsed = parseRelationshipString(str);
+        return parsed.length >= 2 && parsed.every(rel => isStructuredRelationPair(rel, true));
+    }
     if (RELATIONSHIP_HEADER_KEYWORDS.some(kw => lowerHeader.includes(kw))) return true;
-    return /^[^(（;；]+[(（][^)）]+[)）](?:[;；][^(（;；]+[(（][^)）]+[)）])+$/.test(str);
+    return /^[^(（;；\n]+[(（][^)）]+[)）](?:[;；\n]+[^(（;；\n]+[(（][^)）]+[)）])+$/.test(str);
+}
+
+function formatAttributeNumericValue(rawVal) {
+    const s = String(rawVal ?? '').trim();
+    if (!s) return '';
+    if (NUMERIC_VALUE_TOKEN_RE.test(s) || NUMERIC_LEVEL_RE.test(s)) return s;
+    const compound = parseNumericCompoundValue(s);
+    if (compound) {
+        return compound.range ? `${compound.value} ${compound.range}` : compound.value;
+    }
+    return '';
 }
 
 /**
  * 解析属性键值对 / JSON 对象：
- * - JSON 对象：{"力量": 80, "敏捷": 70}
- * - 键值对："力量:80; 敏捷:70" 或 "HP:100/100; MP:50/50"
+ * - JSON 对象：{"力量": 80, "敏捷": 70, "HP": "80/100", "好感": "85,[0,100]"}
+ * - 键值对："力量:80; 敏捷:70" / "力量 80; 敏捷 70" / "HP:100/100; MP:50/50" / 换行分隔
  * 严格整段校验，绝不误吞普通句子或时间字段
  */
 export function parseAttributeString(str) {
@@ -289,8 +362,10 @@ export function parseAttributeString(str) {
                     for (const [k, v] of entries) {
                         if (typeof v === 'number' && Number.isFinite(v)) {
                             parsed.push({ name: k, value: String(v) });
-                        } else if (typeof v === 'string' && /^-?\d+(?:\.\d+)?%?(?:\/\d+)?$/.test(v.trim())) {
-                            parsed.push({ name: k, value: v.trim() });
+                        } else if (typeof v === 'string') {
+                            const formatted = formatAttributeNumericValue(v);
+                            if (!formatted) return [];
+                            parsed.push({ name: k, value: formatted });
                         } else {
                             return [];
                         }
@@ -304,14 +379,33 @@ export function parseAttributeString(str) {
     }
 
     if (rawStr.includes('http://') || rawStr.includes('https://')) return [];
-    const parts = rawStr.split(/[,;，；\s]+/).map(s => s.trim()).filter(Boolean);
-    if (parts.length === 0) return [];
+
+    // 优先按分号 / 换行切分（保留值内的 [0,100] 逗号与“属性 数值”空格）
+    const hasMajorSep = /[;；\n]/.test(rawStr);
+    const segments = hasMajorSep
+        ? rawStr.split(/[;；\n]+/).map(s => s.trim()).filter(Boolean)
+        : rawStr.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+    if (segments.length === 0) return [];
 
     const results = [];
-    for (const part of parts) {
-        const m = part.match(/^"?([\u4e00-\u9fa5a-zA-Z_][\u4e00-\u9fa5a-zA-Z0-9_]*)"?\s*[:：]\s*"?(-?\d+(?:\.\d+)?%?(?:\/\d+)?)"?$/);
-        if (!m) return [];
-        results.push({ name: m[1], value: m[2] });
+    for (const seg of segments) {
+        const colonMatch = seg.match(/^"?([\u4e00-\u9fa5a-zA-Z_][\u4e00-\u9fa5a-zA-Z0-9_]*)"?\s*[:：]\s*"?(.+?)"?$/);
+        if (colonMatch) {
+            const formatted = formatAttributeNumericValue(colonMatch[2]);
+            if (!formatted) return [];
+            results.push({ name: colonMatch[1], value: formatted });
+            continue;
+        }
+        if (hasMajorSep) {
+            const spaceMatch = seg.match(/^([\u4e00-\u9fa5a-zA-Z_][\u4e00-\u9fa5a-zA-Z0-9_]*)\s+(.+)$/);
+            if (spaceMatch) {
+                const formatted = formatAttributeNumericValue(spaceMatch[2]);
+                if (!formatted) return [];
+                results.push({ name: spaceMatch[1], value: formatted });
+                continue;
+            }
+        }
+        return [];
     }
     return results;
 }
@@ -382,12 +476,16 @@ export function renderDiceCellContent({
         };
     }
 
-    // 1. 人际关系拆分渲染（须至少含一条有效 "人名:关系" 或 "人名(关系)" 结构，防止误吞“关系说明”等纯叙述列）
+    // 1. 人际关系拆分渲染：
+    // - 关系类列须至少含一条有效短名 "人名:关系" 或 "人名(关系)" 结构，防止误吞叙述句子
+    // - “关系说明/关系描述”等说明列即使拆分为结构化列表也保留列标签，纯说明句子则完整保留原文与标签
     if (isRelationshipCandidate(displayStr, headerName)) {
+        const isNarrativeCol = isNarrativeRelationshipHeader(headerName);
         const relations = parseRelationshipString(displayStr).filter(rel =>
             !rel.relation || !isDiceInvalidValue(rel.relation)
         );
-        if (relations.length > 0 && relations.some(rel => rel.relation)) {
+        const hasValidPair = relations.some(rel => isStructuredRelationPair(rel, isNarrativeCol));
+        if (relations.length > 0 && hasValidPair) {
             const relHtml = relations.map((rel, idx) => {
                 const refHit = lookupCharacterRef(activeCharRefIndex, rel.name, selfContext);
                 const nameHtml = renderCharacterChipHtml(rel.name, refHit, 'acu-badge-neutral', true);
@@ -400,7 +498,7 @@ export function renderDiceCellContent({
             return {
                 headerName,
                 contentHtml: `<div class="acu-relation-container">${relHtml}</div>`,
-                hideLabel: allowHideLabel,
+                hideLabel: allowHideLabel && !isNarrativeCol,
                 shouldRender: true,
                 isRichBlock: true,
             };
@@ -499,7 +597,26 @@ export function renderDiceCellContent({
         }
     }
 
-    // 5. 普通短文本 / 数值 / 状态小徽章
+    // 5. 骰子/MVU 复合数值格式（如 "85,[0,100] 信赖" / "80/100,轻伤"）
+    const numericCompound = parseNumericCompoundValue(displayStr);
+    if (numericCompound) {
+        const parts = [`<span class="acu-badge acu-badge-green">${escapeHtml(numericCompound.value)}</span>`];
+        if (numericCompound.range) {
+            parts.push(`<span class="acu-num-range">${escapeHtml(numericCompound.range)}</span>`);
+        }
+        if (numericCompound.desc) {
+            parts.push(`<span class="acu-num-desc">${escapeHtml(numericCompound.desc)}</span>`);
+        }
+        return {
+            headerName,
+            contentHtml: `<span class="acu-num-compound">${parts.join('')}</span>`,
+            hideLabel: false,
+            shouldRender: true,
+            isRichBlock: false,
+        };
+    }
+
+    // 6. 普通短文本 / 数值 / 状态小徽章
     const badgeStyle = getDiceBadgeStyle(displayStr);
     const safeText = escapeHtml(displayStr);
     return {
