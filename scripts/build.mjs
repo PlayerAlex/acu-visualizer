@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '精修重构版设置页（修复桌面端双顶栏/双×重叠 Bug，移除冗余裁字快选条，调匀卡片底色、36×20精致拨动开关、高清下拉箭头与紧凑行间距）+ 完整保留通知弹窗 0ms 去白边修复';
+const LATEST_CHANGELOG = '修复悬浮球展开时误升格为屏幕悬浮层（展开自动顺滑滚至聊天最底，与长条/胶囊模式一致）及悬浮导航栏 z-index 遮挡设置弹窗问题';
 
 const SCRIPT_META = {
     type: 'script',

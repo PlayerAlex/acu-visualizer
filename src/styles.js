@@ -1365,7 +1365,7 @@ export function buildMainStylesText() {
             contain: none;
         }
         .acu-wrapper${R}.acu-floating-expanded {
-            z-index: 31015 !important;
+            z-index: 1050 !important;
         }
         .acu-wrapper${R}.acu-floating-expanded .acu-nav-container {
             box-shadow: 0 10px 30px var(--acu-shadow), 0 0 0 1px color-mix(in srgb, var(--acu-accent) 42%, var(--acu-border)) !important;
@@ -1382,7 +1382,7 @@ export function buildMainStylesText() {
             overflow: visible !important;
             visibility: visible !important;
             opacity: 1 !important;
-            z-index: 31020 !important;
+            z-index: 2500 !important;
             contain: none;
         }
         @keyframes acuNavExpandPop {

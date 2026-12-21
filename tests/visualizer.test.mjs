@@ -4350,4 +4350,12 @@ test('V14.97: 根治 NoticeBubble.vue is-anchored 白边与圆点光环 + 0ms �
 
     const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
     assert.ok(modalSrc.includes('function renderSwitch(') && modalSrc.includes('acu-theme-live-orb') && !modalSrc.includes('acu-theme-quick-strip'));
+
+    // 4. V14.99: 悬浮球与悬浮展开态 z-index 必须严格低于设置弹窗 (.acu-edit-overlay: 31010)，绝不遮挡设置页
+    const expandedZMatch = mainCss.match(/\.acu-floating-expanded\s*\{[^}]*z-index:\s*(\d+)/);
+    const orbZMatch = mainCss.match(/\.acu-floating-collapsed\s*\{[^}]*z-index:\s*(\d+)/);
+    const overlayZMatch = mainCss.match(/\.acu-edit-overlay[\s\S]*?z-index:\s*(\d+)/);
+    assert.ok(expandedZMatch && orbZMatch && overlayZMatch);
+    assert.ok(Number(expandedZMatch[1]) < Number(overlayZMatch[1]), '悬浮展开导航栏 z-index 必须低于设置/编辑弹窗遮罩');
+    assert.ok(Number(orbZMatch[1]) < Number(overlayZMatch[1]), '悬浮球 z-index 必须低于设置/编辑弹窗遮罩');
 });

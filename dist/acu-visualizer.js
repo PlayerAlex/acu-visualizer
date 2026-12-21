@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.98 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.99 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.98';
+    const SCRIPT_VERSION = '14.99';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -9202,7 +9202,7 @@
                 contain: none;
             }
             .acu-wrapper${R}.acu-floating-expanded {
-                z-index: 31015 !important;
+                z-index: 1050 !important;
             }
             .acu-wrapper${R}.acu-floating-expanded .acu-nav-container {
                 box-shadow: 0 10px 30px var(--acu-shadow), 0 0 0 1px color-mix(in srgb, var(--acu-accent) 42%, var(--acu-border)) !important;
@@ -9219,7 +9219,7 @@
                 overflow: visible !important;
                 visibility: visible !important;
                 opacity: 1 !important;
-                z-index: 31020 !important;
+                z-index: 2500 !important;
                 contain: none;
             }
             @keyframes acuNavExpandPop {
@@ -22930,7 +22930,10 @@
             Boolean(state.isCollapsed && config.collapseStyle === 'floating');
 
         const isViewportOverlayActive = config =>
-            !isFloatingCollapseActive(config) && (config.frontendPosition === 'viewport' || state.floatingOverlayActive);
+            !isFloatingCollapseActive(config) && (
+                config.frontendPosition === 'viewport'
+                || (config.collapseStyle === 'floating' && state.floatingOverlayActive)
+            );
 
         const flashExpandedRevealHint = () => {
             const $ = getJQ();
@@ -23017,22 +23020,36 @@
                 const doc = getHostDocument();
                 const $wrapper = $ ? $(`.acu-wrapper.${ROOT_CLASS}`) : null;
                 const el = $wrapper && $wrapper[0];
+                const chatEl = $ ? $('#chat')[0] : null;
+
+                // 展开导航栏会把 #chat 底部撑高约 1 个导航栏高度：若用户原本就位于聊天底部附近，
+                // 先顺势把 #chat 滚到最底，让导航栏像长条/胶囊模式一样自然贴在最底下，绝不误触发全屏悬浮窗
+                if (chatEl && Number.isFinite(chatEl.scrollHeight) && Number.isFinite(chatEl.clientHeight)) {
+                    const wrapH = (el && typeof el.getBoundingClientRect === 'function')
+                        ? Math.max(80, Math.round(el.getBoundingClientRect().height || 0))
+                        : 160;
+                    const remaining = chatEl.scrollHeight - (Number(chatEl.scrollTop) || 0) - chatEl.clientHeight;
+                    if (remaining > 0 && remaining <= wrapH + 240) {
+                        chatEl.scrollTop = chatEl.scrollHeight;
+                    }
+                }
+
                 const bounds = getSafeViewportBounds();
                 const topSafeY = getTopBarSafeY(doc, bounds);
                 const bottomSafe = getViewportBottomOffset(doc, bounds);
-                const visibleBottom = bounds.top + bounds.height - Math.max(12, bottomSafe - 4);
+                const visibleBottom = bounds.top + bounds.height - Math.max(8, bottomSafe - 10);
                 let isInView = false;
                 if (el && typeof el.getBoundingClientRect === 'function') {
                     const r = el.getBoundingClientRect();
                     isInView = r.height >= 24
                         && r.width >= 100
-                        && r.top >= topSafeY
+                        && r.top >= topSafeY - 8
                         && r.bottom <= visibleBottom
-                        && r.left >= bounds.left - 4
-                        && r.right <= bounds.left + bounds.width + 4;
+                        && r.left >= bounds.left - 8
+                        && r.right <= bounds.left + bounds.width + 8;
                 }
                 if (!isInView) {
-                    // 原锚点滑出视口或被底部输入框遮挡：自动升格为可视区悬浮展开，杜绝「点了浮球后浮球和面板一起消失」
+                    // 仅当用户向上翻阅历史很远、锚点确实不在可视区内或被输入框严重遮挡时，才升格为可视区悬浮展开
                     state.floatingOverlayActive = true;
                     renderInterface(false);
                 }

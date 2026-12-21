@@ -1,10 +1,10 @@
 {
-  "version": "14.98",
-  "tag": "v14.98",
+  "version": "14.99",
+  "tag": "v14.99",
   "repo": "PlayerAlex/acu-visualizer",
   "branch": "main",
   "bundleFile": "dist/acu-visualizer.js",
-  "sha256": "7383f32497c6b7cab5e5b7feea55538afbfae55fa9a57243fa7cd354bbcf0f53",
-  "size": 1257725,
-  "changelog": "精修重构版设置页（修复桌面端双顶栏/双×重叠 Bug，移除冗余裁字快选条，调匀卡片底色、36×20精致拨动开关、高清下拉箭头与紧凑行间距）+ 完整保留通知弹窗 0ms 去白边修复"
+  "sha256": "37be73fb9fd4f82957683326f516352663c3ea04c6d1fcdb82efce84156fb04d",
+  "size": 1258753,
+  "changelog": "修复悬浮球展开时误升格为屏幕悬浮层（展开自动顺滑滚至聊天最底，与长条/胶囊模式一致）及悬浮导航栏 z-index 遮挡设置弹窗问题"
 }
