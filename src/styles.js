@@ -1157,6 +1157,8 @@ export function buildMainStylesText() {
         .acu-wrapper${R}.acu-mode-viewport {
             position: fixed !important;
             margin: 0 !important;
+            max-width: 100vw !important;
+            box-sizing: border-box !important;
             z-index: 1000 !important;
             contain: none;
         }
@@ -1169,8 +1171,15 @@ export function buildMainStylesText() {
         .acu-wrapper${R}.acu-floating-collapsed {
             position: fixed !important;
             width: 48px !important;
+            max-width: 48px !important;
             height: 48px !important;
+            max-height: 48px !important;
+            right: auto !important;
+            bottom: auto !important;
             margin: 0 !important;
+            overflow: visible !important;
+            visibility: visible !important;
+            opacity: 1 !important;
             z-index: 31020 !important;
             contain: none;
         }

@@ -220,6 +220,27 @@ export function saveTableHeights(map) {
     writeJson(STORAGE_KEYS.TABLE_HEIGHTS, map || {});
 }
 
+export function getFloatingPos() {
+    const val = readJson(STORAGE_KEYS.FLOATING_POS, null);
+    if (!val || typeof val !== 'object' || Array.isArray(val)) return null;
+    if (val.left === null || val.left === '' || val.top === null || val.top === '') return null;
+    const left = Number(val.left);
+    const top = Number(val.top);
+    if (!Number.isFinite(left) || !Number.isFinite(top)) return null;
+    return { left, top };
+}
+
+export function saveFloatingPos(pos) {
+    if (!pos || typeof pos !== 'object') {
+        writeRaw(STORAGE_KEYS.FLOATING_POS, null);
+        return;
+    }
+    const left = Number(pos.left);
+    const top = Number(pos.top);
+    if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+    writeJson(STORAGE_KEYS.FLOATING_POS, { left: Math.round(left), top: Math.round(top) });
+}
+
 export function getTableStyles() {
     const val = readJson(STORAGE_KEYS.TABLE_STYLES, {});
     return val && typeof val === 'object' && !Array.isArray(val) ? val : {};

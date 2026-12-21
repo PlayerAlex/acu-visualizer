@@ -106,6 +106,7 @@ import {
 import {
     getActiveTabState,
     getConfig,
+    getFloatingPos,
     getHiddenTables,
     getReverseOrderTables,
     getSavedActionOrder,
@@ -120,6 +121,7 @@ import {
     saveConfig,
     saveContextSnapshot,
     saveDashConfig,
+    saveFloatingPos,
     saveReverseOrderTables,
     saveTableHeights,
     saveTableOrder,
@@ -520,6 +522,58 @@ export function createVisualizerApp() {
         }, 780);
     };
 
+    const getSafeViewportBounds = () => {
+        const hostWin = getHostWindow();
+        const doc = getHostDocument();
+        const vv = hostWin && hostWin.visualViewport;
+        const layoutW = (hostWin && hostWin.innerWidth) || (doc && doc.documentElement && doc.documentElement.clientWidth) || 1024;
+        const layoutH = (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 768;
+        const left = vv && Number.isFinite(vv.offsetLeft) ? Math.max(0, vv.offsetLeft) : 0;
+        const top = vv && Number.isFinite(vv.offsetTop) ? Math.max(0, vv.offsetTop) : 0;
+        const rawW = vv && Number.isFinite(vv.width) && vv.width > 0 ? Math.min(layoutW, vv.width) : layoutW;
+        const rawH = vv && Number.isFinite(vv.height) && vv.height > 0 ? Math.min(layoutH, vv.height) : layoutH;
+        return {
+            left: Math.round(left),
+            top: Math.round(top),
+            width: Math.max(240, Math.round(rawW)),
+            height: Math.max(240, Math.round(rawH)),
+            layoutW: Math.max(240, Math.round(layoutW)),
+            layoutH: Math.max(240, Math.round(layoutH)),
+        };
+    };
+
+    const getTopBarSafeY = (doc, bounds) => {
+        let topSafeY = bounds.top + 10;
+        if (doc && typeof doc.querySelector === 'function') {
+            const topBar = doc.querySelector('#top-bar') || doc.querySelector('#top-settings-holder');
+            if (topBar && typeof topBar.getBoundingClientRect === 'function') {
+                const tr = topBar.getBoundingClientRect();
+                if (tr.height > 8 && tr.height < 96 && tr.bottom > topSafeY && tr.bottom < bounds.top + bounds.height * 0.24) {
+                    topSafeY = Math.round(tr.bottom) + 8;
+                }
+            }
+        }
+        return topSafeY;
+    };
+
+    const getViewportBottomOffset = (doc, bounds) => {
+        const viewportBottom = bounds.top + bounds.height;
+        let bottomOffset = 12;
+        if (!doc || typeof doc.querySelector !== 'function') return bottomOffset;
+        const selectors = ['#send_form', '#form_sheld', '#send_textarea', '#send_but'];
+        for (const sel of selectors) {
+            const anchor = doc.querySelector(sel);
+            if (!anchor || typeof anchor.getBoundingClientRect !== 'function') continue;
+            const sr = anchor.getBoundingClientRect();
+            if (sr.width <= 0 || sr.height <= 10) continue;
+            if (sr.top > bounds.top + bounds.height * 0.35 && sr.top < viewportBottom + 40) {
+                bottomOffset = Math.max(12, Math.min(Math.round(bounds.height * 0.48), Math.round(viewportBottom - sr.top + 8)));
+                break;
+            }
+        }
+        return bottomOffset;
+    };
+
     const expandFromFloatingOrb = () => {
         if (state.disposed || !state.isCollapsed) return;
         const config = getConfig();
@@ -530,25 +584,27 @@ export function createVisualizerApp() {
 
         if (wasFloating && config.frontendPosition !== 'viewport') {
             const $ = getJQ();
-            const hostWin = getHostWindow();
             const doc = getHostDocument();
             const $wrapper = $ ? $(`.acu-wrapper.${ROOT_CLASS}`) : null;
             const el = $wrapper && $wrapper[0];
-            const vh = (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 800;
+            const bounds = getSafeViewportBounds();
+            const topSafeY = getTopBarSafeY(doc, bounds);
+            const bottomSafe = getViewportBottomOffset(doc, bounds);
+            const visibleBottom = bounds.top + bounds.height - Math.max(12, bottomSafe - 4);
             let isInView = false;
             if (el && typeof el.getBoundingClientRect === 'function') {
                 const r = el.getBoundingClientRect();
-                isInView = r.height > 8 && r.bottom > 48 && r.top < vh - 24;
+                isInView = r.height >= 24
+                    && r.width >= 100
+                    && r.top >= topSafeY
+                    && r.bottom <= visibleBottom
+                    && r.left >= bounds.left - 4
+                    && r.right <= bounds.left + bounds.width + 4;
             }
             if (!isInView) {
-                // 聊天区上滑时原锚点在视口外：自动以悬浮视口模式立即在屏幕底部展开，绝不让前端「凭空消失」
+                // 原锚点滑出视口或被底部输入框遮挡：自动升格为可视区悬浮展开，杜绝「点了浮球后浮球和面板一起消失」
                 state.floatingOverlayActive = true;
                 renderInterface(false);
-            } else if (el && typeof el.scrollIntoView === 'function') {
-                const r = el.getBoundingClientRect();
-                if (r.top < 0 || r.bottom > vh) {
-                    try { el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch { /* ignore */ }
-                }
             }
         }
         flashExpandedRevealHint();
@@ -556,25 +612,29 @@ export function createVisualizerApp() {
     };
 
     const clampFloatingPos = pos => {
-        const hostWin = getHostWindow();
         const doc = getHostDocument();
-        const vw = (hostWin && hostWin.innerWidth) || (doc && doc.documentElement && doc.documentElement.clientWidth) || 1024;
-        const vh = (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 768;
+        const bounds = getSafeViewportBounds();
         const size = 48;
-        const margin = 8;
-        const defLeft = Math.max(margin, vw - size - 18);
-        const defTop = Math.max(margin, vh - size - 96);
-        const rawLeft = pos && Number.isFinite(Number(pos.left)) ? Number(pos.left) : defLeft;
-        const rawTop = pos && Number.isFinite(Number(pos.top)) ? Number(pos.top) : defTop;
+        const margin = 10;
+        const minLeft = bounds.left + margin;
+        const maxLeft = Math.max(minLeft, bounds.left + bounds.width - size - margin);
+        const minTop = Math.max(bounds.top + margin, getTopBarSafeY(doc, bounds));
+        const maxTop = Math.max(minTop, bounds.top + bounds.height - size - margin);
+        const bottomSafe = Math.max(margin, getViewportBottomOffset(doc, bounds));
+        const defLeft = Math.max(minLeft, bounds.left + bounds.width - size - 14);
+        const defTop = Math.max(minTop, bounds.top + bounds.height - size - bottomSafe);
+        const hasValidLeft = pos && pos.left !== null && pos.left !== '' && Number.isFinite(Number(pos.left));
+        const hasValidTop = pos && pos.top !== null && pos.top !== '' && Number.isFinite(Number(pos.top));
+        const rawLeft = hasValidLeft ? Number(pos.left) : defLeft;
+        const rawTop = hasValidTop ? Number(pos.top) : defTop;
         return {
-            left: Math.round(Math.min(Math.max(margin, rawLeft), Math.max(margin, vw - size - margin))),
-            top: Math.round(Math.min(Math.max(margin, rawTop), Math.max(margin, vh - size - margin))),
+            left: Math.round(Math.min(Math.max(minLeft, rawLeft), maxLeft)),
+            top: Math.round(Math.min(Math.max(minTop, rawTop), maxTop)),
         };
     };
 
     const syncViewportWrapperBounds = () => {
         const $ = getJQ();
-        const hostWin = getHostWindow();
         const doc = getHostDocument();
         if (!$ || !doc) return;
         const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
@@ -583,52 +643,145 @@ export function createVisualizerApp() {
         if (!el || !el.style) return;
 
         const config = getConfig();
+        const bounds = getSafeViewportBounds();
+        const topSafeY = getTopBarSafeY(doc, bounds);
+        const $nav = $wrapper.find('#acu-nav-bar');
+        const navEl = $nav.length ? $nav[0] : null;
+        if (navEl && navEl.style) {
+            navEl.style.removeProperty('max-height');
+            navEl.style.removeProperty('overflow-y');
+        }
+
         if (isFloatingCollapseActive(config)) {
-            const pos = clampFloatingPos(config.floatingCollapsePosition);
+            if (el.nodeType === 1 && doc.body && el.parentElement !== doc.body && typeof doc.body.appendChild === 'function') {
+                doc.body.appendChild(el);
+            }
+            const savedPos = getFloatingPos() || config.floatingCollapsePosition;
+            const pos = clampFloatingPos(savedPos);
+            el.style.setProperty('position', 'fixed', 'important');
             el.style.setProperty('left', `${pos.left}px`, 'important');
             el.style.setProperty('top', `${pos.top}px`, 'important');
-            el.style.removeProperty('bottom');
-            el.style.removeProperty('width');
+            el.style.setProperty('right', 'auto', 'important');
+            el.style.setProperty('bottom', 'auto', 'important');
+            el.style.setProperty('width', '48px', 'important');
+            el.style.setProperty('max-width', '48px', 'important');
+            el.style.setProperty('height', '48px', 'important');
+            el.style.setProperty('margin', '0', 'important');
+            el.style.setProperty('transform', 'none', 'important');
+            el.style.setProperty('overflow', 'visible', 'important');
+            el.style.setProperty('visibility', 'visible', 'important');
+            el.style.setProperty('opacity', '1', 'important');
+            el.style.setProperty('z-index', '31020', 'important');
+
+            // 移动端实测自校正：若 SillyTavern 宿主滚动根或缩放偏移导致 fixed 浮球跑出可视区，立即拉回屏幕内
+            if (typeof el.getBoundingClientRect === 'function') {
+                const rect = el.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0) {
+                    const margin = 10;
+                    const minX = bounds.left + margin;
+                    const maxX = Math.max(minX, bounds.left + bounds.width - rect.width - margin);
+                    const minY = Math.max(bounds.top + margin, topSafeY);
+                    const maxY = Math.max(minY, bounds.top + bounds.height - rect.height - margin);
+                    const targetX = Math.min(Math.max(rect.left, minX), maxX);
+                    const targetY = Math.min(Math.max(rect.top, minY), maxY);
+                    const corrX = Math.round(targetX - rect.left);
+                    const corrY = Math.round(targetY - rect.top);
+                    if (Math.abs(corrX) > 1 || Math.abs(corrY) > 1) {
+                        el.style.setProperty('transform', `translate3d(${corrX}px, ${corrY}px, 0)`, 'important');
+                    }
+                }
+            }
             return;
         }
 
+        el.style.removeProperty('position');
         el.style.removeProperty('left');
         el.style.removeProperty('top');
+        el.style.removeProperty('right');
         el.style.removeProperty('bottom');
         el.style.removeProperty('width');
+        el.style.removeProperty('max-width');
+        el.style.removeProperty('height');
+        el.style.removeProperty('margin');
+        el.style.removeProperty('transform');
+        el.style.removeProperty('overflow');
+        el.style.removeProperty('visibility');
+        el.style.removeProperty('opacity');
+        el.style.removeProperty('z-index');
 
         if (!isViewportOverlayActive(config)) return;
 
-        const vv = hostWin && hostWin.visualViewport;
-        const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
-        const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
-        const vw = (vv && vv.width) || (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
-        const vh = (vv && vv.height) || (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
-        const viewportBottom = vvTop + vh;
+        if (el.nodeType === 1 && doc.body && el.parentElement !== doc.body && typeof doc.body.appendChild === 'function') {
+            doc.body.appendChild(el);
+        }
 
-        let left = Math.round(vvLeft);
-        let width = Math.max(280, Math.round(vw));
-        if (vw > 768) {
+        let left = bounds.left;
+        let width = bounds.width;
+        if (bounds.width > 768) {
             const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
             if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
                 const r = anchorEl.getBoundingClientRect();
                 if (r.width > 120) {
                     left = Math.max(0, Math.round(r.left));
-                    width = Math.max(260, Math.min(Math.round(vw) - left, Math.round(r.width)));
+                    width = Math.max(260, Math.min(bounds.width - left, Math.round(r.width)));
                 }
             }
         }
-        let bottomOffset = 10;
-        const sendForm = doc.querySelector('#send_form');
-        if (sendForm && typeof sendForm.getBoundingClientRect === 'function') {
-            const sr = sendForm.getBoundingClientRect();
-            if (sr.height > 10 && sr.top > vvTop + vh * 0.4 && sr.top < viewportBottom) {
-                bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(viewportBottom - sr.top + 8)));
+        let bottomOffset = getViewportBottomOffset(doc, bounds);
+        el.style.setProperty('position', 'fixed', 'important');
+        el.style.setProperty('left', `${left}px`, 'important');
+        el.style.setProperty('right', 'auto', 'important');
+        el.style.setProperty('top', 'auto', 'important');
+        el.style.setProperty('width', `${width}px`, 'important');
+        el.style.setProperty('max-width', `${width}px`, 'important');
+        el.style.setProperty('height', 'auto', 'important');
+        el.style.setProperty('margin', '0', 'important');
+        el.style.setProperty('transform', 'none', 'important');
+        el.style.setProperty('visibility', 'visible', 'important');
+        el.style.setProperty('opacity', '1', 'important');
+
+        // 极端小屏或软键盘弹出时：兜底限制导航栏不越过视口安全高，防止把面板与自身顶出屏幕上沿
+        const anchorMeasureEl = navEl || el;
+        let effectiveNavH = 0;
+        if (anchorMeasureEl && typeof anchorMeasureEl.getBoundingClientRect === 'function') {
+            const nr = anchorMeasureEl.getBoundingClientRect();
+            effectiveNavH = Math.max(0, Math.ceil(nr.height || anchorMeasureEl.offsetHeight || 0));
+        }
+        const maxSafeNavH = Math.max(120, Math.floor(bounds.height - topSafeY - 56));
+        if (navEl && navEl.style && effectiveNavH > maxSafeNavH) {
+            navEl.style.setProperty('max-height', `${maxSafeNavH}px`, 'important');
+            navEl.style.setProperty('overflow-y', 'auto', 'important');
+            effectiveNavH = maxSafeNavH;
+        }
+        if (effectiveNavH > 0) {
+            const maxSafeBottom = Math.max(8, Math.floor(bounds.height - effectiveNavH - topSafeY - 8));
+            bottomOffset = Math.min(bottomOffset, maxSafeBottom);
+        }
+        el.style.setProperty('bottom', `${bottomOffset}px`, 'important');
+
+        // 借鉴骰子前端移动端实测校正：修正 SillyTavern 移动/平板滚动根偏移，并强约束顶部与左右绝不越屏
+        if (anchorMeasureEl && typeof anchorMeasureEl.getBoundingClientRect === 'function' && typeof el.getBoundingClientRect === 'function') {
+            const rawNavRect = anchorMeasureEl.getBoundingClientRect();
+            const rawWrapRect = el.getBoundingClientRect();
+            if (rawNavRect.height > 0 && rawWrapRect.width > 0) {
+                const desiredBottom = bounds.top + bounds.height - bottomOffset;
+                let corrY = desiredBottom - rawNavRect.bottom;
+                if (rawWrapRect.top + corrY < topSafeY) {
+                    corrY = topSafeY - rawWrapRect.top;
+                }
+                let corrX = 0;
+                if (rawWrapRect.left < bounds.left) {
+                    corrX = bounds.left - rawWrapRect.left;
+                } else if (rawWrapRect.right > bounds.left + bounds.width) {
+                    corrX = (bounds.left + bounds.width) - rawWrapRect.right;
+                }
+                const rx = Math.round(corrX);
+                const ry = Math.round(corrY);
+                if (Math.abs(rx) > 1 || Math.abs(ry) > 1) {
+                    el.style.setProperty('transform', `translate3d(${rx}px, ${ry}px, 0)`, 'important');
+                }
             }
         }
-        el.style.setProperty('left', `${left}px`, 'important');
-        el.style.setProperty('width', `${width}px`, 'important');
-        el.style.setProperty('bottom', `${bottomOffset}px`, 'important');
     };
 
     const onViewportResize = rafThrottle(() => {
@@ -674,36 +827,27 @@ export function createVisualizerApp() {
 
     const computePanelAvailableBounds = () => {
         const $ = getJQ();
-        const hostWin = getHostWindow();
         const doc = getHostDocument();
-        const vv = hostWin && hostWin.visualViewport;
-        const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
-        const vh = (vv && vv.height) || (hostWin && hostWin.innerHeight) || (doc && doc.documentElement && doc.documentElement.clientHeight) || 800;
+        const bounds = getSafeViewportBounds();
+        const topSafeY = getTopBarSafeY(doc, bounds);
 
-        let topSafeY = vvTop + 10;
-        if (doc && typeof doc.querySelector === 'function') {
-            const topBar = doc.querySelector('#top-bar') || doc.querySelector('#top-settings-holder');
-            if (topBar && typeof topBar.getBoundingClientRect === 'function') {
-                const tr = topBar.getBoundingClientRect();
-                if (tr.height > 8 && tr.height < 96 && tr.bottom > topSafeY && tr.bottom < vh * 0.22) {
-                    topSafeY = Math.round(tr.bottom) + 8;
-                }
-            }
-        }
-
-        const $nav = $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`);
+        // .acu-data-display 相对于 .acu-wrapper 定位（bottom: calc(100% + 10px)），必须以 $wrapper 为锚点（计入内嵌选项条高度），严防顶出屏幕上沿
         const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
-        const anchorEl = ($nav.length ? $nav[0] : null) || ($wrapper.length ? $wrapper[0] : null);
+        const $nav = $(`.acu-wrapper.${ROOT_CLASS} #acu-nav-bar`);
+        const anchorEl = ($wrapper.length ? $wrapper[0] : null) || ($nav.length ? $nav[0] : null);
         if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') {
-            const fallbackMax = Math.max(180, Math.floor(vh - topSafeY - 120));
+            const fallbackMax = Math.max(140, Math.floor(bounds.height - (topSafeY - bounds.top) - 120));
             return { shouldOpenDown: false, maxHeight: fallbackMax, availAbove: fallbackMax, availBelow: fallbackMax };
         }
 
         const rect = anchorEl.getBoundingClientRect();
-        const availAbove = Math.max(180, Math.floor(rect.top - 12 - topSafeY));
-        const availBelow = Math.max(180, Math.floor((vvTop + vh) - rect.bottom - 20));
-        const shouldOpenDown = rect.top < Math.min(280, vh * 0.38) && availBelow > availAbove;
-        const maxHeight = Math.max(180, shouldOpenDown ? availBelow : availAbove);
+        const rawAbove = Math.floor(rect.top - 10 - topSafeY);
+        const rawBelow = Math.floor((bounds.top + bounds.height) - rect.bottom - 14);
+        const availAbove = Math.max(96, rawAbove);
+        const availBelow = Math.max(96, rawBelow);
+        const shouldOpenDown = (rawAbove < 150 && rawBelow > rawAbove)
+            || (rect.top < Math.min(240, bounds.top + bounds.height * 0.34) && rawBelow > rawAbove);
+        const maxHeight = shouldOpenDown ? availBelow : availAbove;
         return { shouldOpenDown, maxHeight, availAbove, availBelow };
     };
 
@@ -730,6 +874,7 @@ export function createVisualizerApp() {
     };
 
     const schedulePanelBoundsSync = () => {
+        syncViewportWrapperBounds();
         syncPanelDirection();
         const hostWin = getHostWindow();
         if (hostWin && typeof hostWin.requestAnimationFrame === 'function') {
@@ -738,7 +883,10 @@ export function createVisualizerApp() {
             }
             panelBoundsRafId = hostWin.requestAnimationFrame(() => {
                 panelBoundsRafId = 0;
-                if (!state.disposed) syncPanelDirection();
+                if (!state.disposed) {
+                    syncViewportWrapperBounds();
+                    syncPanelDirection();
+                }
             });
         }
     };
@@ -1585,7 +1733,7 @@ export function createVisualizerApp() {
             else switchTab(tableName);
         });
 
-        // 浮球收起态拖拽定位 + 轻点直达展开（10px 防误触阈值，移动/桌面全端稳定识别点击与拖拽）
+        // 浮球收起态拖拽定位 + 轻点直达展开（原生 capture+passive:false 防手机滚动劫持，坐标仅存本机避免 PC/手机互踩）
         $body.on(`pointerdown${EVENT_NS}`, `${rootSel}.acu-floating-collapsed .acu-nav-container.collapsed.acu-collapse-floating`, function (e) {
             const pe = e.originalEvent || e;
             if (!pe || typeof pe.clientX !== 'number' || typeof pe.clientY !== 'number') return;
@@ -1596,6 +1744,7 @@ export function createVisualizerApp() {
             const wrapEl = $wrap[0];
             if (!wrapEl) return;
 
+            const activePointerId = typeof pe.pointerId === 'number' ? pe.pointerId : null;
             const startRect = typeof wrapEl.getBoundingClientRect === 'function'
                 ? wrapEl.getBoundingClientRect()
                 : { left: 0, top: 0 };
@@ -1604,12 +1753,27 @@ export function createVisualizerApp() {
             const startY = pe.clientY;
             let latestPos = startPos;
             let dragged = false;
+            let finished = false;
 
+            e.preventDefault();
             e.stopPropagation();
+            if (activePointerId !== null && typeof navEl.setPointerCapture === 'function') {
+                try { navEl.setPointerCapture(activePointerId); } catch { /* ignore */ }
+            }
+
+            const dragWin = getHostWindow();
+            const useNativeDoc = Boolean(doc && typeof doc.addEventListener === 'function');
+            const preventScroll = touchEv => {
+                if (touchEv && touchEv.cancelable !== false && typeof touchEv.preventDefault === 'function') {
+                    touchEv.preventDefault();
+                }
+            };
 
             const onMove = moveEv => {
-                const m = moveEv.originalEvent || moveEv;
+                if (finished) return;
+                const m = moveEv && (moveEv.originalEvent || moveEv);
                 if (!m || typeof m.clientX !== 'number' || typeof m.clientY !== 'number') return;
+                if (activePointerId !== null && typeof m.pointerId === 'number' && m.pointerId !== activePointerId) return;
                 const dx = m.clientX - startX;
                 const dy = m.clientY - startY;
                 if (!dragged) {
@@ -1617,25 +1781,54 @@ export function createVisualizerApp() {
                     dragged = true;
                     $(navEl).addClass('acu-floating-dragging');
                 }
-                moveEv.preventDefault();
+                if (moveEv && typeof moveEv.preventDefault === 'function') moveEv.preventDefault();
                 latestPos = clampFloatingPos({ left: startPos.left + dx, top: startPos.top + dy });
                 wrapEl.style.setProperty('left', `${latestPos.left}px`, 'important');
                 wrapEl.style.setProperty('top', `${latestPos.top}px`, 'important');
+                wrapEl.style.setProperty('transform', 'none', 'important');
             };
             const onUp = upEv => {
-                $(doc).off(`pointermove${EVENT_NS}_float pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`);
+                if (finished) return;
+                const u = upEv && (upEv.originalEvent || upEv);
+                if (activePointerId !== null && u && typeof u.pointerId === 'number' && u.pointerId !== activePointerId) return;
+                finished = true;
+                if (useNativeDoc) {
+                    doc.removeEventListener('pointermove', onMove, { capture: true });
+                    doc.removeEventListener('pointerup', onUp, { capture: true });
+                    doc.removeEventListener('pointercancel', onUp, { capture: true });
+                    doc.removeEventListener('touchmove', preventScroll, { capture: true });
+                } else {
+                    $(doc).off(`pointermove${EVENT_NS}_float pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`);
+                }
+                if (dragWin && typeof dragWin.removeEventListener === 'function') {
+                    dragWin.removeEventListener('blur', onUp);
+                }
+                if (activePointerId !== null && typeof navEl.releasePointerCapture === 'function') {
+                    try { navEl.releasePointerCapture(activePointerId); } catch { /* ignore */ }
+                }
                 $(navEl).removeClass('acu-floating-dragging');
                 suppressFloatingExpandClick = true;
                 setTimeout(() => { suppressFloatingExpandClick = false; }, 280);
                 if (dragged) {
-                    saveConfig({ floatingCollapsePosition: latestPos });
-                } else if (upEv && upEv.type !== 'pointercancel') {
+                    saveFloatingPos(latestPos);
+                    syncViewportWrapperBounds();
+                } else if (!upEv || (upEv.type !== 'pointercancel' && upEv.type !== 'blur')) {
                     expandFromFloatingOrb();
                 }
             };
-            $(doc)
-                .on(`pointermove${EVENT_NS}_float`, onMove)
-                .on(`pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`, onUp);
+            if (useNativeDoc) {
+                doc.addEventListener('pointermove', onMove, { capture: true, passive: false });
+                doc.addEventListener('pointerup', onUp, { capture: true });
+                doc.addEventListener('pointercancel', onUp, { capture: true });
+                doc.addEventListener('touchmove', preventScroll, { capture: true, passive: false });
+            } else {
+                $(doc)
+                    .on(`pointermove${EVENT_NS}_float`, onMove)
+                    .on(`pointerup${EVENT_NS}_float pointercancel${EVENT_NS}_float`, onUp);
+            }
+            if (dragWin && typeof dragWin.addEventListener === 'function') {
+                dragWin.addEventListener('blur', onUp);
+            }
         });
 
         // 收起态点击展开（条形/药丸及无 pointer 事件环境兜底）

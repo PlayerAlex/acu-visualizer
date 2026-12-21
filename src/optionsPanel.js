@@ -78,28 +78,38 @@ export function syncViewportOptionsBounds() {
         return;
     }
 
-    const vw = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
-    const vh = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
-    const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
-    let left = 0;
-    let width = vw;
-    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
-        const r = anchorEl.getBoundingClientRect();
-        if (r.width > 120) {
-            left = Math.max(0, Math.round(r.left));
-            width = Math.max(260, Math.min(vw - left, Math.round(r.width)));
+    const vv = hostWin && hostWin.visualViewport;
+    const layoutW = (hostWin && hostWin.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 1024;
+    const layoutH = (hostWin && hostWin.innerHeight) || (doc.documentElement && doc.documentElement.clientHeight) || 768;
+    const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? Math.max(0, vv.offsetLeft) : 0;
+    const vvTop = vv && Number.isFinite(vv.offsetTop) ? Math.max(0, vv.offsetTop) : 0;
+    const vw = vv && Number.isFinite(vv.width) && vv.width > 0 ? Math.min(layoutW, vv.width) : layoutW;
+    const vh = vv && Number.isFinite(vv.height) && vv.height > 0 ? Math.min(layoutH, vv.height) : layoutH;
+    const viewportBottom = vvTop + vh;
+    let left = Math.round(vvLeft);
+    let width = Math.max(240, Math.round(vw));
+    if (vw > 768) {
+        const anchorEl = doc.querySelector('#chat') || doc.querySelector('#sheld');
+        if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+            const r = anchorEl.getBoundingClientRect();
+            if (r.width > 120) {
+                left = Math.max(0, Math.round(r.left));
+                width = Math.max(260, Math.min(Math.round(vw) - left, Math.round(r.width)));
+            }
         }
     }
     let bottomOffset = 10;
-    const sendForm = doc.querySelector('#send_form');
+    const sendForm = doc.querySelector('#send_form') || doc.querySelector('#form_sheld');
     if (sendForm && typeof sendForm.getBoundingClientRect === 'function') {
         const sr = sendForm.getBoundingClientRect();
-        if (sr.height > 10 && sr.top > vh * 0.45 && sr.top < vh) {
-            bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.55), Math.round(vh - sr.top + 8)));
+        if (sr.height > 10 && sr.top > vvTop + vh * 0.35 && sr.top < viewportBottom + 40) {
+            bottomOffset = Math.max(10, Math.min(Math.round(vh * 0.5), Math.round(viewportBottom - sr.top + 8)));
         }
     }
     el.style.setProperty('left', `${left}px`, 'important');
+    el.style.setProperty('right', 'auto', 'important');
     el.style.setProperty('width', `${width}px`, 'important');
+    el.style.setProperty('max-width', `${width}px`, 'important');
     el.style.setProperty('bottom', `${bottomOffset}px`, 'important');
 }
 

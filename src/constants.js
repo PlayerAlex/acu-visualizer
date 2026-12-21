@@ -3,7 +3,7 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.93';
+export const SCRIPT_VERSION = '14.94';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const EVENT_NS = '.acu_fe';
@@ -22,6 +22,7 @@ export const STORAGE_KEYS = {
     UI_CONFIG: 'acu_ui_config_v18',
     UI_COLLAPSE: 'acu_ui_collapse_state',
     TABLE_HEIGHTS: 'acu_table_heights',
+    FLOATING_POS: 'acu_fe_floating_pos_v1',
     REVERSE_TABLES: 'acu_reverse_tables',
     HIDDEN_TABLES: 'acu_hidden_tables',
     TABLE_STYLES: 'acu_table_styles',

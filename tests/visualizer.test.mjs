@@ -181,9 +181,11 @@ import {
     clearStorageCacheForTests,
     getConfig,
     getDashConfig,
+    getFloatingPos,
     getTableHeights,
     loadContextSnapshot,
     saveContextSnapshot,
+    saveFloatingPos,
 } from '../src/storage.js';
 import {
     getHistoryContextKey,
@@ -3755,5 +3757,206 @@ test('V14.93: 通知弹窗规划中与规划成功字色严格统一 + 单元格
         globalThis.window = prevWin;
         resetHostCacheForTests();
         clearStorageCacheForTests();
+    }
+});
+
+test('V14.94: 手机端悬浮球防顶出屏幕与消失（本机坐标隔离+visualViewport安全区+实测坐标自校正+输入框遮挡自动升格悬浮）', () => {
+    // 1. FLOATING_POS 必须按设备本地存储（不进入服务端跨端同步集，避免电脑大屏坐标把手机浮球顶出屏幕）
+    assert.equal(SYNCED_STORAGE_KEY_SET.has(STORAGE_KEYS.FLOATING_POS), false, '浮球坐标与屏幕尺寸强相关，不得跨端同步污染手机坐标');
+
+    const prevWin = globalThis.window;
+    const lsStore = new Map();
+    const delegatedHandlers = [];
+    const wrapperStyles = new Map();
+    const navStyles = new Map();
+    const panelStyles = new Map();
+    let wrapperRect = { left: 460, top: -120, right: 508, bottom: -72, width: 48, height: 48 };
+    let navRect = { left: 0, top: 640, right: 390, bottom: 720, width: 390, height: 80 };
+    let panelOpenDown = false;
+
+    // 预置用户状态：悬浮球收起态 + 来自 1920x1080 电脑同步过来的越界旧坐标
+    lsStore.set(STORAGE_KEYS.UI_COLLAPSE, 'true');
+    lsStore.set(STORAGE_KEYS.UI_CONFIG, JSON.stringify({
+        configVersion: CONFIG_VERSION,
+        collapseStyle: 'floating',
+        frontendPosition: 'bottom',
+        floatingCollapsePosition: { left: 1850, top: 960 },
+    }));
+
+    const makeStyleBag = bag => ({
+        setProperty(k, v) { bag.set(k, String(v)); },
+        removeProperty(k) { bag.delete(k); },
+        getPropertyValue(k) { return bag.get(k) || ''; },
+    });
+
+    const mockWrapDom = {
+        nodeType: 1,
+        parentElement: null,
+        style: makeStyleBag(wrapperStyles),
+        getBoundingClientRect: () => ({ ...wrapperRect }),
+    };
+    const mockNavDom = {
+        nodeType: 1,
+        offsetHeight: 80,
+        style: makeStyleBag(navStyles),
+        getBoundingClientRect: () => ({ ...navRect }),
+    };
+    const mockPanelDom = {
+        nodeType: 1,
+        style: makeStyleBag(panelStyles),
+        getBoundingClientRect: () => ({ left: 0, top: 100, right: 390, bottom: 400, width: 390, height: 300 }),
+    };
+
+    let bodyAppendCount = 0;
+    const mockBody = {
+        appendChild(el) {
+            bodyAppendCount++;
+            if (el) el.parentElement = mockBody;
+            return el;
+        },
+    };
+    const mockDoc = {
+        head: { appendChild() {} },
+        body: mockBody,
+        documentElement: { clientWidth: 980, clientHeight: 844 },
+        getElementById: () => null,
+        querySelector: sel => {
+            if (sel === '#top-bar') return { getBoundingClientRect: () => ({ top: 0, bottom: 44, left: 0, right: 390, width: 390, height: 44 }) };
+            if (sel === '#send_form') return { getBoundingClientRect: () => ({ top: 630, bottom: 690, left: 0, right: 390, width: 390, height: 60 }) };
+            return null;
+        },
+        createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+        addEventListener() {},
+        removeEventListener() {},
+    };
+
+    const makeJqObj = (sel, meta = {}) => {
+        const el = meta.el || (
+            sel === '#acu-data-area' ? mockPanelDom
+                : (typeof sel === 'string' && sel.includes('#acu-nav-bar') ? mockNavDom : mockWrapDom)
+        );
+        const obj = {
+            length: meta.length ?? 1,
+            0: el,
+            on(ev, a, b) {
+                if (typeof a === 'string' && typeof b === 'function') {
+                    delegatedHandlers.push({ ev, sel: a, fn: b });
+                }
+                return obj;
+            },
+            off() { return obj; },
+            addClass() { return obj; },
+            removeClass() { return obj; },
+            toggleClass(cls, force) {
+                if (sel === '#acu-data-area' && cls === 'acu-open-down') panelOpenDown = Boolean(force);
+                return obj;
+            },
+            hasClass() { return false; },
+            attr() { return obj; },
+            removeAttr() { return obj; },
+            css() { return obj; },
+            html() { return obj; },
+            find(childSel) {
+                if (childSel === '#acu-nav-bar') return makeJqObj('#acu-nav-bar', { el: mockNavDom });
+                return makeJqObj(childSel);
+            },
+            filter() { return obj; },
+            each() { return obj; },
+            not() { return makeJqObj('', { length: 0 }); },
+            last() { return obj; },
+            closest() { return makeJqObj('.acu-wrapper', { el: mockWrapDom }); },
+            parent() { return makeJqObj('body', { el: mockWrapDom.parentElement || mockBody }); },
+            append(child) {
+                if (child && child[0]) child[0].parentElement = mockBody;
+                return obj;
+            },
+            remove() { return obj; },
+            scrollTop() { return 0; },
+        };
+        return obj;
+    };
+
+    const mockWin = {
+        // 模拟手机真实场景：布局视口被撑大至 980x844，而实际可见屏幕 visualViewport 仅 390x700
+        innerWidth: 980,
+        innerHeight: 844,
+        visualViewport: { width: 390, height: 700, offsetLeft: 0, offsetTop: 0, addEventListener() {}, removeEventListener() {} },
+        document: mockDoc,
+        jQuery: sel => makeJqObj(sel),
+        $: sel => makeJqObj(sel),
+        toastr: { info() {}, success() {}, warning() {}, error() {} },
+        localStorage: {
+            getItem: k => (lsStore.has(k) ? lsStore.get(k) : null),
+            setItem: (k, v) => lsStore.set(k, String(v)),
+            removeItem: k => lsStore.delete(k),
+        },
+        AutoCardUpdaterAPI: {
+            exportTableAsJson: () => ({
+                sheet_items: { name: '物品表', orderNo: 0, content: [['row_id', '名称'], ['1', '怀表']] },
+            }),
+        },
+        addEventListener() {},
+        removeEventListener() {},
+    };
+    mockWin.parent = mockWin;
+    mockWin.top = mockWin;
+
+    try {
+        globalThis.window = mockWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+
+        // 验证 getFloatingPos 拒绝空值/null，避免 Number(null)===0 陷阱
+        lsStore.set(STORAGE_KEYS.FLOATING_POS, JSON.stringify({ left: null, top: '' }));
+        clearStorageCacheForTests();
+        assert.equal(getFloatingPos(), null, '无效的 null/空字符串坐标不应被误读为 0');
+        saveFloatingPos({ left: 120.6, top: 240.2 });
+        assert.deepEqual(getFloatingPos(), { left: 121, top: 240 });
+        saveFloatingPos(null);
+
+        // 2. 挂载后在 390x700 visualViewport 下，即便残留 PC 1850x960 坐标且宿主滚动根把 rect 顶到 (460, -120) 屏幕外，也必须强行约束并拉回可视区
+        const app = createVisualizerApp();
+        app.mount();
+
+        const orbLeft = parseInt(wrapperStyles.get('left'), 10);
+        const orbTop = parseInt(wrapperStyles.get('top'), 10);
+        assert.ok(orbLeft >= 10 && orbLeft <= 390 - 48 - 10, `手机浮球 left 必须严格落在 390px visualViewport 内 (实际: ${orbLeft})`);
+        assert.ok(orbTop >= 52 && orbTop <= 700 - 48 - 10, `手机浮球 top 必须严格落在 #top-bar 与 700px visualViewport 内 (实际: ${orbTop})`);
+        assert.ok(String(wrapperStyles.get('transform') || '').includes('translate3d('), '实测 rect 越界出屏时必须自动用 translate3d 拉回可视区');
+        assert.equal(mockWrapDom.parentElement, mockBody, '悬浮球必须直接挂载在 document.body 下');
+
+        // 3. 点击展开浮球：原 #chat 锚点被 #send_form (top=630) 遮挡（rect.top=640, bottom=720）→ 必须立即升格为 floatingOverlayActive 视口悬浮展开，绝不让面板和浮球一起消失
+        wrapperRect = { left: 0, top: 640, right: 390, bottom: 720, width: 390, height: 80 };
+        navRect = { left: 0, top: 640, right: 390, bottom: 720, width: 390, height: 80 };
+        const orbClick = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-nav-container.collapsed'));
+        assert.ok(orbClick);
+        orbClick.fn({ stopPropagation() {} });
+        assert.equal(app.state.isCollapsed, false);
+        assert.equal(app.state.floatingOverlayActive, true, '锚点被底部输入框遮挡时，点击浮球必须自动升格为可视区悬浮展开');
+        assert.equal(wrapperStyles.get('width'), '390px', '移动端悬浮展开宽度必须严格贴合 390px visualViewport');
+
+        // 4. 极端小屏/弹出软键盘场景：wrapper 上方仅剩 88px（top=150, topSafeY=52），绝不应强行给 180px 顶出屏幕上方，而应向下展开
+        wrapperRect = { left: 0, top: 150, right: 390, bottom: 230, width: 390, height: 80 };
+        navRect = { left: 0, top: 150, right: 390, bottom: 230, width: 390, height: 80 };
+        const navBtnClick = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-nav-btn'));
+        assert.ok(navBtnClick);
+        navBtnClick.fn.call({ __isNav: true }, { stopPropagation() {} });
+        app.renderInterface(false);
+        // 触发一次 switchTab（带 data-table）以刷新 computePanelAvailableBounds
+        const tabClick = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-nav-btn'));
+        tabClick.fn.call(mockNavDom, { stopPropagation() {} });
+        // 直接切到「物品表」并检查 panel 方向与上限（因 mock attr 返回 obj，改由 renderInterface 校验）
+        lsStore.set(STORAGE_KEYS.ACTIVE_TAB, JSON.stringify('物品表'));
+        clearStorageCacheForTests();
+        app.renderInterface(false);
+        assert.equal(panelOpenDown, true, '上方空间不足时数据面板应自动向下展开，绝不顶出屏幕上沿');
+        assert.ok(parseInt(panelStyles.get('max-height'), 10) <= 460, '面板 max-height 必须严格受限于真实可视剩余空间');
+
+        app.dispose();
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        invalidateAllCaches({ keepSnapshots: false });
+        resetKvStoreForTests();
     }
 });
