@@ -701,9 +701,16 @@ export function buildDatabaseThemeCss(
     const radiusSm = isSoftRadius ? '10px' : '6px';
 
     // 严格仅匹配外层气泡卡片（兼容 BEM __card/__panel/__surface 外壳），排除内层文本/图标子元素及透明定位包裹层
-    const NOT_INNER_CHILD = ':not([class*="-body"]):not([class*="__body"]):not([class*="-content"]):not([class*="__content"]):not([class*="-head"]):not([class*="__head"]):not([class*="-header"]):not([class*="__header"]):not([class*="-title"]):not([class*="__title"]):not([class*="-text"]):not([class*="__text"]):not([class*="-msg"]):not([class*="__msg"]):not([class*="-message"]):not([class*="__message"]):not([class*="-dot"]):not([class*="__dot"]):not([class*="-icon"]):not([class*="__icon"]):not([class*="-indicator"]):not([class*="__indicator"]):not([class*="-row"]):not([class*="__row"]):not([class*="-actions"]):not([class*="__actions"]):not([class*="-close"]):not([class*="__close"]):not([class*="-detail"]):not([class*="__detail"]):not([class*="-container"]):not([class*="__container"]):not([class*="-wrap"]):not([class*="__wrap"]):not([class*="-wrapper"]):not([class*="__wrapper"]):not([class*="-host"]):not([class*="__host"]):not([class*="-layer"]):not([class*="__layer"]):not([class*="-root"]):not([class*="__root"]):not([class*="-anchor"]):not([class*="__anchor"]):not([class*="-stack"]):not([class*="__stack"]):not([class*="-list"]):not([class*="__list"]):not([id*="container"]):not([id*="host"]):not([id*="root"]):not([id*="wrap"]):not(button)';
+    // 注意：绝不可使用 :not([class*="-anchor"])，否则会误杀数据库 NoticeBubble.vue 的 .acu-notice-bubble.is-anchored 导致白边上描边失效！
+    const NOT_INNER_CHILD = ':not([class*="-body"]):not([class*="__body"]):not([class*="-content"]):not([class*="__content"]):not([class*="-head"]):not([class*="__head"]):not([class*="-header"]):not([class*="__header"]):not([class*="-title"]):not([class*="__title"]):not([class*="-text"]):not([class*="__text"]):not([class*="-msg"]):not([class*="__msg"]):not([class*="-message"]):not([class*="__message"]):not([class*="-dot"]):not([class*="__dot"]):not([class*="-icon"]):not([class*="__icon"]):not([class*="-indicator"]):not([class*="__indicator"]):not([class*="-row"]):not([class*="__row"]):not([class*="-actions"]):not([class*="__actions"]):not([class*="-close"]):not([class*="__close"]):not([class*="-detail"]):not([class*="__detail"]):not([class*="-tools"]):not([class*="__tools"]):not([class*="-tail"]):not([class*="__tail"]):not([class*="-hint"]):not([class*="__hint"]):not([class*="-container"]):not([class*="__container"]):not([class*="-wrap"]):not([class*="__wrap"]):not([class*="-wrapper"]):not([class*="__wrapper"]):not([class*="-host"]):not([class*="__host"]):not([class*="-layer"]):not([class*="__layer"]):not([class*="-root"]):not([class*="__root"]):not([class*="__anchor"]):not([class*="-stack"]):not([class*="__stack"]):not([class*="-list"]):not([class*="__list"]):not([id*="container"]):not([id*="host"]):not([id*="root"]):not([id*="wrap"]):not(button)';
     const prefix = inShadow ? '' : 'html body ';
     const bubbleOuterSelectors = [
+        // 精准直击 龙血玄黄·数据库 2.2+ NoticeBubble.vue 真实根节点（覆盖 is-anchored 贴桌宠态与 is-docked 角落停靠态，彻底压掉 scoped inset 0 1px 0 #fff 白边）
+        `${prefix}.acu-desk-pet-layer .acu-notice-bubble`,
+        `${prefix}.acu-notice-bubble.is-anchored`,
+        `${prefix}.acu-notice-bubble.is-docked`,
+        `${prefix}.acu-notice-bubble[class*="acu-notice-bubble--"]`,
+        `${prefix}.acu-notice-bubble`,
         `${prefix}#acu-app-v2 [class*="notice-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}#acu-app-v2 [class*="pet-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}#acu-app-v2 .acu-v2-app > :not(.acu-v2-app__shell) > [role="status"]${NOT_INNER_CHILD}`,
@@ -727,12 +734,14 @@ export function buildDatabaseThemeCss(
         `${prefix}[id*="acu-desk-pet-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}[id*="acu-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}[id*="acu-notify"]${NOT_INNER_CHILD}`,
-        `${prefix}.acu-notice-bubble${NOT_INNER_CHILD}`,
         `${prefix}.acu-v2-notice-bubble${NOT_INNER_CHILD}`,
         `${prefix}[data-acu-notice-bubble]${NOT_INNER_CHILD}`,
         ...(Array.isArray(extraBubbleSelectors) ? extraBubbleSelectors.map(s => normalizeBubbleOverrideSelector(s, inShadow)).filter(Boolean) : []),
     ];
     const bubbleDotSelectors = [
+        // 精准直击 NoticeBubble.vue 真实标题前状态色点伪元素（消除 box-shadow: 0 0 0 3px 外光环）
+        `${prefix}.acu-notice-bubble .acu-notice-bubble__heading::before`,
+        `${prefix}.acu-notice-bubble__heading::before`,
         `${prefix}#acu-app-v2 [class*="bubble"] [class*="dot"]`,
         `${prefix}#acu-app-v2 [class*="notice"] [class*="dot"]`,
         `${prefix}[class*="acu-notice"] [class*="dot"]`,
@@ -756,17 +765,23 @@ export function buildDatabaseThemeCss(
         : '';
     const bubblePreStyleCss = config.syncDbPopup !== false
         ? `
-        /* 提前接管外层通知气泡底板/文字/边框色并彻底抹除浅色顶边白色内阴影（上描边），消除刷新进入酒馆时的闪屏与白边 */
+        /* 提前接管外层通知气泡底板/文字/边框色并彻底抹除 NoticeBubble.vue 顶部白色内阴影（inset 0 1px 0 #fff），消除 is-anchored / is-docked 白边 */
         ${bubbleOuterSelectors.join(',\n        ')} {
             background: ${bubbleSurface} !important;
             background-image: none !important;
             color: ${t.textMain} !important;
+            border: 1px solid ${v2Border2} !important;
             border-color: ${v2Border2} !important;
             border-top-color: ${v2Border2} !important;
             border-top-width: 1px !important;
             box-shadow: 0 10px 28px ${t.shadow} !important;
+        }
+        ${prefix}.acu-notice-bubble .acu-notice-bubble__tail,
+        ${prefix}.acu-notice-bubble__tail {
+            background: ${bubbleSurface} !important;
+            border-color: ${v2Border2} !important;
         }${pseudoResetCss}
-        /* 消除气泡状态圆点的刺眼荧光光晕，保持克制利落的纯色圆点 */
+        /* 消除气泡状态圆点（含 .acu-notice-bubble__heading::before）的外发光环，保持克制利落的纯色圆点 */
         ${bubbleDotSelectors.join(',\n        ')} {
             box-shadow: none !important;
             filter: none !important;
@@ -974,6 +989,59 @@ function mergeUniqueStrings(a, b) {
     return out;
 }
 
+function savePreloadDbCss(cssText) {
+    try {
+        const hw = getHostWindow();
+        const ls = (hw && hw.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+        if (!ls) return;
+        if (cssText && typeof cssText === 'string' && cssText.length <= 65536) {
+            if (ls.getItem(STORAGE_KEYS.DB_BEAUTIFY_PRELOAD) !== cssText) {
+                ls.setItem(STORAGE_KEYS.DB_BEAUTIFY_PRELOAD, cssText);
+            }
+        } else if (typeof ls.removeItem === 'function') {
+            ls.removeItem(STORAGE_KEYS.DB_BEAUTIFY_PRELOAD);
+        }
+    } catch {
+        // ignore quota or readonly storage
+    }
+}
+
+/**
+ * 0ms 同步预注入：在脚本求值首行（早于 $(document).ready 与 IndexedDB 读取）立即向所有宿主文档挂载数据库气泡去白边覆写样式
+ */
+export function preloadDatabaseStylesFromCache() {
+    try {
+        const hw = getHostWindow();
+        const ls = (hw && hw.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+        if (!ls || typeof ls.getItem !== 'function') return false;
+        const cachedCss = ls.getItem(STORAGE_KEYS.DB_BEAUTIFY_PRELOAD);
+        if (!cachedCss || typeof cachedCss !== 'string' || !cachedCss.trim()) return false;
+        let applied = false;
+        for (const doc of collectToastDocuments()) {
+            try {
+                if (!doc || !doc.head) continue;
+                let styleEl = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
+                if (!styleEl) {
+                    styleEl = doc.createElement('style');
+                    styleEl.id = STYLE_IDS.DB_BEAUTIFY;
+                    doc.head.appendChild(styleEl);
+                } else if (doc.head.lastElementChild !== styleEl) {
+                    doc.head.appendChild(styleEl);
+                }
+                if (styleEl.textContent !== cachedCss) {
+                    styleEl.textContent = cachedCss;
+                }
+                applied = true;
+            } catch {
+                // ignore
+            }
+        }
+        return applied;
+    } catch {
+        return false;
+    }
+}
+
 export function injectDatabaseStyles(config, { forceBubbleSync = true } = {}) {
     const doc = getHostDocument();
     if (!doc || !doc.head) return;
@@ -994,22 +1062,32 @@ export function injectDatabaseStyles(config, { forceBubbleSync = true } = {}) {
         saveCachedBubbleSelectors(extraBubbleSelectors, extraDotSelectors, extraPseudoSelectors);
     }
     const css = buildDatabaseThemeCss(config, extraBubbleSelectors, extraDotSelectors, extraPseudoSelectors);
+    savePreloadDbCss(css);
     const v2Root = doc.getElementById('acu-app-v2');
     const effectiveId = resolveEffectiveDbThemeId(config);
     const shadowRoots = collectHostBubbleShadowRoots(doc);
+    const allDocs = collectToastDocuments();
+    if (!allDocs.includes(doc)) allDocs.unshift(doc);
 
     if (css) {
-        let styleEl = existing;
-        if (!styleEl) {
-            styleEl = doc.createElement('style');
-            styleEl.id = STYLE_IDS.DB_BEAUTIFY;
-            doc.head.appendChild(styleEl);
-        } else if (doc.head.lastElementChild !== styleEl) {
-            // 始终置于 head 末尾，压过数据库懒加载后追加的 <style id="acu-v2-theme"> 与气泡样式表
-            doc.head.appendChild(styleEl);
-        }
-        if (styleEl.textContent !== css) {
-            styleEl.textContent = css;
+        for (const targetDoc of allDocs) {
+            try {
+                if (!targetDoc || !targetDoc.head) continue;
+                let styleEl = targetDoc === doc ? existing : targetDoc.getElementById(STYLE_IDS.DB_BEAUTIFY);
+                if (!styleEl) {
+                    styleEl = targetDoc.createElement('style');
+                    styleEl.id = STYLE_IDS.DB_BEAUTIFY;
+                    targetDoc.head.appendChild(styleEl);
+                } else if (targetDoc.head.lastElementChild !== styleEl) {
+                    // 始终置于 head 末尾，压过数据库懒加载后追加的 <style id="acu-v2-theme"> 与气泡样式表
+                    targetDoc.head.appendChild(styleEl);
+                }
+                if (styleEl.textContent !== css) {
+                    styleEl.textContent = css;
+                }
+            } catch {
+                // ignore
+            }
         }
         const themeObj = effectiveId ? getResolvedThemeVars(effectiveId) : null;
         if (v2Root && themeObj?.colorScheme) {
@@ -1050,7 +1128,14 @@ export function injectDatabaseStyles(config, { forceBubbleSync = true } = {}) {
             }
         }
     } else {
-        if (existing) existing.remove();
+        for (const targetDoc of allDocs) {
+            try {
+                const el = targetDoc === doc ? existing : targetDoc?.getElementById?.(STYLE_IDS.DB_BEAUTIFY);
+                if (el) el.remove();
+            } catch {
+                // ignore
+            }
+        }
         if (v2Root) v2Root.style.removeProperty('color-scheme');
         for (const sr of shadowRoots) {
             try {
@@ -3451,6 +3536,8 @@ export function buildMainStylesText() {
             height: 100vh !important;
             height: 100dvh !important;
             background: var(--acu-overlay-bg, rgba(0, 0, 0, 0.6)) !important;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
             z-index: 31010 !important;
             display: flex !important;
             align-items: center !important;
@@ -3459,6 +3546,10 @@ export function buildMainStylesText() {
             animation: acuFadeIn 160ms var(--acu-ease-standard);
         }
         @keyframes acuFadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes acuDialogPop {
+            from { opacity: 0; transform: scale(0.975) translateY(6px); }
+            to { opacity: 1; transform: scale(1) translateY(0); }
+        }
 
         .acu-preview-overlay${R} .acu-data-card {
             width: min(92vw, 440px) !important;
@@ -3515,14 +3606,20 @@ export function buildMainStylesText() {
             overflow: hidden !important;
         }
         .acu-edit-overlay${R} .acu-edit-dialog.acu-settings-dialog {
-            width: min(92vw, 760px) !important;
-            max-width: min(92vw, 760px) !important;
-            height: min(84dvh, 620px) !important;
+            width: min(92vw, 800px) !important;
+            max-width: min(92vw, 800px) !important;
+            height: min(86dvh, 640px) !important;
             max-height: min(88dvh, 680px) !important;
+            border-radius: 16px !important;
+            border: 1px solid color-mix(in srgb, var(--acu-text-main) 11%, transparent) !important;
+            box-shadow: 0 28px 72px rgba(0, 0, 0, 0.52), 0 4px 16px rgba(0, 0, 0, 0.28) !important;
             text-align: left !important;
         }
+        .acu-edit-overlay${R} .acu-settings-mobile-header {
+            display: none !important;
+        }
 
-        /* 全新分栏设置工作区（左侧分类导航 + 右侧卡片主工作区，移动端自动切顶部横向胶囊栏） */
+        /* 全新一体式双栏设置工作室（桌面全高左侧导航栏 + 右侧极简粘性标题与无套娃卡片流，移动端平滑切换） */
         .acu-edit-overlay${R} .acu-settings-workspace {
             flex: 1 1 0% !important;
             min-height: 0 !important;
@@ -3533,23 +3630,65 @@ export function buildMainStylesText() {
             overflow: hidden !important;
         }
         .acu-edit-overlay${R} .acu-settings-sidebar {
-            flex: 0 0 172px !important;
-            width: 172px !important;
-            padding: 12px 10px !important;
-            background: color-mix(in srgb, var(--acu-table-head) 75%, var(--acu-bg-panel)) !important;
-            border-right: 1px solid var(--acu-border) !important;
+            flex: 0 0 198px !important;
+            width: 198px !important;
+            padding: 16px 12px 14px !important;
+            background: color-mix(in srgb, var(--acu-bg-panel) 88%, var(--acu-table-head) 12%) !important;
+            border-right: 1px solid color-mix(in srgb, var(--acu-border) 42%, transparent) !important;
             display: flex !important;
             flex-direction: column !important;
-            gap: 4px !important;
+            gap: 14px !important;
             overflow-y: auto !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-brand {
+            display: flex !important;
+            align-items: center !important;
+            gap: 9px !important;
+            padding: 2px 6px 6px !important;
+            flex-shrink: 0 !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-brand-icon {
+            width: 28px !important;
+            height: 28px !important;
+            border-radius: 8px !important;
+            background: color-mix(in srgb, var(--acu-accent) 18%, transparent) !important;
+            color: var(--acu-accent) !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            font-size: 13px !important;
+            flex-shrink: 0 !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-brand-text {
+            font-size: 14.5px !important;
+            font-weight: 700 !important;
+            color: var(--acu-text-main) !important;
+            letter-spacing: -0.01em;
+            white-space: nowrap !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-brand .acu-version-badge {
+            margin-left: auto !important;
+            padding: 2px 6px !important;
+            border-radius: 999px !important;
+            background: color-mix(in srgb, var(--acu-text-main) 7%, transparent) !important;
+            color: var(--acu-text-sub) !important;
+            font-size: 10.5px !important;
+            font-weight: 600 !important;
+            line-height: 1.3 !important;
+            opacity: 0.88 !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-nav-list {
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 3px !important;
         }
         .acu-edit-overlay${R} button.acu-settings-nav-item {
             width: 100% !important;
-            min-height: 36px !important;
+            min-height: 38px !important;
             margin: 0 !important;
-            padding: 0 11px !important;
+            padding: 0 12px !important;
             border: 1px solid transparent !important;
-            border-radius: 8px !important;
+            border-radius: 10px !important;
             background: transparent !important;
             color: var(--acu-text-sub) !important;
             font-size: 13px !important;
@@ -3557,32 +3696,92 @@ export function buildMainStylesText() {
             display: flex !important;
             align-items: center !important;
             justify-content: flex-start !important;
-            gap: 9px !important;
+            gap: 10px !important;
             cursor: pointer !important;
             text-align: left !important;
             box-shadow: none !important;
-            transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard) !important;
+            transition: background-color 140ms var(--acu-ease-standard), color 140ms var(--acu-ease-standard) !important;
         }
         .acu-edit-overlay${R} button.acu-settings-nav-item i {
             width: 16px !important;
             text-align: center !important;
             font-size: 13px !important;
-            opacity: 0.85;
+            opacity: 0.78;
             flex-shrink: 0 !important;
+            transition: color 140ms var(--acu-ease-standard), opacity 140ms var(--acu-ease-standard) !important;
         }
         .acu-edit-overlay${R} button.acu-settings-nav-item:hover {
-            background: var(--acu-table-hover) !important;
+            background: color-mix(in srgb, var(--acu-text-main) 6%, transparent) !important;
             color: var(--acu-text-main) !important;
         }
+        .acu-edit-overlay${R} button.acu-settings-nav-item:hover i {
+            opacity: 1;
+        }
         .acu-edit-overlay${R} button.acu-settings-nav-item.active {
-            background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-card-bg)) !important;
-            border-color: color-mix(in srgb, var(--acu-accent) 38%, var(--acu-border)) !important;
+            background: color-mix(in srgb, var(--acu-accent) 15%, transparent) !important;
+            border-color: transparent !important;
             color: var(--acu-text-main) !important;
             font-weight: 600 !important;
         }
         .acu-edit-overlay${R} button.acu-settings-nav-item.active i {
             color: var(--acu-accent) !important;
             opacity: 1;
+        }
+        .acu-edit-overlay${R} .acu-settings-main {
+            flex: 1 1 0% !important;
+            min-width: 0 !important;
+            min-height: 0 !important;
+            height: 100% !important;
+            display: flex !important;
+            flex-direction: column !important;
+            background: var(--acu-dialog-bg, var(--acu-bg-panel)) !important;
+            overflow: hidden !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-pane-header {
+            flex: 0 0 auto !important;
+            height: 54px !important;
+            padding: 0 22px 0 24px !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            gap: 12px !important;
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 36%, transparent) !important;
+            background: transparent !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-pane-heading {
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 9px !important;
+            min-width: 0 !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-pane-icon {
+            color: var(--acu-accent) !important;
+            font-size: 14px !important;
+            opacity: 0.92;
+        }
+        .acu-edit-overlay${R} .acu-settings-pane-title {
+            font-size: 15.5px !important;
+            font-weight: 700 !important;
+            color: var(--acu-text-main) !important;
+            letter-spacing: -0.01em;
+        }
+        .acu-edit-overlay${R} .acu-settings-pane-header button.acu-close-btn {
+            width: 30px !important;
+            height: 30px !important;
+            min-width: 30px !important;
+            min-height: 30px !important;
+            border-radius: 999px !important;
+            border: 1px solid transparent !important;
+            background: transparent !important;
+            color: var(--acu-text-sub) !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            transition: background-color 140ms ease, color 140ms ease !important;
+        }
+        .acu-edit-overlay${R} .acu-settings-pane-header button.acu-close-btn:hover {
+            background: color-mix(in srgb, var(--acu-text-main) 8%, transparent) !important;
+            color: var(--acu-text-main) !important;
         }
         .acu-edit-overlay${R} .acu-settings-pane {
             flex: 1 1 0% !important;
@@ -3592,7 +3791,7 @@ export function buildMainStylesText() {
             min-height: 0 !important;
             overflow-y: auto !important;
             overflow-x: hidden !important;
-            padding: 16px 20px 20px !important;
+            padding: 18px 24px 28px !important;
             overscroll-behavior: contain;
             -webkit-overflow-scrolling: touch;
             touch-action: pan-y;
@@ -3603,7 +3802,7 @@ export function buildMainStylesText() {
         .acu-edit-overlay${R} .acu-settings-panel {
             display: flex !important;
             flex-direction: column !important;
-            gap: 16px !important;
+            gap: 20px !important;
         }
         .acu-edit-overlay${R} .acu-set-section {
             display: flex !important;
@@ -3615,27 +3814,29 @@ export function buildMainStylesText() {
             align-items: center !important;
             justify-content: space-between !important;
             gap: 8px !important;
-            font-size: 12px !important;
-            font-weight: 700 !important;
+            font-size: 11.5px !important;
+            font-weight: 600 !important;
             color: var(--acu-text-sub) !important;
-            padding: 0 2px !important;
-            letter-spacing: 0.02em;
+            opacity: 0.78;
+            padding: 0 4px !important;
+            letter-spacing: 0.04em;
             text-align: left !important;
         }
         .acu-edit-overlay${R} .acu-set-card {
-            background: var(--acu-card-bg) !important;
-            border: 1px solid var(--acu-border) !important;
-            border-radius: 10px !important;
-            padding: 4px 14px !important;
+            background: color-mix(in srgb, var(--acu-card-bg) 94%, var(--acu-text-main) 6%) !important;
+            border: 1px solid color-mix(in srgb, var(--acu-border) 42%, transparent) !important;
+            border-radius: 13px !important;
+            padding: 0 !important;
+            overflow: hidden !important;
             display: flex !important;
             flex-direction: column !important;
         }
         .acu-edit-overlay${R} .acu-set-card-padded {
-            padding: 12px 14px !important;
-            gap: 10px !important;
+            padding: 14px 16px !important;
+            gap: 12px !important;
         }
         .acu-edit-overlay${R} .acu-set-block {
-            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 30%, transparent) !important;
         }
         .acu-edit-overlay${R} .acu-set-block:last-child {
             border-bottom: none !important;
@@ -3643,35 +3844,205 @@ export function buildMainStylesText() {
         .acu-edit-overlay${R} .acu-set-block > .acu-setting-row {
             border-bottom: none !important;
         }
+        /* 无套娃全宽柔色子面板：告别框中框，使用轻柔沉降底色与淡雅 ↳ 缩进表达父子层级 */
         .acu-edit-overlay${R} .acu-set-subpanel {
-            margin: 0 0 10px 0 !important;
-            padding: 4px 12px !important;
-            border-radius: 8px !important;
-            border: 1px solid var(--acu-border) !important;
-            background: color-mix(in srgb, var(--acu-table-head) 75%, var(--acu-bg-panel)) !important;
-            animation: acuSubRowReveal 160ms var(--acu-ease-standard);
+            margin: 0 !important;
+            padding: 2px 16px 4px 32px !important;
+            border-radius: 0 !important;
+            border: none !important;
+            border-top: 1px dashed color-mix(in srgb, var(--acu-border) 34%, transparent) !important;
+            background: color-mix(in srgb, var(--acu-bg-panel) 54%, var(--acu-card-bg) 46%) !important;
+            animation: acuSubRowReveal 150ms var(--acu-ease-standard);
         }
         .acu-edit-overlay${R} .acu-set-subpanel[hidden] {
             display: none !important;
         }
         .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-row {
-            padding: 7px 0 !important;
-            min-height: 36px !important;
+            padding: 9px 0 !important;
+            min-height: 40px !important;
             margin: 0 !important;
             background: transparent !important;
             border-left: none !important;
             border-radius: 0 !important;
-            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 48%, transparent) !important;
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 24%, transparent) !important;
+        }
+        .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-row:hover {
+            background: transparent !important;
         }
         .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-row:last-child {
             border-bottom: none !important;
         }
         .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-label {
+            display: inline-flex !important;
+            align-items: center !important;
             font-size: 12.5px !important;
             color: var(--acu-text-sub) !important;
         }
         .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-label::before {
+            content: '↳' !important;
+            display: inline-block !important;
+            margin-right: 7px !important;
+            font-size: 11px !important;
+            opacity: 0.45 !important;
+            flex-shrink: 0 !important;
+        }
+        /* 可视化背景主题快选色球条（单行流畅滚轮/触控横滑，所见即所得） */
+        .acu-edit-overlay${R} .acu-theme-quick-strip {
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 6px !important;
+            padding: 2px 16px 12px !important;
+            overflow-x: auto !important;
+            overflow-y: hidden !important;
+            scrollbar-width: none !important;
+            -webkit-overflow-scrolling: touch !important;
+        }
+        .acu-edit-overlay${R} .acu-theme-quick-strip::-webkit-scrollbar {
             display: none !important;
+        }
+        .acu-edit-overlay${R} button.acu-theme-swatch-chip {
+            flex: 0 0 auto !important;
+            width: auto !important;
+            height: 30px !important;
+            margin: 0 !important;
+            padding: 0 10px 0 7px !important;
+            border-radius: 999px !important;
+            border: 1px solid color-mix(in srgb, var(--acu-border) 48%, transparent) !important;
+            background: color-mix(in srgb, var(--acu-bg-panel) 62%, var(--acu-card-bg) 38%) !important;
+            color: var(--acu-text-sub) !important;
+            font-size: 12px !important;
+            font-weight: 500 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 6px !important;
+            white-space: nowrap !important;
+            cursor: pointer !important;
+            box-shadow: none !important;
+            transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, transform 140ms ease !important;
+        }
+        .acu-edit-overlay${R} button.acu-theme-swatch-chip:hover {
+            border-color: color-mix(in srgb, var(--acu-accent) 55%, var(--acu-border)) !important;
+            color: var(--acu-text-main) !important;
+            background: color-mix(in srgb, var(--acu-text-main) 6%, var(--acu-card-bg)) !important;
+        }
+        .acu-edit-overlay${R} button.acu-theme-swatch-chip.active {
+            border-color: var(--acu-accent) !important;
+            background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-card-bg)) !important;
+            color: var(--acu-text-main) !important;
+            font-weight: 600 !important;
+        }
+        .acu-edit-overlay${R} .acu-theme-swatch-orb {
+            width: 14px !important;
+            height: 14px !important;
+            border-radius: 50% !important;
+            border: 1px solid color-mix(in srgb, var(--acu-text-main) 22%, transparent) !important;
+            flex-shrink: 0 !important;
+        }
+        /* 三列字号紧凑度量条（告别三行超宽空白留白） */
+        .acu-edit-overlay${R} .acu-font-metrics-grid {
+            display: grid !important;
+            grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 30%, transparent) !important;
+        }
+        .acu-edit-overlay${R} .acu-font-metric-cell {
+            padding: 12px 14px !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: flex-start !important;
+            gap: 8px !important;
+            border-right: 1px solid color-mix(in srgb, var(--acu-border) 28%, transparent) !important;
+        }
+        .acu-edit-overlay${R} .acu-font-metric-cell:last-child {
+            border-right: none !important;
+        }
+        .acu-edit-overlay${R} .acu-font-metric-label {
+            font-size: 12px !important;
+            font-weight: 500 !important;
+            color: var(--acu-text-sub) !important;
+            text-align: left !important;
+        }
+        .acu-edit-overlay${R} .acu-font-metric-cell .acu-stepper {
+            width: 100% !important;
+            justify-content: space-between !important;
+        }
+        .acu-edit-overlay${R} .acu-font-metric-cell .acu-stepper-value {
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+        }
+        /* 现代胶囊拨动开关（替代冗余的 [启用|禁用] 方块） */
+        .acu-edit-overlay${R} button.acu-setting-switch {
+            width: auto !important;
+            min-width: 42px !important;
+            height: 24px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: none !important;
+            background: transparent !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            cursor: pointer !important;
+            flex-shrink: 0 !important;
+            box-shadow: none !important;
+        }
+        .acu-edit-overlay${R} .acu-switch-track {
+            position: relative !important;
+            width: 42px !important;
+            height: 24px !important;
+            border-radius: 999px !important;
+            background: color-mix(in srgb, var(--acu-text-main) 14%, var(--acu-input-bg, var(--acu-bg-panel))) !important;
+            border: 1px solid color-mix(in srgb, var(--acu-border) 55%, transparent) !important;
+            transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease !important;
+            display: block !important;
+        }
+        .acu-edit-overlay${R} .acu-switch-thumb {
+            position: absolute !important;
+            top: 2px !important;
+            left: 2px !important;
+            width: 18px !important;
+            height: 18px !important;
+            border-radius: 50% !important;
+            background: color-mix(in srgb, var(--acu-text-main) 88%, #ffffff) !important;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32) !important;
+            transform: translateX(0) !important;
+            transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease !important;
+        }
+        .acu-edit-overlay${R} button.acu-setting-switch.is-on .acu-switch-track {
+            background: var(--acu-btn-active-bg, var(--acu-accent)) !important;
+            border-color: var(--acu-btn-active-bg, var(--acu-accent)) !important;
+        }
+        .acu-edit-overlay${R} button.acu-setting-switch.is-on .acu-switch-thumb {
+            background: var(--acu-btn-active-text, #ffffff) !important;
+            transform: translateX(18px) !important;
+        }
+        .acu-edit-overlay${R} button.acu-setting-switch:focus-visible .acu-switch-track {
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--acu-accent) 28%, transparent) !important;
+        }
+        .acu-edit-overlay${R} button.acu-theme-custom-btn {
+            min-width: auto !important;
+            height: 34px !important;
+            padding: 0 12px !important;
+            border-radius: 9px !important;
+            gap: 6px !important;
+            border-color: color-mix(in srgb, var(--acu-border) 50%, transparent) !important;
+            background: color-mix(in srgb, var(--acu-text-main) 5%, var(--acu-btn-bg)) !important;
+        }
+        .acu-edit-overlay${R} button.acu-theme-custom-btn:hover {
+            background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-btn-bg)) !important;
+            border-color: color-mix(in srgb, var(--acu-accent) 55%, transparent) !important;
+            color: var(--acu-text-main) !important;
+        }
+        .acu-edit-overlay${R} button.acu-btn-danger-ghost {
+            border-color: color-mix(in srgb, var(--acu-error-text) 40%, transparent) !important;
+            background: color-mix(in srgb, var(--acu-error-text) 10%, transparent) !important;
+            color: var(--acu-error-text) !important;
+            gap: 6px !important;
+        }
+        .acu-edit-overlay${R} button.acu-btn-danger-ghost:hover {
+            background: color-mix(in srgb, var(--acu-error-text) 20%, transparent) !important;
+            border-color: var(--acu-error-text) !important;
         }
         .acu-edit-overlay${R} .acu-set-tools-grid {
             display: grid !important;
@@ -3680,12 +4051,12 @@ export function buildMainStylesText() {
         }
         .acu-edit-overlay${R} button.acu-set-tool-card {
             width: 100% !important;
-            min-height: 66px !important;
+            min-height: 64px !important;
             margin: 0 !important;
-            padding: 12px 14px !important;
-            background: var(--acu-card-bg) !important;
-            border: 1px solid var(--acu-border) !important;
-            border-radius: 10px !important;
+            padding: 13px 15px !important;
+            background: color-mix(in srgb, var(--acu-card-bg) 94%, var(--acu-text-main) 6%) !important;
+            border: 1px solid color-mix(in srgb, var(--acu-border) 42%, transparent) !important;
+            border-radius: 13px !important;
             color: var(--acu-text-main) !important;
             display: flex !important;
             align-items: center !important;
@@ -3694,29 +4065,29 @@ export function buildMainStylesText() {
             cursor: pointer !important;
             text-align: left !important;
             box-shadow: none !important;
-            transition: background-color var(--acu-motion-fast) var(--acu-ease-standard), border-color var(--acu-motion-fast) var(--acu-ease-standard), transform var(--acu-motion-fast) var(--acu-ease-standard) !important;
+            transition: background-color 150ms var(--acu-ease-standard), border-color 150ms var(--acu-ease-standard), transform 150ms var(--acu-ease-standard) !important;
         }
         .acu-edit-overlay${R} button.acu-set-tool-card:hover {
-            background: var(--acu-table-hover) !important;
-            border-color: var(--acu-accent) !important;
+            background: color-mix(in srgb, var(--acu-accent) 8%, var(--acu-card-bg)) !important;
+            border-color: color-mix(in srgb, var(--acu-accent) 48%, transparent) !important;
             transform: translateY(-1px);
         }
         .acu-edit-overlay${R} .acu-set-tool-main {
             display: flex !important;
             align-items: center !important;
-            gap: 10px !important;
+            gap: 12px !important;
             min-width: 0 !important;
         }
         .acu-edit-overlay${R} .acu-set-tool-icon {
-            width: 34px !important;
-            height: 34px !important;
-            border-radius: 8px !important;
-            background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-badge-bg)) !important;
+            width: 36px !important;
+            height: 36px !important;
+            border-radius: 10px !important;
+            background: color-mix(in srgb, var(--acu-accent) 15%, transparent) !important;
             color: var(--acu-accent) !important;
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
-            font-size: 14px !important;
+            font-size: 14.5px !important;
             flex-shrink: 0 !important;
         }
         .acu-edit-overlay${R} .acu-set-tool-name {
@@ -3728,11 +4099,16 @@ export function buildMainStylesText() {
         .acu-edit-overlay${R} .acu-set-tool-arrow {
             color: var(--acu-text-sub) !important;
             font-size: 11px !important;
-            opacity: 0.7;
+            opacity: 0.55;
             flex-shrink: 0 !important;
+            transition: transform 150ms ease, opacity 150ms ease !important;
+        }
+        .acu-edit-overlay${R} button.acu-set-tool-card:hover .acu-set-tool-arrow {
+            opacity: 0.95;
+            transform: translateX(2px);
         }
         .acu-edit-overlay${R} .acu-set-danger-card {
-            border-color: color-mix(in srgb, var(--acu-error-text) 38%, var(--acu-border)) !important;
+            border-color: color-mix(in srgb, var(--acu-error-text) 28%, transparent) !important;
         }
         .acu-edit-overlay${R} .acu-settings-inline-list {
             max-height: none !important;
@@ -3839,11 +4215,16 @@ export function buildMainStylesText() {
             flex-direction: row !important;
             justify-content: space-between !important;
             align-items: center !important;
-            padding: 9px 0 !important;
-            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 62%, transparent) !important;
-            gap: 10px !important;
-            min-height: 42px;
+            padding: 12px 16px !important;
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 30%, transparent) !important;
+            gap: 12px !important;
+            min-height: 48px;
             text-align: left !important;
+            transition: background-color 120ms ease;
+        }
+        .acu-edit-overlay${R} .acu-set-card > .acu-setting-row:hover,
+        .acu-edit-overlay${R} .acu-set-block > .acu-setting-row:hover {
+            background: color-mix(in srgb, var(--acu-text-main) 2.5%, transparent) !important;
         }
         .acu-edit-overlay${R} .acu-setting-row:last-child { border-bottom: none !important; }
         .acu-edit-overlay${R} .acu-setting-row[hidden] { display: none !important; }
@@ -3905,29 +4286,37 @@ export function buildMainStylesText() {
             width: 100%;
         }
 
-        /* 骰子前端下拉框 / 分段开关 / 步进器 */
+        /* 精修下拉框 / 分段胶囊 / 步进器 */
         .acu-edit-overlay${R} select.acu-setting-select {
-            padding: 6px 26px 6px 10px !important;
+            height: 34px !important;
+            padding: 0 30px 0 12px !important;
             margin: 0 !important;
-            border: 1px solid var(--acu-border) !important;
-            border-radius: 6px !important;
-            background-color: var(--acu-input-bg, var(--acu-btn-bg)) !important;
+            border: 1px solid color-mix(in srgb, var(--acu-border) 55%, transparent) !important;
+            border-radius: 9px !important;
+            background-color: color-mix(in srgb, var(--acu-input-bg, var(--acu-bg-panel)) 82%, var(--acu-card-bg)) !important;
             color: var(--acu-text-main) !important;
-            font-size: 12px !important;
-            min-width: 135px !important;
-            max-width: 190px !important;
+            font-size: 12.5px !important;
+            font-weight: 500 !important;
+            min-width: 144px !important;
+            max-width: 196px !important;
             width: auto !important;
             text-align: left !important;
             text-align-last: left !important;
             cursor: pointer !important;
             -webkit-appearance: none !important;
             appearance: none !important;
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23888' d='M6 8L2 4h8z'/%3E%3C/svg%3E") !important;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23999' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E") !important;
             background-repeat: no-repeat !important;
-            background-position: right 8px center !important;
+            background-position: right 10px center !important;
+            transition: border-color 140ms ease, box-shadow 140ms ease !important;
+        }
+        .acu-edit-overlay${R} select.acu-setting-select:hover {
+            border-color: color-mix(in srgb, var(--acu-accent) 45%, var(--acu-border)) !important;
         }
         .acu-edit-overlay${R} select.acu-setting-select:focus {
+            outline: none !important;
             border-color: var(--acu-accent) !important;
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--acu-accent) 20%, transparent) !important;
         }
         .acu-edit-overlay${R} select.acu-setting-select option {
             background: var(--acu-bg-panel) !important;
@@ -3937,10 +4326,10 @@ export function buildMainStylesText() {
             display: inline-flex !important;
             flex-wrap: nowrap !important;
             gap: 2px !important;
-            padding: 2px !important;
-            border: 1px solid var(--acu-border) !important;
-            border-radius: 7px !important;
-            background: var(--acu-input-bg, var(--acu-btn-bg)) !important;
+            padding: 3px !important;
+            border: 1px solid color-mix(in srgb, var(--acu-border) 48%, transparent) !important;
+            border-radius: 10px !important;
+            background: color-mix(in srgb, var(--acu-input-bg, var(--acu-bg-panel)) 85%, transparent) !important;
             flex-shrink: 0 !important;
         }
         .acu-edit-overlay${R} button.acu-setting-segmented-option {
@@ -3948,9 +4337,9 @@ export function buildMainStylesText() {
             min-width: 0 !important;
             min-height: 26px !important;
             margin: 0 !important;
-            padding: 3px 9px !important;
+            padding: 3px 11px !important;
             border: 1px solid transparent !important;
-            border-radius: 5px !important;
+            border-radius: 7px !important;
             background: transparent !important;
             color: var(--acu-text-sub) !important;
             font-size: 12px !important;
@@ -3959,34 +4348,38 @@ export function buildMainStylesText() {
             white-space: nowrap !important;
             cursor: pointer !important;
             box-shadow: none !important;
+            transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease !important;
         }
         .acu-edit-overlay${R} button.acu-setting-segmented-option:hover {
-            background: var(--acu-table-hover) !important;
+            background: color-mix(in srgb, var(--acu-text-main) 6%, transparent) !important;
             color: var(--acu-text-main) !important;
         }
         .acu-edit-overlay${R} button.acu-setting-segmented-option.active,
         .acu-edit-overlay${R} button.acu-setting-segmented-option.active:hover {
             background: var(--acu-btn-active-bg) !important;
             color: var(--acu-btn-active-text) !important;
-            border-color: var(--acu-btn-active-bg) !important;
+            border-color: transparent !important;
             font-weight: 600 !important;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24) !important;
         }
 
         .acu-edit-overlay${R} .acu-stepper {
             display: inline-flex !important;
             align-items: center !important;
-            border: 1px solid var(--acu-border) !important;
-            border-radius: 6px !important;
+            padding: 2px !important;
+            border: 1px solid color-mix(in srgb, var(--acu-border) 50%, transparent) !important;
+            border-radius: 10px !important;
             overflow: hidden !important;
-            background: var(--acu-input-bg) !important;
+            background: color-mix(in srgb, var(--acu-input-bg, var(--acu-bg-panel)) 85%, transparent) !important;
             flex-shrink: 0 !important;
         }
         .acu-edit-overlay${R} button.acu-stepper-btn {
-            width: 32px !important;
-            height: 30px !important;
+            width: 28px !important;
+            height: 28px !important;
             margin: 0 !important;
             padding: 0 !important;
             border: none !important;
+            border-radius: 7px !important;
             background: transparent !important;
             color: var(--acu-text-sub) !important;
             font-size: 11px !important;
@@ -3995,45 +4388,52 @@ export function buildMainStylesText() {
             align-items: center !important;
             justify-content: center !important;
             box-shadow: none !important;
+            transition: background-color 120ms ease, color 120ms ease !important;
         }
         .acu-edit-overlay${R} button.acu-stepper-btn:hover {
-            background: var(--acu-table-hover) !important;
+            background: color-mix(in srgb, var(--acu-text-main) 9%, transparent) !important;
             color: var(--acu-accent) !important;
         }
         .acu-edit-overlay${R} .acu-stepper-value {
-            min-width: 52px;
-            height: 30px;
-            line-height: 30px;
+            min-width: 48px;
+            height: 28px;
+            line-height: 28px;
             text-align: center;
             font-size: 12.5px;
             font-weight: 600;
+            font-variant-numeric: tabular-nums;
             color: var(--acu-text-main);
-            border-left: 1px solid var(--acu-border);
-            border-right: 1px solid var(--acu-border);
+            border: none !important;
         }
 
         /* 颜色圆点 */
         .acu-edit-overlay${R} .acu-color-row {
             display: flex;
-            gap: 6px;
+            gap: 8px;
             align-items: center;
             flex-wrap: wrap;
         }
         .acu-edit-overlay${R} .acu-color-circle,
         .acu-edit-overlay${R} .acu-custom-color-btn {
-            width: 20px;
-            height: 20px;
+            width: 22px;
+            height: 22px;
             border-radius: 50%;
             cursor: pointer;
             border: 2px solid transparent;
             position: relative;
             flex-shrink: 0;
             overflow: hidden;
+            transition: transform 140ms ease, box-shadow 140ms ease;
+        }
+        .acu-edit-overlay${R} .acu-color-circle:hover,
+        .acu-edit-overlay${R} .acu-custom-color-btn:hover {
+            transform: scale(1.1);
         }
         .acu-edit-overlay${R} .acu-color-circle.selected,
         .acu-edit-overlay${R} .acu-custom-color-btn.selected {
-            border-color: var(--acu-text-main);
-            transform: scale(1.14);
+            border-color: transparent;
+            box-shadow: 0 0 0 2px var(--acu-card-bg), 0 0 0 3.5px var(--acu-text-main);
+            transform: scale(1.06);
         }
         .acu-edit-overlay${R} .acu-custom-bg { position: absolute; inset: 0; border-radius: 50%; }
         .acu-edit-overlay${R} .acu-custom-color-btn input[type="color"] {
@@ -6829,6 +7229,13 @@ export function buildMainStylesText() {
                 height: 88dvh !important;
                 max-height: 88dvh !important;
             }
+            .acu-edit-overlay${R} .acu-settings-mobile-header {
+                display: flex !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-brand,
+            .acu-edit-overlay${R} .acu-settings-pane-header {
+                display: none !important;
+            }
             .acu-edit-overlay${R} .acu-settings-workspace {
                 flex-direction: column !important;
             }
@@ -6840,18 +7247,28 @@ export function buildMainStylesText() {
                 flex-wrap: nowrap !important;
                 overflow-x: auto !important;
                 overflow-y: hidden !important;
+                scrollbar-width: none !important;
                 -webkit-overflow-scrolling: touch !important;
                 border-right: none !important;
-                border-bottom: 1px solid var(--acu-border) !important;
+                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 40%, transparent) !important;
                 padding: 8px 10px !important;
                 gap: 6px !important;
                 cursor: grab;
+            }
+            .acu-edit-overlay${R} .acu-settings-sidebar::-webkit-scrollbar {
+                display: none !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-nav-list {
+                flex-direction: row !important;
+                flex-wrap: nowrap !important;
+                gap: 6px !important;
             }
             .acu-edit-overlay${R} button.acu-settings-nav-item {
                 width: auto !important;
                 flex: 0 0 auto !important;
                 min-height: 32px !important;
                 padding: 0 12px !important;
+                border-radius: 999px !important;
                 justify-content: center !important;
                 gap: 6px !important;
                 font-size: 12.5px !important;
@@ -6861,7 +7278,7 @@ export function buildMainStylesText() {
                 display: none !important;
             }
             .acu-edit-overlay${R} .acu-settings-pane {
-                padding: 12px 14px 18px !important;
+                padding: 14px 14px 20px !important;
             }
             .acu-edit-overlay${R} .acu-set-tools-grid {
                 grid-template-columns: 1fr !important;
@@ -6983,13 +7400,39 @@ export function buildMainStylesText() {
                 padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
             }
             .acu-edit-overlay${R} .acu-set-card {
-                padding: 4px 12px !important;
+                padding: 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-set-card-padded {
+                padding: 12px !important;
             }
             .acu-edit-overlay${R} .acu-setting-row {
                 flex-wrap: wrap !important;
                 row-gap: 8px !important;
                 column-gap: 10px !important;
-                padding: 10px 0 !important;
+                padding: 11px 14px !important;
+            }
+            .acu-edit-overlay${R} .acu-set-subpanel {
+                padding: 2px 14px 4px 24px !important;
+            }
+            .acu-edit-overlay${R} .acu-theme-quick-strip {
+                padding: 2px 14px 11px !important;
+            }
+            .acu-edit-overlay${R} .acu-font-metrics-grid {
+                grid-template-columns: 1fr !important;
+            }
+            .acu-edit-overlay${R} .acu-font-metric-cell {
+                flex-direction: row !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                padding: 10px 14px !important;
+                border-right: none !important;
+                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 26%, transparent) !important;
+            }
+            .acu-edit-overlay${R} .acu-font-metric-cell:last-child {
+                border-bottom: none !important;
+            }
+            .acu-edit-overlay${R} .acu-font-metric-cell .acu-stepper {
+                width: auto !important;
             }
             .acu-edit-overlay${R} .acu-setting-info {
                 flex: 1 1 auto !important;

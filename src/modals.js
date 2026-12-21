@@ -23,6 +23,7 @@ import { showAutoUpdateModal } from './autoUpdate.js';
 import { showConfigBackupModal } from './configBackup.js';
 import {
     getAllThemeOptions,
+    getResolvedThemeVars,
     showCustomThemeStudioModal,
 } from './customThemes.js';
 import {
@@ -151,6 +152,15 @@ function renderSegmented(id, label, options, selectedValue) {
                 return `<button type="button" class="acu-setting-segmented-option ${active ? 'active' : ''}" data-value="${escapeAttr(opt.value)}" role="radio" aria-checked="${active ? 'true' : 'false'}"${titleAttr}>${escapeHtml(opt.label)}</button>`;
             }).join('')}
         </div>
+    `;
+}
+
+function renderSwitch(id, label, checked) {
+    const isOn = Boolean(checked);
+    return `
+        <button type="button" class="acu-setting-switch ${isOn ? 'is-on' : ''}" id="${escapeAttr(id)}" role="switch" aria-checked="${isOn ? 'true' : 'false'}" aria-label="${escapeAttr(label)}" data-value="${isOn ? 'enabled' : 'disabled'}">
+            <span class="acu-switch-track"><span class="acu-switch-thumb"></span></span>
+        </button>
     `;
 }
 
@@ -2041,6 +2051,25 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         return html;
     };
 
+    const buildThemeQuickSwatchesHtml = selectedId => {
+        const allOpts = getAllThemeOptions();
+        return allOpts.map(opt => {
+            const v = getResolvedThemeVars(opt.id) || {};
+            const isNative = opt.id === 'native';
+            const bg = isNative ? '#272b33' : (v.bgPanel || '#252525');
+            const card = isNative ? '#353c48' : (v.cardBg || bg);
+            const accent = isNative ? '#88aadd' : (v.accent || v.uiColor || '#9b8cd9');
+            const orbBg = `linear-gradient(135deg, ${bg} 0%, ${card} 52%, ${accent} 53%, ${accent} 100%)`;
+            const active = opt.id === selectedId;
+            return `
+                <button type="button" class="acu-theme-swatch-chip ${active ? 'active' : ''}" data-theme-id="${escapeAttr(opt.id)}" title="${escapeAttr(opt.name)}" aria-pressed="${active ? 'true' : 'false'}">
+                    <span class="acu-theme-swatch-orb" style="background:${escapeAttr(orbBg)};"></span>
+                    <span class="acu-theme-swatch-name">${escapeHtml(opt.name)}</span>
+                </button>
+            `;
+        }).join('');
+    };
+
     const getOrderedActionIdsForManager = () => {
         const saved = getSavedActionOrder();
         if (!saved || saved.length === 0) return [...DEFAULT_ACTION_ORDER];
@@ -2070,10 +2099,9 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                 <i class="fa-solid fa-sliders"></i>
                             </button>
                             ${delBtnHtml}
-                            <div class="acu-setting-segmented acu-spec-rule-toggle" data-spec-id="${escapeAttr(def.id)}" role="radiogroup" aria-label="${escapeAttr(def.name)}">
-                                <button type="button" class="acu-setting-segmented-option ${def.enabled ? 'active' : ''}" data-value="enabled" role="radio" aria-checked="${def.enabled ? 'true' : 'false'}">启用</button>
-                                <button type="button" class="acu-setting-segmented-option ${!def.enabled ? 'active' : ''}" data-value="disabled" role="radio" aria-checked="${!def.enabled ? 'true' : 'false'}">禁用</button>
-                            </div>
+                            <button type="button" class="acu-setting-switch acu-spec-rule-toggle ${def.enabled ? 'is-on' : ''}" data-spec-id="${escapeAttr(def.id)}" role="switch" aria-checked="${def.enabled ? 'true' : 'false'}" aria-label="${escapeAttr(def.name)}" data-value="${def.enabled ? 'enabled' : 'disabled'}">
+                                <span class="acu-switch-track"><span class="acu-switch-thumb"></span></span>
+                            </button>
                         </div>
                     </div>
                     <input type="text" class="acu-spec-kw-input" data-spec-id="${escapeAttr(def.id)}" placeholder="关键词（逗号分隔，自动匹配表名）" value="${escapeAttr(kwStr)}" />
@@ -2190,50 +2218,69 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     };
 
     const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
-    const enableDisableOpts = [
-        { value: 'enabled', label: '启用' },
-        { value: 'disabled', label: '禁用' },
-    ];
+    const initialTabMeta = SETTINGS_TABS.find(t => t.id === initialTab) || SETTINGS_TABS[0];
 
     const $dialog = $(`
         <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
             <div class="acu-edit-dialog acu-settings-dialog ${themeCls}" role="dialog" aria-modal="true">
-                <div class="acu-settings-header">
+                <!-- 移动端紧凑顶栏（桌面端隐藏，桌面端由左侧边栏品牌区 + 右侧分类标题栏承载） -->
+                <div class="acu-settings-header acu-settings-mobile-header">
                     <div class="acu-settings-title">
                         <span class="acu-settings-title-icon"><i class="fa-solid fa-sliders"></i></span>
                         <span>前端设置</span>
+                        <span class="acu-version-badge">v${SCRIPT_VERSION}</span>
                     </div>
                     <div class="acu-settings-header-right">
-                        <span class="acu-version-badge">v${SCRIPT_VERSION}</span>
-                        <button type="button" class="acu-close-btn" id="dlg-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        <button type="button" class="acu-close-btn acu-settings-close-trigger" title="关闭"><i class="fa-solid fa-times"></i></button>
                     </div>
                 </div>
 
                 <div class="acu-settings-workspace">
                     <nav class="acu-settings-sidebar" aria-label="设置分类">
-                        ${SETTINGS_TABS.map(tab => `
-                            <button type="button" class="acu-settings-nav-item ${initialTab === tab.id ? 'active' : ''}" data-settings-tab="${escapeAttr(tab.id)}">
-                                <i class="fa-solid ${escapeAttr(tab.icon)}"></i>
-                                <span>${escapeHtml(tab.label)}</span>
-                            </button>
-                        `).join('')}
+                        <div class="acu-settings-brand">
+                            <span class="acu-settings-brand-icon"><i class="fa-solid fa-sliders"></i></span>
+                            <span class="acu-settings-brand-text">前端设置</span>
+                            <span class="acu-version-badge">v${SCRIPT_VERSION}</span>
+                        </div>
+                        <div class="acu-settings-nav-list">
+                            ${SETTINGS_TABS.map(tab => `
+                                <button type="button" class="acu-settings-nav-item ${initialTab === tab.id ? 'active' : ''}" data-settings-tab="${escapeAttr(tab.id)}">
+                                    <i class="fa-solid ${escapeAttr(tab.icon)}"></i>
+                                    <span>${escapeHtml(tab.label)}</span>
+                                </button>
+                            `).join('')}
+                        </div>
                     </nav>
 
-                    <div class="acu-settings-pane">
+                    <div class="acu-settings-main">
+                        <div class="acu-settings-pane-header">
+                            <div class="acu-settings-pane-heading">
+                                <span class="acu-settings-pane-icon" id="acu-settings-pane-icon"><i class="fa-solid ${escapeAttr(initialTabMeta.icon)}"></i></span>
+                                <span class="acu-settings-pane-title" id="acu-settings-pane-title">${escapeHtml(initialTabMeta.label)}</span>
+                            </div>
+                            <button type="button" class="acu-close-btn acu-settings-close-trigger" id="dlg-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+
+                        <div class="acu-settings-pane">
                         <!-- 1. 外观样式 -->
                         <section class="acu-settings-panel" data-settings-panel="appearance" ${initialTab === 'appearance' ? '' : 'hidden'}>
                             <div class="acu-set-section">
                                 <div class="acu-set-section-title">主题与数据库美化</div>
                                 <div class="acu-set-card">
-                                    <div class="acu-setting-row">
-                                        <div class="acu-setting-info"><span class="acu-setting-label">背景主题</span></div>
-                                        <div class="acu-theme-row-actions">
-                                            <select id="cfg-theme" class="acu-setting-select">
-                                                ${buildThemeOptionsHtml(config.theme)}
-                                            </select>
-                                            <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn" style="min-width:auto; padding:0 10px;" title="新建或编辑自定义背景主题">
-                                                <i class="fa-solid fa-palette"></i> 自定义
-                                            </button>
+                                    <div class="acu-set-block">
+                                        <div class="acu-setting-row">
+                                            <div class="acu-setting-info"><span class="acu-setting-label">背景主题</span></div>
+                                            <div class="acu-theme-row-actions">
+                                                <select id="cfg-theme" class="acu-setting-select">
+                                                    ${buildThemeOptionsHtml(config.theme)}
+                                                </select>
+                                                <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn acu-theme-custom-btn" title="新建或编辑自定义背景主题">
+                                                    <i class="fa-solid fa-palette"></i><span>自定义</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div class="acu-theme-quick-strip" id="acu-theme-quick-strip" role="list" aria-label="快速切换背景主题">
+                                            ${buildThemeQuickSwatchesHtml(config.theme)}
                                         </div>
                                     </div>
                                     <div class="acu-set-block">
@@ -2246,7 +2293,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                         <div class="acu-set-subpanel" id="row-sync-db-popup" ${config.dbTheme === 'default' ? 'hidden' : ''}>
                                             <div class="acu-setting-row">
                                                 <div class="acu-setting-info"><span class="acu-setting-label">同步数据库弹窗</span></div>
-                                                ${renderSegmented('cfg-sync-db-popup', '同步数据库弹窗', enableDisableOpts, config.syncDbPopup !== false ? 'enabled' : 'disabled')}
+                                                ${renderSwitch('cfg-sync-db-popup', '同步数据库弹窗', config.syncDbPopup !== false)}
                                             </div>
                                         </div>
                                     </div>
@@ -2262,33 +2309,35 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                             ${FONTS.map(f => `<option value="${f.id}" ${f.id === config.fontFamily ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
                                         </select>
                                     </div>
-                                    <div class="acu-setting-row">
-                                        <div class="acu-setting-info"><span class="acu-setting-label">字体大小（界面）</span></div>
-                                        <div class="acu-stepper" data-key="fontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
-                                            <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
-                                            <span class="acu-stepper-value" id="val-fontSize">${config.fontSize}px</span>
-                                            <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
+                                    <div class="acu-font-metrics-grid">
+                                        <div class="acu-font-metric-cell">
+                                            <span class="acu-font-metric-label">界面字号</span>
+                                            <div class="acu-stepper" data-key="fontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
+                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小界面字号"><i class="fa-solid fa-minus"></i></button>
+                                                <span class="acu-stepper-value" id="val-fontSize">${config.fontSize}px</span>
+                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大界面字号"><i class="fa-solid fa-plus"></i></button>
+                                            </div>
                                         </div>
-                                    </div>
-                                    <div class="acu-setting-row">
-                                        <div class="acu-setting-info"><span class="acu-setting-label">字体大小（选项）</span></div>
-                                        <div class="acu-stepper" data-key="optionFontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
-                                            <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
-                                            <span class="acu-stepper-value" id="val-optionFontSize">${config.optionFontSize || 12}px</span>
-                                            <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
+                                        <div class="acu-font-metric-cell">
+                                            <span class="acu-font-metric-label">选项字号</span>
+                                            <div class="acu-stepper" data-key="optionFontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
+                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小选项字号"><i class="fa-solid fa-minus"></i></button>
+                                                <span class="acu-stepper-value" id="val-optionFontSize">${config.optionFontSize || 12}px</span>
+                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大选项字号"><i class="fa-solid fa-plus"></i></button>
+                                            </div>
                                         </div>
-                                    </div>
-                                    <div class="acu-setting-row">
-                                        <div class="acu-setting-info"><span class="acu-setting-label">字体大小（导航栏）</span></div>
-                                        <div class="acu-stepper" data-key="navFontSize" data-min="10" data-max="20" data-step="1" data-unit="px">
-                                            <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
-                                            <span class="acu-stepper-value" id="val-navFontSize">${config.navFontSize || 13}px</span>
-                                            <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
+                                        <div class="acu-font-metric-cell">
+                                            <span class="acu-font-metric-label">导航字号</span>
+                                            <div class="acu-stepper" data-key="navFontSize" data-min="10" data-max="20" data-step="1" data-unit="px">
+                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小导航字号"><i class="fa-solid fa-minus"></i></button>
+                                                <span class="acu-stepper-value" id="val-navFontSize">${config.navFontSize || 13}px</span>
+                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大导航字号"><i class="fa-solid fa-plus"></i></button>
+                                            </div>
                                         </div>
                                     </div>
                                     <div class="acu-setting-row">
                                         <div class="acu-setting-info"><span class="acu-setting-label">长文本限高折叠</span></div>
-                                        ${renderSegmented('cfg-limit-height', '长文本限高折叠', enableDisableOpts, config.limitLongText ? 'enabled' : 'disabled')}
+                                        ${renderSwitch('cfg-limit-height', '长文本限高折叠', Boolean(config.limitLongText))}
                                     </div>
                                 </div>
                             </div>
@@ -2299,7 +2348,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     <div class="acu-set-block">
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">高亮表格更新</span></div>
-                                            ${renderSegmented('cfg-highlight-new', '高亮表格更新', enableDisableOpts, config.highlightNew ? 'enabled' : 'disabled')}
+                                            ${renderSwitch('cfg-highlight-new', '高亮表格更新', Boolean(config.highlightNew))}
                                         </div>
                                         <div class="acu-set-subpanel" id="row-highlight-color" ${config.highlightNew ? '' : 'hidden'}>
                                             <div class="acu-setting-row">
@@ -2334,7 +2383,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                         <div class="acu-set-subpanel" id="row-horizontal-scrollbar" ${config.layout === 'vertical' ? 'hidden' : ''}>
                                             <div class="acu-setting-row">
                                                 <div class="acu-setting-info"><span class="acu-setting-label">横向滚动条</span></div>
-                                                ${renderSegmented('cfg-horizontal-scrollbar', '横向滚动条', enableDisableOpts, config.showHorizontalScrollbar !== false ? 'enabled' : 'disabled')}
+                                                ${renderSwitch('cfg-horizontal-scrollbar', '横向滚动条', config.showHorizontalScrollbar !== false)}
                                             </div>
                                         </div>
                                     </div>
@@ -2379,7 +2428,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     <div class="acu-set-block">
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">仪表盘</span></div>
-                                            ${renderSegmented('cfg-show-dash', '仪表盘', enableDisableOpts, config.showDashboard ? 'enabled' : 'disabled')}
+                                            ${renderSwitch('cfg-show-dash', '仪表盘', Boolean(config.showDashboard))}
                                         </div>
                                         <div class="acu-set-subpanel" id="row-dash-pos" ${config.showDashboard ? '' : 'hidden'}>
                                             <div class="acu-setting-row">
@@ -2394,7 +2443,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     <div class="acu-set-block">
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
-                                            ${renderSegmented('cfg-show-option', '选项面板', enableDisableOpts, config.showOptionPanel ? 'enabled' : 'disabled')}
+                                            ${renderSwitch('cfg-show-option', '选项面板', Boolean(config.showOptionPanel))}
                                         </div>
                                         <div class="acu-set-subpanel" id="row-option-pos" ${config.showOptionPanel ? '' : 'hidden'}>
                                             <div class="acu-setting-row">
@@ -2536,20 +2585,20 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     <div class="acu-set-block">
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端显示</span></div>
-                                            ${renderSegmented('cfg-dice-compat', '兼容骰子前端显示', enableDisableOpts, config.diceDisplayCompat !== false ? 'enabled' : 'disabled')}
+                                            ${renderSwitch('cfg-dice-compat', '兼容骰子前端显示', config.diceDisplayCompat !== false)}
                                         </div>
                                         <div class="acu-set-subpanel" id="subpanel-dice-compat" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
                                             <div class="acu-setting-row" id="row-dice-char-preview">
                                                 <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
-                                                ${renderSegmented('cfg-dice-char-preview', '关联角色点击预览', enableDisableOpts, config.diceCharPreview ? 'enabled' : 'disabled')}
+                                                ${renderSwitch('cfg-dice-char-preview', '关联角色点击预览', Boolean(config.diceCharPreview))}
                                             </div>
                                             <div class="acu-setting-row" id="row-dice-numeric-badge">
                                                 <div class="acu-setting-info"><span class="acu-setting-label">数值气泡徽章</span></div>
-                                                ${renderSegmented('cfg-dice-numeric-badge', '数值气泡徽章', enableDisableOpts, config.diceNumericBadge ? 'enabled' : 'disabled')}
+                                                ${renderSwitch('cfg-dice-numeric-badge', '数值气泡徽章', Boolean(config.diceNumericBadge))}
                                             </div>
                                             <div class="acu-setting-row" id="row-dice-unified-badge">
                                                 <div class="acu-setting-info"><span class="acu-setting-label">同列气泡统一优化</span></div>
-                                                ${renderSegmented('cfg-dice-unified-badge', '同列气泡统一优化', enableDisableOpts, config.diceUnifiedBadge !== false ? 'enabled' : 'disabled')}
+                                                ${renderSwitch('cfg-dice-unified-badge', '同列气泡统一优化', config.diceUnifiedBadge !== false)}
                                             </div>
                                         </div>
                                     </div>
@@ -2562,7 +2611,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     <div class="acu-set-block">
                                         <div class="acu-setting-row">
                                             <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端导航</span></div>
-                                            ${renderSegmented('cfg-actions-bottom-right', '兼容骰子前端导航', enableDisableOpts, config.actionsBottomRight ? 'enabled' : 'disabled')}
+                                            ${renderSwitch('cfg-actions-bottom-right', '兼容骰子前端导航', Boolean(config.actionsBottomRight))}
                                         </div>
                                         <div class="acu-set-subpanel" id="row-dice-nav-aligned" ${config.actionsBottomRight ? '' : 'hidden'}>
                                             <div class="acu-setting-row">
@@ -2582,7 +2631,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                 <div class="acu-set-card">
                                     <div class="acu-setting-row">
                                         <div class="acu-setting-info"><span class="acu-setting-label"><i class="fa-solid fa-bell"></i> 数据库弹窗</span></div>
-                                        ${renderSegmented('cfg-db-toast', '数据库弹窗', enableDisableOpts, config.dbToastEnabled !== false ? 'enabled' : 'disabled')}
+                                        ${renderSwitch('cfg-db-toast', '数据库弹窗', config.dbToastEnabled !== false)}
                                     </div>
                                 </div>
                             </div>
@@ -2638,13 +2687,14 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                         <div class="acu-setting-info">
                                             <span class="acu-setting-label"><i class="fa-solid fa-trash-can"></i> 清空本地缓存</span>
                                         </div>
-                                        <button type="button" id="cfg-clear-local-cache" class="acu-setting-action-btn">
-                                            <i class="fa-solid fa-eraser"></i> 清空
+                                        <button type="button" id="cfg-clear-local-cache" class="acu-setting-action-btn acu-btn-danger-ghost">
+                                            <i class="fa-solid fa-eraser"></i><span>清空</span>
                                         </button>
                                     </div>
                                 </div>
                             </div>
                         </section>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -2690,6 +2740,17 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             $opt.siblings().removeClass('active').attr('aria-checked', 'false');
             $opt.addClass('active').attr('aria-checked', 'true');
             onSelect(val);
+        });
+    };
+
+    const bindSwitch = (id, onToggle) => {
+        $dialog.find(`#${id}`).on('click', function () {
+            const $sw = $(this);
+            const nextOn = !$sw.hasClass('is-on');
+            $sw.toggleClass('is-on', nextOn)
+                .attr('aria-checked', nextOn ? 'true' : 'false')
+                .attr('data-value', nextOn ? 'enabled' : 'disabled');
+            onToggle(nextOn);
         });
     };
 
@@ -2747,12 +2808,17 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     $settingsSidebar.on('click', '.acu-settings-nav-item', function () {
         if (sidebarDragMoved) return;
         const tabId = String($(this).attr('data-settings-tab') || 'appearance');
+        const tabMeta = SETTINGS_TABS.find(t => t.id === tabId) || SETTINGS_TABS[0];
         $dialog.find('.acu-settings-nav-item').removeClass('active');
         $(this).addClass('active');
+        $dialog.find('#acu-settings-pane-title').text(tabMeta.label);
+        $dialog.find('#acu-settings-pane-icon').html(`<i class="fa-solid ${escapeAttr(tabMeta.icon)}"></i>`);
         try {
             if (typeof this.scrollIntoView === 'function') {
                 this.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
             }
+            const paneDom = $dialog.find('.acu-settings-pane')[0];
+            if (paneDom) paneDom.scrollTop = 0;
         } catch {
             // ignore
         }
@@ -2781,16 +2847,44 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         });
     };
 
+    const syncThemeSwatchSelection = themeId => {
+        const $strip = $dialog.find('#acu-theme-quick-strip');
+        $strip.find('.acu-theme-swatch-chip').each(function () {
+            const isActive = String($(this).attr('data-theme-id') || '') === themeId;
+            $(this).toggleClass('active', isActive).attr('aria-pressed', isActive ? 'true' : 'false');
+        });
+    };
+
     const refreshThemeSelects = () => {
         const currCfg = getConfig();
         $dialog.find('#cfg-theme').html(buildThemeOptionsHtml(currCfg.theme));
         $dialog.find('#cfg-db-theme').html(buildThemeOptionsHtml(currCfg.dbTheme || 'sync', { includeSyncAndDefault: true }));
+        $dialog.find('#acu-theme-quick-strip').html(buildThemeQuickSwatchesHtml(currCfg.theme));
     };
 
     // 外观控件
     $dialog.find('#cfg-theme').on('change', function () {
         const newTheme = String($(this).val() || 'dark');
         applyDialogThemeClass(newTheme);
+        syncThemeSwatchSelection(newTheme);
+        updateCfg({ theme: newTheme });
+    });
+    const $themeStrip = $dialog.find('#acu-theme-quick-strip');
+    $themeStrip.on('wheel', function (e) {
+        const ev = e.originalEvent || e;
+        if (!ev) return;
+        const maxLeft = this.scrollWidth - this.clientWidth;
+        if (maxLeft <= 1) return;
+        const delta = Math.abs(ev.deltaX || 0) > Math.abs(ev.deltaY || 0) ? ev.deltaX : ev.deltaY;
+        if (!delta) return;
+        this.scrollLeft = Math.max(0, Math.min(maxLeft, this.scrollLeft + delta));
+        e.preventDefault();
+    });
+    $themeStrip.on('click', '.acu-theme-swatch-chip', function () {
+        const newTheme = String($(this).attr('data-theme-id') || 'dark');
+        $dialog.find('#cfg-theme').val(newTheme);
+        applyDialogThemeClass(newTheme);
+        syncThemeSwatchSelection(newTheme);
         updateCfg({ theme: newTheme });
     });
     $dialog.find('#cfg-open-theme-studio').on('click', () => {
@@ -2824,20 +2918,19 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         $dialog.find('#row-sync-db-popup').prop('hidden', nextDbTheme === 'default');
         updateCfg({ dbTheme: nextDbTheme });
     });
-    bindSegmented('cfg-sync-db-popup', val => {
-        updateCfg({ syncDbPopup: val === 'enabled' });
+    bindSwitch('cfg-sync-db-popup', enabled => {
+        updateCfg({ syncDbPopup: enabled });
     });
     $dialog.find('#cfg-font-family').on('change', function () {
         updateCfg({ fontFamily: String($(this).val() || 'default') });
     });
 
-    bindSegmented('cfg-highlight-new', val => {
-        const enabled = val === 'enabled';
+    bindSwitch('cfg-highlight-new', enabled => {
         $dialog.find('#row-highlight-color').prop('hidden', !enabled);
         updateCfg({ highlightNew: enabled }, true);
     });
-    bindSegmented('cfg-limit-height', val => {
-        updateCfg({ limitLongText: val === 'enabled' }, true);
+    bindSwitch('cfg-limit-height', enabled => {
+        updateCfg({ limitLongText: enabled }, true);
     });
 
     $dialog.find('.acu-color-circle').on('click', function () {
@@ -2876,15 +2969,14 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         $dialog.find('#row-horizontal-scrollbar').prop('hidden', val === 'vertical');
         updateCfg({ layout: val }, true);
     });
-    bindSegmented('cfg-horizontal-scrollbar', val => updateCfg({ showHorizontalScrollbar: val === 'enabled' }, true));
+    bindSwitch('cfg-horizontal-scrollbar', enabled => updateCfg({ showHorizontalScrollbar: enabled }, true));
     bindSegmented('cfg-display-order', val => {
         saveReverseOrderTables(val === 'reverse' ? [...safeTableNames] : []);
         refreshTableManagerList();
         if (onRender) onRender(false);
     });
     bindSegmented('cfg-grid-cols', val => updateCfg({ gridColumns: Number(val) || 0 }, true));
-    bindSegmented('cfg-show-dash', val => {
-        const enabled = val === 'enabled';
+    bindSwitch('cfg-show-dash', enabled => {
         $dialog.find('#row-dash-pos').prop('hidden', !enabled);
         updateCfg({ showDashboard: enabled }, true);
         refreshTableManagerList();
@@ -2899,8 +2991,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         updateCfg({ collapseStyle: val }, true);
     });
     bindSegmented('cfg-collapse-pos', val => updateCfg({ collapsePosition: val }, true));
-    bindSegmented('cfg-show-option', val => {
-        const enabled = val === 'enabled';
+    bindSwitch('cfg-show-option', enabled => {
         $dialog.find('#row-option-pos').prop('hidden', !enabled);
         updateCfg({ showOptionPanel: enabled }, true);
     });
@@ -3482,14 +3573,14 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             refreshSpecializeOverridesList();
             showToast('info', '已删除自定义特化');
         })
-        .on('click', '.acu-spec-rule-toggle .acu-setting-segmented-option', function () {
-            const $opt = $(this);
-            const $toggle = $opt.closest('.acu-spec-rule-toggle');
-            const specId = String($toggle.attr('data-spec-id') || '');
+        .on('click', '.acu-spec-rule-toggle', function () {
+            const $sw = $(this);
+            const specId = String($sw.attr('data-spec-id') || '');
             if (!specId) return;
-            const enabled = $opt.attr('data-value') === 'enabled';
-            $opt.siblings().removeClass('active').attr('aria-checked', 'false');
-            $opt.addClass('active').attr('aria-checked', 'true');
+            const enabled = !$sw.hasClass('is-on');
+            $sw.toggleClass('is-on', enabled)
+                .attr('aria-checked', enabled ? 'true' : 'false')
+                .attr('data-value', enabled ? 'enabled' : 'disabled');
             const specs = getNormalizedSpecializations(getConfig());
             if (specs.rules[specId]) {
                 specs.rules[specId].enabled = enabled;
@@ -3603,21 +3694,19 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         });
 
     // 兼容选项（兼容骰子前端显示 + 内嵌进阶子面板；兼容骰子前端导航 + 内嵌排布子面板；数据库弹窗）
-    bindSegmented('cfg-dice-compat', val => {
-        const enabled = val === 'enabled';
+    bindSwitch('cfg-dice-compat', enabled => {
         $dialog.find('#subpanel-dice-compat').prop('hidden', !enabled);
         updateCfg({ diceDisplayCompat: enabled }, true);
     });
-    bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
-    bindSegmented('cfg-dice-numeric-badge', val => updateCfg({ diceNumericBadge: val === 'enabled' }, true));
-    bindSegmented('cfg-dice-unified-badge', val => updateCfg({ diceUnifiedBadge: val === 'enabled' }, true));
-    bindSegmented('cfg-actions-bottom-right', val => {
-        const enabled = val === 'enabled';
+    bindSwitch('cfg-dice-char-preview', enabled => updateCfg({ diceCharPreview: enabled }, true));
+    bindSwitch('cfg-dice-numeric-badge', enabled => updateCfg({ diceNumericBadge: enabled }, true));
+    bindSwitch('cfg-dice-unified-badge', enabled => updateCfg({ diceUnifiedBadge: enabled }, true));
+    bindSwitch('cfg-actions-bottom-right', enabled => {
         $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);
         updateCfg({ actionsBottomRight: enabled }, true);
     });
     bindSegmented('cfg-dice-nav-aligned', val => updateCfg({ diceNavAligned: val === 'aligned' }, true));
-    bindSegmented('cfg-db-toast', val => updateCfg({ dbToastEnabled: val === 'enabled' }));
+    bindSwitch('cfg-db-toast', enabled => updateCfg({ dbToastEnabled: enabled }));
 
     $dialog.find('#acu-action-manager-list')
         .on('click', '.acu-action-move-up, .acu-action-move-down', function () {
@@ -3746,7 +3835,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         showToast('info', '已恢复默认表格与按钮顺序');
         if (onResetOrder) onResetOrder();
     });
-    $dialog.find('#dlg-close').on('click', close);
+    $dialog.find('.acu-settings-close-trigger, #dlg-close').on('click', close);
     $dialog.on('click', e => {
         if ($(e.target).hasClass('acu-edit-overlay')) close();
     });

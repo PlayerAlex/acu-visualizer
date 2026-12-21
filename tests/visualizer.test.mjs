@@ -38,6 +38,7 @@ import {
     discoverNoticeBubbleWhiteBevelSelectors,
     getNavigationFontMetrics,
     injectDatabaseStyles,
+    preloadDatabaseStylesFromCache,
     resolveEffectiveDbThemeId,
     softenBubbleAccentColor,
     syncDatabaseNoticeBubble,
@@ -4248,4 +4249,90 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
         modalSrc.includes('id="row-dice-unified-badge"') && modalSrc.includes("'cfg-dice-unified-badge'"),
         '设置→兼容选项必须内置简洁的「同列气泡统一优化」启用/禁用子选项'
     );
+});
+
+test('V14.97: 根治 NoticeBubble.vue is-anchored 白边与圆点光环 + 0ms 同步预注入 + 全新设置页视觉重构', () => {
+    // 1. NoticeBubble.vue 真实选择器精准直击 & 严防 :not([class*="-anchor"]) 误排 .acu-notice-bubble.is-anchored 回归
+    const dbCss = buildDatabaseThemeCss({ ...DEFAULT_CONFIG, dbTheme: 'default-dark', syncDbPopup: true });
+    assert.equal(
+        dbCss.includes(':not([class*="-anchor"])'),
+        false,
+        '绝不可再使用 :not([class*="-anchor"])，否则会误杀数据库 NoticeBubble.vue 的 .acu-notice-bubble.is-anchored'
+    );
+    assert.ok(dbCss.includes('html body .acu-notice-bubble.is-anchored'), '必须精准覆写贴桌宠态 .acu-notice-bubble.is-anchored');
+    assert.ok(dbCss.includes('html body .acu-desk-pet-layer .acu-notice-bubble'), '必须精准覆写 .acu-desk-pet-layer 内的通知气泡');
+    assert.ok(dbCss.includes('html body .acu-notice-bubble__heading::before'), '必须精准抹除 .acu-notice-bubble__heading::before 状态色点光环');
+    assert.ok(dbCss.includes('html body .acu-notice-bubble__tail'), '必须同步 .acu-notice-bubble__tail 指向箭头的底色与边框');
+
+    // 2. 0ms 预注入缓存持久化与自动更新引导脚本首行同步挂载验证
+    const built = buildBundle();
+    assert.ok(
+        built.loaderJs.includes(STORAGE_KEYS.DB_BEAUTIFY_PRELOAD)
+        && built.loaderJs.indexOf('preloadDbBubbleCssNow') < built.loaderJs.indexOf('void boot()'),
+        '自动更新引导包必须在异步 boot()/IndexedDB 之前 0ms 同步预注入数据库去白边样式'
+    );
+
+    const prevWin = globalThis.window;
+    const lsStore = new Map();
+    const injectedStyles = new Map();
+    const mockDoc = {
+        head: {
+            querySelectorAll() { return []; },
+            appendChild(el) {
+                if (el?.id) injectedStyles.set(el.id, el);
+                mockDoc.head.lastElementChild = el;
+            },
+            lastElementChild: null,
+        },
+        body: { getAttribute() { return ''; } },
+        getElementById(id) { return injectedStyles.get(id) || null; },
+        createElement() {
+            const el = {
+                id: '',
+                textContent: '',
+                remove() { if (el.id) injectedStyles.delete(el.id); },
+            };
+            return el;
+        },
+        querySelectorAll() { return []; },
+    };
+    globalThis.window = {
+        document: mockDoc,
+        localStorage: {
+            getItem: k => (lsStore.has(k) ? lsStore.get(k) : null),
+            setItem: (k, v) => lsStore.set(k, String(v)),
+            removeItem: k => lsStore.delete(k),
+        },
+        getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    };
+    resetHostCacheForTests();
+    resetKvStoreForTests();
+    try {
+        injectDatabaseStyles({ ...DEFAULT_CONFIG, dbTheme: 'default-dark', syncDbPopup: true });
+        assert.ok(lsStore.get(STORAGE_KEYS.DB_BEAUTIFY_PRELOAD)?.includes('.acu-notice-bubble.is-anchored'), '应持久化去白边预加载样式供刷新第 0ms 注入');
+        // 模拟 F5 刷新后清空 head，立即调用 0ms 预注入
+        injectedStyles.clear();
+        mockDoc.head.lastElementChild = null;
+        assert.equal(preloadDatabaseStylesFromCache(), true, 'F5 刷新第 0ms 预注入应成功');
+        assert.ok(
+            injectedStyles.get(STYLE_IDS.DB_BEAUTIFY)?.textContent.includes('.acu-notice-bubble__heading::before'),
+            '预注入样式必须完整包含去白边与去圆点光环规则'
+        );
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        invalidateAllCaches({ keepSnapshots: false });
+        resetKvStoreForTests();
+    }
+
+    // 3. 设置页全新重构结构与样式校验（现代拨动开关、主题快选条、3列字号、一体式分栏工作室与无套娃子面板）
+    const mainCss = buildMainStylesText();
+    assert.ok(mainCss.includes('button.acu-setting-switch') && mainCss.includes('.acu-switch-thumb'), '设置页应升级为现代胶囊拨动开关');
+    assert.ok(mainCss.includes('.acu-theme-quick-strip') && mainCss.includes('.acu-theme-swatch-orb'), '外观样式应内置可视化主题色球快选条');
+    assert.ok(mainCss.includes('.acu-font-metrics-grid'), '字体与排版应采用三列紧凑字号度量条');
+    assert.ok(mainCss.includes('.acu-settings-brand') && mainCss.includes('.acu-settings-pane-header'), '桌面设置页应采用全高侧栏品牌区与右侧粘性标题栏');
+    assert.ok(mainCss.includes('backdrop-filter: blur(6px);'), '设置遮罩应具备柔和背景毛玻璃质感');
+
+    const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
+    assert.ok(modalSrc.includes('function renderSwitch(') && modalSrc.includes('acu-theme-quick-strip') && modalSrc.includes('acu-font-metrics-grid'));
 });

@@ -1,4 +1,4 @@
-# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.96）
+# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.97）
 
 面向 SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）与 **龙血玄黄·数据库（AlbusKen/shujuku 2.2+ / SP·数据库 VII）** 的现代化模块化可视化前端脚本。
 
@@ -9,11 +9,15 @@
    - 远程直链：`https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@main/dist/%E5%8F%AF%E8%A7%86%E5%8C%96%E5%89%8D%E7%AB%AF-%E8%87%AA%E5%8A%A8%E6%9B%B4%E6%96%B0%E7%89%88.json`
    - 特性：GitHub + 多 CDN 镜像（`cdn.jsdelivr.net` / `fastly.jsdelivr.net` / `testingcf.jsdelivr.net` / `raw.githubusercontent.com`）自动容灾 + IndexedDB 本地秒启与断网兜底 + 发现新版后台拉取并无缝热更新 + 设置页「工具维护 → 检查与自动更新」随时一键手动拉新。
 2. **离线完整版**（纯离线单文件，无需访问外网）：
-   - 本地产物：[dist/可视化前端-V14.96.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.96.json)
+   - 本地产物：[dist/可视化前端-V14.97.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.97.json)
 
 > 构建产物保留原脚本 `id`（`a718d1f6-9abe-455e-9490-bf448b8308ac`）与全部用户配置键名，从 V13.50 / V14.x 覆盖导入升级自动无缝迁移。
 
-## V14.95 ~ V14.96 核心升级
+## V14.95 ~ V14.97 核心升级
+
+0. **根治通知弹窗 `is-anchored` 白边与圆点光环 + 全新设置页视觉重构（V14.97）**：
+   - 修复 `:not([class*="-anchor"])` 误排数据库 `NoticeBubble.vue` 贴桌宠态 `.acu-notice-bubble.is-anchored` 的根因 Bug，直接精准覆写 `.acu-notice-bubble`（抹除 `inset 0 1px 0 #fff` 顶部白边）、`.acu-notice-bubble__heading::before`（抹除圆点外光环）与 `.acu-notice-bubble__tail`，并在离线入口及自动更新引导器首行实现 `0ms` 同步预注入（早于 IndexedDB 读盘与 `DOMContentLoaded`）。
+   - 全面重构设置页：一体式桌面分栏工作室（全高左侧导航含品牌区 + 右侧分类标题栏）、告别套娃方框的无边框柔色子面板、现代胶囊拨动开关（取代繁琐的 `[启用|禁用]` 方块）、单行可视化背景主题色球快选条、3 列紧凑字号度量条与极简移动端触控适配。
 
 1. **骰子前端同款 GitHub + 多 CDN 自动更新体系（`autoUpdate.js` + `modals.js` + `build.mjs` + `ci.yml`）**：
    - 自动构建 4 项确定性产物：`dist/acu-visualizer.js`、`dist/version.json`（含版本、Tag 与 SHA-256）、`dist/可视化前端-自动更新版.json`（仅约 10KB 的智能容灾引导包）与 `dist/可视化前端-V14.95.json`（离线完整包）。

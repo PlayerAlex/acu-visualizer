@@ -3,7 +3,7 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.96';
+export const SCRIPT_VERSION = '14.97';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -42,6 +42,7 @@ export const STORAGE_KEYS = {
     SETTINGS_TAB: 'acu_fe_settings_tab_v1',
     DB_BUBBLE_SYNCED: 'acu_fe_db_bubble_synced_v1',
     DB_BUBBLE_SELECTORS: 'acu_fe_db_bubble_selectors_v1',
+    DB_BEAUTIFY_PRELOAD: 'acu_fe_db_beautify_preload_v1',
     ICON_PRESETS: 'acu_fe_icon_presets_v1',
     REGEX_PRESETS: 'acu_fe_regex_presets_v1',
     FAVORITES: 'acu_fe_favorites_v1',

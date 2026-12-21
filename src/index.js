@@ -5,8 +5,12 @@
 
 import { createVisualizerApp } from './app.js';
 import { getJQ } from './host.js';
+import { preloadDatabaseStylesFromCache } from './styles.js';
 
 export function bootstrap() {
+    // 0ms 同步预注入数据库气泡去白边覆写样式，早于 $(document).ready 与数据库首条启动弹窗
+    preloadDatabaseStylesFromCache();
+
     const app = createVisualizerApp();
 
     const start = () => app.mount();

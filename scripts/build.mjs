@@ -16,7 +16,9 @@ import {
     AUTO_UPDATE_MIRRORS,
     AUTO_UPDATE_REPO,
     INSTANCE_KEY,
+    SCRIPT_ID,
     SCRIPT_VERSION,
+    STORAGE_KEYS,
     UPDATER_GLOBAL_KEY,
 } from '../src/constants.js';
 
@@ -54,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '精简兼容子选项为「同列气泡统一优化（启用/禁用）」并同步修复纯数字与文字混排时的同列气泡割裂问题 + 完整保留 GitHub+多CDN 自动更新与零白边刷新';
+const LATEST_CHANGELOG = '彻底根治通知弹窗 is-anchored 白边上描边与圆点光环（修正误排选择器 + 0ms 启动预注入）+ 全面重构设置页视觉与交互体验（极简无套娃卡片、丝滑动效开关、可视化主题快选条与桌面/移动端精调）';
 
 const SCRIPT_META = {
     type: 'script',
@@ -99,6 +101,34 @@ export function buildAutoUpdateLoaderScript() {
         } catch { /* ignore */ }
         return window;
     }
+
+    // 0ms 同步预注入数据库气泡去白边样式（早于 IndexedDB 异步读盘），彻底消除刷新首帧闪白边
+    (function preloadDbBubbleCssNow() {
+        try {
+            const hw = getHostWin();
+            const ls = (hw && hw.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+            const css = ls && typeof ls.getItem === 'function' ? ls.getItem(${JSON.stringify(STORAGE_KEYS.DB_BEAUTIFY_PRELOAD)}) : '';
+            if (!css || !css.trim()) return;
+            const styleId = ${JSON.stringify(`${SCRIPT_ID}-db-beautify`)};
+            const docs = [];
+            try { if (hw && hw.document) docs.push(hw.document); } catch { /* ignore */ }
+            try { if (typeof document !== 'undefined' && docs.indexOf(document) < 0) docs.push(document); } catch { /* ignore */ }
+            for (const doc of docs) {
+                try {
+                    if (!doc || !doc.head) continue;
+                    let el = doc.getElementById(styleId);
+                    if (!el) {
+                        el = doc.createElement('style');
+                        el.id = styleId;
+                        doc.head.appendChild(el);
+                    } else if (doc.head.lastElementChild !== el) {
+                        doc.head.appendChild(el);
+                    }
+                    if (el.textContent !== css) el.textContent = css;
+                } catch { /* ignore */ }
+            }
+        } catch { /* ignore */ }
+    })();
 
     function notify(level, msg) {
         const hw = getHostWin();
