@@ -1,10 +1,10 @@
 {
-  "version": "14.97",
-  "tag": "v14.97",
+  "version": "14.98",
+  "tag": "v14.98",
   "repo": "PlayerAlex/acu-visualizer",
   "branch": "main",
   "bundleFile": "dist/acu-visualizer.js",
-  "sha256": "73e845a6a8d2449bed65f2b5ad7e437d0c7a6626d1f53ba430728940981dc11e",
-  "size": 1265172,
-  "changelog": "彻底根治通知弹窗 is-anchored 白边上描边与圆点光环（修正误排选择器 + 0ms 启动预注入）+ 全面重构设置页视觉与交互体验（极简无套娃卡片、丝滑动效开关、可视化主题快选条与桌面/移动端精调）"
+  "sha256": "7383f32497c6b7cab5e5b7feea55538afbfae55fa9a57243fa7cd354bbcf0f53",
+  "size": 1257725,
+  "changelog": "精修重构版设置页（修复桌面端双顶栏/双×重叠 Bug，移除冗余裁字快选条，调匀卡片底色、36×20精致拨动开关、高清下拉箭头与紧凑行间距）+ 完整保留通知弹窗 0ms 去白边修复"
 }

@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '彻底根治通知弹窗 is-anchored 白边上描边与圆点光环（修正误排选择器 + 0ms 启动预注入）+ 全面重构设置页视觉与交互体验（极简无套娃卡片、丝滑动效开关、可视化主题快选条与桌面/移动端精调）';
+const LATEST_CHANGELOG = '精修重构版设置页（修复桌面端双顶栏/双×重叠 Bug，移除冗余裁字快选条，调匀卡片底色、36×20精致拨动开关、高清下拉箭头与紧凑行间距）+ 完整保留通知弹窗 0ms 去白边修复';
 
 const SCRIPT_META = {
     type: 'script',

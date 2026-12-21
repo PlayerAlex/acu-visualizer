@@ -4252,17 +4252,29 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
 });
 
 test('V14.97: 根治 NoticeBubble.vue is-anchored 白边与圆点光环 + 0ms 同步预注入 + 全新设置页视觉重构', () => {
-    // 1. NoticeBubble.vue 真实选择器精准直击 & 严防 :not([class*="-anchor"]) 误排 .acu-notice-bubble.is-anchored 回归
-    const dbCss = buildDatabaseThemeCss({ ...DEFAULT_CONFIG, dbTheme: 'default-dark', syncDbPopup: true });
+    // 1. NoticeBubble.vue 真实选择器精准直击、防非法动态选择器连坐丢弃 & 严防 :not([class*="-anchor"]) 误排回归
+    const dbCss = buildDatabaseThemeCss(
+        { ...DEFAULT_CONFIG, dbTheme: 'default-dark', syncDbPopup: true },
+        ['.bad-broken-sel(unclosed', '.valid-extra-bubble'],
+        ['.bad-dot[unclosed', '.valid-extra-dot']
+    );
     assert.equal(
         dbCss.includes(':not([class*="-anchor"])'),
         false,
         '绝不可再使用 :not([class*="-anchor"])，否则会误杀数据库 NoticeBubble.vue 的 .acu-notice-bubble.is-anchored'
     );
+    assert.equal(dbCss.includes('bad-broken-sel'), false, '非法括号未闭合的动态选择器必须被过滤，绝不可污染 CSS 规则块');
+    assert.equal(dbCss.includes('bad-dot['), false, '非法方括号未闭合的圆点选择器必须被过滤');
+    assert.ok(dbCss.includes('html body .acu-notice-bubble.acu-notice-bubble.acu-notice-bubble'), '必须使用独立 (0,3,2) 高优先级规则块直击 NoticeBubble.vue');
     assert.ok(dbCss.includes('html body .acu-notice-bubble.is-anchored'), '必须精准覆写贴桌宠态 .acu-notice-bubble.is-anchored');
     assert.ok(dbCss.includes('html body .acu-desk-pet-layer .acu-notice-bubble'), '必须精准覆写 .acu-desk-pet-layer 内的通知气泡');
-    assert.ok(dbCss.includes('html body .acu-notice-bubble__heading::before'), '必须精准抹除 .acu-notice-bubble__heading::before 状态色点光环');
-    assert.ok(dbCss.includes('html body .acu-notice-bubble__tail'), '必须同步 .acu-notice-bubble__tail 指向箭头的底色与边框');
+    assert.ok(dbCss.includes('html body .acu-notice-bubble.acu-notice-bubble .acu-notice-bubble__heading::before'), '必须精准抹除 .acu-notice-bubble__heading::before 状态色点光环');
+    assert.ok(dbCss.includes('html body .acu-notice-bubble.acu-notice-bubble .acu-notice-bubble__tail'), '必须同步 .acu-notice-bubble__tail 指向箭头的底色与边框');
+    // 确认真实 .acu-notice-bubble 专属规则块与动态选择器规则块完全分离（中间已闭合 }）
+    const dedicatedStart = dbCss.indexOf('html body .acu-notice-bubble.acu-notice-bubble.acu-notice-bubble');
+    const dedicatedEnd = dbCss.indexOf('}', dedicatedStart);
+    const extraSelIdx = dbCss.indexOf('.valid-extra-bubble');
+    assert.ok(dedicatedStart > 0 && dedicatedEnd > dedicatedStart && extraSelIdx > dedicatedEnd, 'NoticeBubble.vue 专属去白边规则块必须与动态抓取规则块物理隔离');
 
     // 2. 0ms 预注入缓存持久化与自动更新引导脚本首行同步挂载验证
     const built = buildBundle();
@@ -4325,14 +4337,17 @@ test('V14.97: 根治 NoticeBubble.vue is-anchored 白边与圆点光环 + 0ms �
         resetKvStoreForTests();
     }
 
-    // 3. 设置页全新重构结构与样式校验（现代拨动开关、主题快选条、3列字号、一体式分栏工作室与无套娃子面板）
+    // 3. 设置页极简重构结构与样式校验（桌面单顶栏防重叠、36x20 精致开关、行内主题色球、高清下拉箭头与无套娃子面板）
     const mainCss = buildMainStylesText();
     assert.ok(mainCss.includes('button.acu-setting-switch') && mainCss.includes('.acu-switch-thumb'), '设置页应升级为现代胶囊拨动开关');
-    assert.ok(mainCss.includes('.acu-theme-quick-strip') && mainCss.includes('.acu-theme-swatch-orb'), '外观样式应内置可视化主题色球快选条');
-    assert.ok(mainCss.includes('.acu-font-metrics-grid'), '字体与排版应采用三列紧凑字号度量条');
+    assert.ok(mainCss.includes('.acu-theme-live-orb'), '背景主题行应具备紧凑的实时双色预览圆点');
+    assert.ok(mainCss.includes('background-size: 12px 12px !important;'), '下拉箭头 SVG 必须显式指定 12px 尺寸，防止被宿主压缩成小点');
+    const hdrIdx = mainCss.indexOf('.acu-settings-header {');
+    const mobileHideIdx = mainCss.indexOf('.acu-settings-header.acu-settings-mobile-header {');
+    assert.ok(hdrIdx > 0 && mobileHideIdx > hdrIdx, '桌面端隐藏移动顶栏规则必须排在 .acu-settings-header 之后且优先级更高，杜绝双标题/双×重叠');
     assert.ok(mainCss.includes('.acu-settings-brand') && mainCss.includes('.acu-settings-pane-header'), '桌面设置页应采用全高侧栏品牌区与右侧粘性标题栏');
     assert.ok(mainCss.includes('backdrop-filter: blur(6px);'), '设置遮罩应具备柔和背景毛玻璃质感');
 
     const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
-    assert.ok(modalSrc.includes('function renderSwitch(') && modalSrc.includes('acu-theme-quick-strip') && modalSrc.includes('acu-font-metrics-grid'));
+    assert.ok(modalSrc.includes('function renderSwitch(') && modalSrc.includes('acu-theme-live-orb') && !modalSrc.includes('acu-theme-quick-strip'));
 });

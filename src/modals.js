@@ -2051,23 +2051,12 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         return html;
     };
 
-    const buildThemeQuickSwatchesHtml = selectedId => {
-        const allOpts = getAllThemeOptions();
-        return allOpts.map(opt => {
-            const v = getResolvedThemeVars(opt.id) || {};
-            const isNative = opt.id === 'native';
-            const bg = isNative ? '#272b33' : (v.bgPanel || '#252525');
-            const card = isNative ? '#353c48' : (v.cardBg || bg);
-            const accent = isNative ? '#88aadd' : (v.accent || v.uiColor || '#9b8cd9');
-            const orbBg = `linear-gradient(135deg, ${bg} 0%, ${card} 52%, ${accent} 53%, ${accent} 100%)`;
-            const active = opt.id === selectedId;
-            return `
-                <button type="button" class="acu-theme-swatch-chip ${active ? 'active' : ''}" data-theme-id="${escapeAttr(opt.id)}" title="${escapeAttr(opt.name)}" aria-pressed="${active ? 'true' : 'false'}">
-                    <span class="acu-theme-swatch-orb" style="background:${escapeAttr(orbBg)};"></span>
-                    <span class="acu-theme-swatch-name">${escapeHtml(opt.name)}</span>
-                </button>
-            `;
-        }).join('');
+    const getThemePreviewOrbStyle = themeId => {
+        const v = getResolvedThemeVars(themeId) || {};
+        const isNative = themeId === 'native';
+        const bg = isNative ? '#272b33' : (v.bgPanel || '#252525');
+        const accent = isNative ? '#88aadd' : (v.accent || v.uiColor || '#9b8cd9');
+        return `background:linear-gradient(135deg, ${bg} 0%, ${bg} 50%, ${accent} 51%, ${accent} 100%);`;
     };
 
     const getOrderedActionIdsForManager = () => {
@@ -2238,7 +2227,6 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                 <div class="acu-settings-workspace">
                     <nav class="acu-settings-sidebar" aria-label="设置分类">
                         <div class="acu-settings-brand">
-                            <span class="acu-settings-brand-icon"><i class="fa-solid fa-sliders"></i></span>
                             <span class="acu-settings-brand-text">前端设置</span>
                             <span class="acu-version-badge">v${SCRIPT_VERSION}</span>
                         </div>
@@ -2255,7 +2243,6 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                     <div class="acu-settings-main">
                         <div class="acu-settings-pane-header">
                             <div class="acu-settings-pane-heading">
-                                <span class="acu-settings-pane-icon" id="acu-settings-pane-icon"><i class="fa-solid ${escapeAttr(initialTabMeta.icon)}"></i></span>
                                 <span class="acu-settings-pane-title" id="acu-settings-pane-title">${escapeHtml(initialTabMeta.label)}</span>
                             </div>
                             <button type="button" class="acu-close-btn acu-settings-close-trigger" id="dlg-close" title="关闭"><i class="fa-solid fa-times"></i></button>
@@ -2267,20 +2254,16 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             <div class="acu-set-section">
                                 <div class="acu-set-section-title">主题与数据库美化</div>
                                 <div class="acu-set-card">
-                                    <div class="acu-set-block">
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">背景主题</span></div>
-                                            <div class="acu-theme-row-actions">
-                                                <select id="cfg-theme" class="acu-setting-select">
-                                                    ${buildThemeOptionsHtml(config.theme)}
-                                                </select>
-                                                <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn acu-theme-custom-btn" title="新建或编辑自定义背景主题">
-                                                    <i class="fa-solid fa-palette"></i><span>自定义</span>
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <div class="acu-theme-quick-strip" id="acu-theme-quick-strip" role="list" aria-label="快速切换背景主题">
-                                            ${buildThemeQuickSwatchesHtml(config.theme)}
+                                    <div class="acu-setting-row">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">背景主题</span></div>
+                                        <div class="acu-theme-row-actions">
+                                            <span class="acu-theme-live-orb" id="acu-theme-live-orb" style="${escapeAttr(getThemePreviewOrbStyle(config.theme))}" aria-hidden="true"></span>
+                                            <select id="cfg-theme" class="acu-setting-select">
+                                                ${buildThemeOptionsHtml(config.theme)}
+                                            </select>
+                                            <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn acu-theme-custom-btn" title="新建或编辑自定义背景主题">
+                                                <i class="fa-solid fa-palette"></i><span>自定义</span>
+                                            </button>
                                         </div>
                                     </div>
                                     <div class="acu-set-block">
@@ -2309,30 +2292,28 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                             ${FONTS.map(f => `<option value="${f.id}" ${f.id === config.fontFamily ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
                                         </select>
                                     </div>
-                                    <div class="acu-font-metrics-grid">
-                                        <div class="acu-font-metric-cell">
-                                            <span class="acu-font-metric-label">界面字号</span>
-                                            <div class="acu-stepper" data-key="fontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小界面字号"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-fontSize">${config.fontSize}px</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大界面字号"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
+                                    <div class="acu-setting-row">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">界面字号</span></div>
+                                        <div class="acu-stepper" data-key="fontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
+                                            <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小界面字号"><i class="fa-solid fa-minus"></i></button>
+                                            <span class="acu-stepper-value" id="val-fontSize">${config.fontSize}px</span>
+                                            <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大界面字号"><i class="fa-solid fa-plus"></i></button>
                                         </div>
-                                        <div class="acu-font-metric-cell">
-                                            <span class="acu-font-metric-label">选项字号</span>
-                                            <div class="acu-stepper" data-key="optionFontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小选项字号"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-optionFontSize">${config.optionFontSize || 12}px</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大选项字号"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
+                                    </div>
+                                    <div class="acu-setting-row">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">选项字号</span></div>
+                                        <div class="acu-stepper" data-key="optionFontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
+                                            <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小选项字号"><i class="fa-solid fa-minus"></i></button>
+                                            <span class="acu-stepper-value" id="val-optionFontSize">${config.optionFontSize || 12}px</span>
+                                            <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大选项字号"><i class="fa-solid fa-plus"></i></button>
                                         </div>
-                                        <div class="acu-font-metric-cell">
-                                            <span class="acu-font-metric-label">导航字号</span>
-                                            <div class="acu-stepper" data-key="navFontSize" data-min="10" data-max="20" data-step="1" data-unit="px">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小导航字号"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-navFontSize">${config.navFontSize || 13}px</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大导航字号"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
+                                    </div>
+                                    <div class="acu-setting-row">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">导航字号</span></div>
+                                        <div class="acu-stepper" data-key="navFontSize" data-min="10" data-max="20" data-step="1" data-unit="px">
+                                            <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小导航字号"><i class="fa-solid fa-minus"></i></button>
+                                            <span class="acu-stepper-value" id="val-navFontSize">${config.navFontSize || 13}px</span>
+                                            <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大导航字号"><i class="fa-solid fa-plus"></i></button>
                                         </div>
                                     </div>
                                     <div class="acu-setting-row">
@@ -2812,7 +2793,6 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         $dialog.find('.acu-settings-nav-item').removeClass('active');
         $(this).addClass('active');
         $dialog.find('#acu-settings-pane-title').text(tabMeta.label);
-        $dialog.find('#acu-settings-pane-icon').html(`<i class="fa-solid ${escapeAttr(tabMeta.icon)}"></i>`);
         try {
             if (typeof this.scrollIntoView === 'function') {
                 this.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
@@ -2847,44 +2827,22 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
         });
     };
 
-    const syncThemeSwatchSelection = themeId => {
-        const $strip = $dialog.find('#acu-theme-quick-strip');
-        $strip.find('.acu-theme-swatch-chip').each(function () {
-            const isActive = String($(this).attr('data-theme-id') || '') === themeId;
-            $(this).toggleClass('active', isActive).attr('aria-pressed', isActive ? 'true' : 'false');
-        });
+    const updateThemeLiveOrb = themeId => {
+        $dialog.find('#acu-theme-live-orb').attr('style', getThemePreviewOrbStyle(themeId));
     };
 
     const refreshThemeSelects = () => {
         const currCfg = getConfig();
         $dialog.find('#cfg-theme').html(buildThemeOptionsHtml(currCfg.theme));
         $dialog.find('#cfg-db-theme').html(buildThemeOptionsHtml(currCfg.dbTheme || 'sync', { includeSyncAndDefault: true }));
-        $dialog.find('#acu-theme-quick-strip').html(buildThemeQuickSwatchesHtml(currCfg.theme));
+        updateThemeLiveOrb(currCfg.theme);
     };
 
     // 外观控件
     $dialog.find('#cfg-theme').on('change', function () {
         const newTheme = String($(this).val() || 'dark');
         applyDialogThemeClass(newTheme);
-        syncThemeSwatchSelection(newTheme);
-        updateCfg({ theme: newTheme });
-    });
-    const $themeStrip = $dialog.find('#acu-theme-quick-strip');
-    $themeStrip.on('wheel', function (e) {
-        const ev = e.originalEvent || e;
-        if (!ev) return;
-        const maxLeft = this.scrollWidth - this.clientWidth;
-        if (maxLeft <= 1) return;
-        const delta = Math.abs(ev.deltaX || 0) > Math.abs(ev.deltaY || 0) ? ev.deltaX : ev.deltaY;
-        if (!delta) return;
-        this.scrollLeft = Math.max(0, Math.min(maxLeft, this.scrollLeft + delta));
-        e.preventDefault();
-    });
-    $themeStrip.on('click', '.acu-theme-swatch-chip', function () {
-        const newTheme = String($(this).attr('data-theme-id') || 'dark');
-        $dialog.find('#cfg-theme').val(newTheme);
-        applyDialogThemeClass(newTheme);
-        syncThemeSwatchSelection(newTheme);
+        updateThemeLiveOrb(newTheme);
         updateCfg({ theme: newTheme });
     });
     $dialog.find('#cfg-open-theme-studio').on('click', () => {
