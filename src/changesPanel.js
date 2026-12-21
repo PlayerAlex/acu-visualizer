@@ -491,7 +491,7 @@ export function renderChangesPanelHtml(
                             <span class="acu-change-title" title="${escapeAttr(c.title)}">${escapeHtml(c.title)}</span>
                             <div class="acu-change-actions">
                                 <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受"><i class="fa-solid fa-check"></i></button>
-                                <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（撤回新增）"><i class="fa-solid fa-rotate-left"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（直接删除此新增行）"><i class="fa-solid fa-rotate-left"></i></button>
                                 <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="查看/编辑"><i class="fa-solid fa-pen"></i></button>
                             </div>
                         </div>
@@ -506,6 +506,7 @@ export function renderChangesPanelHtml(
                             <div class="acu-change-actions">
                                 <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受删除"><i class="fa-solid fa-check"></i></button>
                                 <button type="button" class="acu-change-action-btn acu-action-restore" data-change-ids="${idsAttr}" title="恢复此行到表尾"><i class="fa-solid fa-undo"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-view-deleted" data-change-ids="${idsAttr}" title="查看已删内容"><i class="fa-solid fa-eye"></i></button>
                             </div>
                         </div>
                     `;
@@ -529,6 +530,7 @@ export function renderChangesPanelHtml(
                                 <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受"><i class="fa-solid fa-check"></i></button>
                                 <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（还原旧值）"><i class="fa-solid fa-rotate-left"></i></button>
                                 <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="对比与编辑"><i class="fa-solid fa-pen"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-delete-row" data-change-ids="${idsAttr}" title="直接删除此行"><i class="fa-solid fa-trash"></i></button>
                             </div>
                         </div>
                     `;
@@ -547,6 +549,7 @@ export function renderChangesPanelHtml(
                             <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受此行全部修改"><i class="fa-solid fa-check"></i></button>
                             <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="还原此行全部修改"><i class="fa-solid fa-rotate-left"></i></button>
                             <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="逐项对比与编辑"><i class="fa-solid fa-pen"></i></button>
+                            <button type="button" class="acu-change-action-btn acu-action-delete-row" data-change-ids="${idsAttr}" title="直接删除此行"><i class="fa-solid fa-trash"></i></button>
                         </div>
                     </div>
                 `;
@@ -616,7 +619,10 @@ export function renderChangesPanelHtml(
 /**
  * 骰子前端同款「变更对比编辑弹窗」（快照旧值 ↓ 当前值可编辑），严格遵守表锁与安全 .val() 赋值
  */
-export function showChangeCompareEditModal(changeItems, { table, api, onSaved } = {}) {
+export function showChangeCompareEditModal(
+    changeItems,
+    { table, api, onSaved, onDeleteRow, onRestoreDeleted, onAcceptDeleted } = {}
+) {
     const $ = getJQ();
     const doc = getHostDocument();
     if (!$ || !doc) return;
@@ -627,6 +633,66 @@ export function showChangeCompareEditModal(changeItems, { table, api, onSaved } 
     const config = getConfig();
     const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
     const primary = list[0];
+
+    // 已删除行：展示原快照只读详情，并支持一键恢复或接受删除
+    if (primary.type === 'row_deleted') {
+        const deletedFields = Array.isArray(primary.fields) && primary.fields.length > 0
+            ? primary.fields
+            : Object.entries(primary.rowObj || {}).map(([header, value], idx) => ({
+                colIdx: idx + 1,
+                header,
+                value,
+            }));
+        const blocksHtml = deletedFields.length > 0
+            ? deletedFields.map(f => `
+                <div class="acu-diff-field-wrap">
+                    <div class="acu-diff-field-caption"><i class="fa-solid fa-tag"></i> ${escapeHtml(f.header)}</div>
+                    <div class="acu-diff-section acu-diff-old-section">
+                        <div class="acu-diff-label"><i class="fa-solid fa-trash-can"></i> 已删除的原记录内容</div>
+                        <div class="acu-diff-readonly">${escapeHtml(f.value || '（空）')}</div>
+                    </div>
+                </div>
+            `).join('')
+            : '<div class="acu-empty-state"><span>该已删除记录暂无字段详情</span></div>';
+
+        const $delOverlay = $(`
+            <div class="acu-edit-overlay acu-sub-overlay acu-change-edit-overlay ${ROOT_CLASS} ${themeCls}">
+                <div class="acu-edit-dialog ${themeCls}" role="dialog" aria-modal="true" style="width:min(94vw, 520px);">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-change-badge acu-badge-deleted">删</span>
+                            <span>${escapeHtml(primary.tableName)} · ${escapeHtml(primary.title)}</span>
+                        </div>
+                        <button type="button" class="acu-close-btn" id="acu-ce-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                    </div>
+                    <div class="acu-edit-body">
+                        ${blocksHtml}
+                    </div>
+                    <div class="acu-dialog-btns">
+                        <button type="button" class="acu-dialog-btn acu-dialog-btn-left" id="acu-ce-cancel">关闭</button>
+                        ${typeof onAcceptDeleted === 'function' ? '<button type="button" class="acu-dialog-btn" id="acu-ce-accept-del"><i class="fa-solid fa-check"></i> 接受删除</button>' : ''}
+                        ${typeof onRestoreDeleted === 'function' ? '<button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-ce-restore-del"><i class="fa-solid fa-undo"></i> 恢复此行</button>' : ''}
+                    </div>
+                </div>
+            </div>
+        `.trim());
+
+        $('body').append($delOverlay);
+        const closeDel = () => $delOverlay.remove();
+        $delOverlay.find('#acu-ce-close, #acu-ce-cancel').on('click', closeDel);
+        $delOverlay.on('click', e => {
+            if ($(e.target).hasClass('acu-change-edit-overlay')) closeDel();
+        });
+        $delOverlay.find('#acu-ce-accept-del').on('click', () => {
+            closeDel();
+            if (typeof onAcceptDeleted === 'function') onAcceptDeleted(list);
+        });
+        $delOverlay.find('#acu-ce-restore-del').on('click', async () => {
+            closeDel();
+            if (typeof onRestoreDeleted === 'function') await onRestoreDeleted(list);
+        });
+        return;
+    }
 
     const fieldsToEdit = primary.type === 'row_added'
         ? (primary.fields || []).map(f => ({
@@ -682,6 +748,7 @@ export function showChangeCompareEditModal(changeItems, { table, api, onSaved } 
                     ${blocksHtml}
                 </div>
                 <div class="acu-dialog-btns">
+                    ${typeof onDeleteRow === 'function' ? '<button type="button" class="acu-dialog-btn acu-btn-danger acu-dialog-btn-left" id="acu-ce-delete-row"><i class="fa-solid fa-trash"></i> 删除此行</button>' : ''}
                     <button type="button" class="acu-dialog-btn" id="acu-ce-cancel">取消</button>
                     <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-ce-save"><i class="fa-solid fa-check"></i> 保存修改</button>
                 </div>
@@ -699,6 +766,10 @@ export function showChangeCompareEditModal(changeItems, { table, api, onSaved } 
     $overlay.find('#acu-ce-close, #acu-ce-cancel').on('click', close);
     $overlay.on('click', e => {
         if ($(e.target).hasClass('acu-change-edit-overlay')) close();
+    });
+    $overlay.find('#acu-ce-delete-row').on('click', async () => {
+        close();
+        if (typeof onDeleteRow === 'function') await onDeleteRow(primary);
     });
 
     $overlay.find('#acu-ce-save').on('click', async function () {

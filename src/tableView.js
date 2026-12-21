@@ -192,7 +192,6 @@ export function renderTablePanelHtml(table, state, config) {
     const safeTableName = escapeHtml(tableName);
     const attrTableName = escapeAttr(tableName);
     const iconClass = getIconForTableName(tableName);
-    const hasPendingDeletes = state.pendingDeletes.size > 0;
 
     // 空表状态：采用骰子前端 .acu-empty-state，并保留新增行/刷新/高度/关闭控制
     if (!table || !table.rows.length) {
@@ -212,8 +211,8 @@ export function renderTablePanelHtml(table, state, config) {
                         </button>
                     </div>
                     <div class="acu-panel-control-set">
-                        <button type="button" class="acu-view-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '确认删除已标记行' : '刷新数据'}">
-                            <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
+                        <button type="button" class="acu-view-btn" id="acu-btn-refresh" title="刷新数据">
+                            <i class="fa-solid fa-sync-alt"></i>
                         </button>
                         <div class="acu-height-control">
                             <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
@@ -312,7 +311,12 @@ export function renderTablePanelHtml(table, state, config) {
                         <i class="fa-solid fa-plus"></i>
                     </button>
                     ${state.isMultiSelectMode
-                        ? '<button type="button" class="acu-view-btn active" id="acu-btn-exit-multiselect" title="退出多选"><i class="fa-solid fa-check-double"></i></button>'
+                        ? `
+                            <button type="button" class="acu-view-btn acu-btn-delete-selected ${selectedCount > 0 ? 'is-ready' : ''}" id="acu-btn-delete-selected" ${selectedCount === 0 ? 'disabled' : ''} title="${selectedCount > 0 ? `直接删除已选中的 ${selectedCount} 行（可在审核中恢复）` : '请先勾选要删除的卡片'}">
+                                <i class="fa-solid fa-trash-can"></i>${selectedCount > 0 ? `<span class="acu-del-count">${selectedCount}</span>` : ''}
+                            </button>
+                            <button type="button" class="acu-view-btn active" id="acu-btn-exit-multiselect" title="退出多选"><i class="fa-solid fa-check-double"></i></button>
+                        `
                         : '<button type="button" class="acu-view-btn" id="acu-btn-multiselect" title="多选删除"><i class="fa-solid fa-check-square"></i></button>'}
                     ${totalCount > 1 ? `
                         <button type="button" class="acu-view-btn acu-reverse-btn ${isReversed ? 'active' : ''}" data-table="${attrTableName}" data-reversed="${isReversed ? 'true' : 'false'}" title="${isReversed ? '当前：倒序（新→旧），点击切正序' : '当前：正序（旧→新），点击切倒序'}">
@@ -330,8 +334,8 @@ export function renderTablePanelHtml(table, state, config) {
                     </div>
                 </div>
                 <div class="acu-panel-control-set">
-                    <button type="button" class="acu-view-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '确认删除已标记行' : '刷新数据'}">
-                        <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
+                    <button type="button" class="acu-view-btn" id="acu-btn-refresh" title="刷新数据">
+                        <i class="fa-solid fa-sync-alt"></i>
                     </button>
                     <div class="acu-height-control">
                         <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
@@ -450,7 +454,7 @@ export function renderTablePanelHtml(table, state, config) {
 
             html += `
                 <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                    ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                    ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                     <div class="acu-card-header">
                         ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
                         ${renderCustomIconSlotHtml(tableName, rawTitle, { sizeClass: 'sm' })}

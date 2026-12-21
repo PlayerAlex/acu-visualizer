@@ -4379,3 +4379,296 @@ test('V14.97: 根治 NoticeBubble.vue is-anchored 白边与圆点光环 + 0ms �
     assert.equal(appSrc.includes("'z-index', '31020'"), false, '悬浮球内联 z-index 不应高于设置弹窗');
     assert.ok(appSrc.includes('chatEl.scrollTop = chatEl.scrollHeight;') && appSrc.includes('isCompletelyBuried'), '悬浮球展开应滚到最底并保持在聊天最底下，仅整块不可见时兜底悬浮');
 });
+
+test('V15.01: 一键即时删行（取消二次同意）、手动删除自动记入审核并支持无幽灵恢复与审核内直接删行', async () => {
+    const prevWin = globalThis.window;
+    const localMap = new Map();
+    const mockStorage = {
+        getItem: k => (localMap.has(k) ? localMap.get(k) : null),
+        setItem: (k, v) => localMap.set(k, String(v)),
+        removeItem: k => localMap.delete(k),
+    };
+    const appended = [];
+    const clickMap = new Map();
+    const delegatedHandlers = [];
+    const createdStyles = new Map();
+    const toasts = [];
+    const mockHead = {
+        lastElementChild: null,
+        appendChild(el) { createdStyles.set(el.id, el); this.lastElementChild = el; return el; },
+    };
+    const mockDoc = {
+        head: mockHead,
+        body: {},
+        getElementById: id => createdStyles.get(id) || null,
+        createElement: tag => ({
+            tagName: tag.toUpperCase(),
+            id: '',
+            textContent: '',
+            style: {},
+            remove() { createdStyles.delete(this.id); },
+        }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+    };
+    const makeStubJq = htmlOrSel => {
+        const str = typeof htmlOrSel === 'string' ? htmlOrSel : '';
+        const obj = {
+            htmlStr: str,
+            length: 1,
+            0: {
+                style: { setProperty() {}, removeProperty() {} },
+                getBoundingClientRect: () => ({ top: 680, bottom: 760, left: 0, right: 900, width: 900, height: 80 }),
+            },
+            append(...children) { appended.push(...children); return this; },
+            before() { return this; },
+            remove() { return this; },
+            find(sel) {
+                if (typeof sel === 'string' && (sel.startsWith('#acu-fe-act-') || sel.startsWith('#acu-ce-'))) {
+                    return {
+                        on(ev, fn) { if (ev === 'click') clickMap.set(sel, fn); return this; },
+                        length: 1,
+                    };
+                }
+                return obj;
+            },
+            on(ev, selOrFn, maybeFn) {
+                if (typeof selOrFn === 'string' && typeof maybeFn === 'function') {
+                    delegatedHandlers.push({ ev, sel: selOrFn, fn: maybeFn });
+                }
+                return this;
+            },
+            off() { return this; },
+            css() { return this; },
+            attr(k, v) {
+                if (v !== undefined) return this;
+                if (htmlOrSel && typeof htmlOrSel === 'object' && htmlOrSel.attrs && k in htmlOrSel.attrs) {
+                    return htmlOrSel.attrs[k];
+                }
+                return '';
+            },
+            html(v) { return v !== undefined ? this : ''; },
+            text(v) { return v !== undefined ? this : ''; },
+            val(v) { return v !== undefined ? this : ''; },
+            prop(k, v) { return v !== undefined ? this : false; },
+            addClass() { return this; },
+            removeClass() { return this; },
+            toggleClass() { return this; },
+            hasClass() { return false; },
+            not() { return obj; },
+            filter() { return obj; },
+            parent() { return obj; },
+            children() { return { last: () => obj }; },
+            closest() { return { length: 0 }; },
+            each() { return this; },
+            scrollTop() { return 0; },
+            outerWidth() { return 170; },
+            outerHeight() { return 240; },
+            width() { return 1280; },
+            height() { return 800; },
+        };
+        return obj;
+    };
+
+    const initialRaw = {
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_items: {
+            uid: 'sheet_items',
+            name: '物品表',
+            orderNo: 0,
+            content: [
+                ['row_id', '物品名称', '数量'],
+                ['r1', '旧怀表', '1'],
+                ['r2', '干粮', '3'],
+                ['r3', '火折子', '2'],
+            ],
+        },
+    };
+    let liveRaw = JSON.parse(JSON.stringify(initialRaw));
+    let nextRowId = 100;
+    const apiLog = [];
+
+    const mockWin = {
+        innerWidth: 1280,
+        innerHeight: 800,
+        document: mockDoc,
+        jQuery: arg => makeStubJq(arg),
+        localStorage: mockStorage,
+        toastr: {
+            success: m => toasts.push({ type: 'success', m }),
+            info: m => toasts.push({ type: 'info', m }),
+            warning: m => toasts.push({ type: 'warning', m }),
+            error: m => toasts.push({ type: 'error', m }),
+        },
+        AutoCardUpdaterAPI: {
+            exportTableAsJson: () => JSON.parse(JSON.stringify(liveRaw)),
+            getTableHistoryContext: () => ({ chatId: 'chat_del_v1501', characterId: 'ch_del', groupId: '', isolationKey: 'iso_del' }),
+            deleteRow: async payload => {
+                const { tableName, rowIndex } = payload || {};
+                apiLog.push({ op: 'deleteRow', tableName, rowIndex });
+                const sheet = Object.values(liveRaw).find(s => s && s.name === tableName);
+                if (!sheet || !Array.isArray(sheet.content)) return false;
+                if (!Number.isInteger(rowIndex) || rowIndex <= 0 || rowIndex >= sheet.content.length) return false;
+                sheet.content.splice(rowIndex, 1);
+                return true;
+            },
+            insertRow: async payload => {
+                const { tableName, data } = payload || {};
+                apiLog.push({ op: 'insertRow', tableName, data });
+                const sheet = Object.values(liveRaw).find(s => s && s.name === tableName);
+                if (!sheet || !Array.isArray(sheet.content)) return 0;
+                const headers = sheet.content[0];
+                const newRow = headers.map((h, i) => (i === 0 ? `r${++nextRowId}` : (data?.[h] ?? '')));
+                sheet.content.push(newRow);
+                return sheet.content.length - 1;
+            },
+            refreshDataAndWorldbook: async () => {
+                apiLog.push({ op: 'refreshDataAndWorldbook' });
+                return true;
+            },
+        },
+        addEventListener() {},
+        removeEventListener() {},
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+    };
+    mockWin.parent = mockWin;
+    mockWin.top = mockWin;
+    globalThis.window = mockWin;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+    resetKvStoreForTests();
+
+    try {
+        const { tablesByName } = processJsonData(liveRaw, null);
+        const tbl = tablesByName['物品表'];
+
+        // 1. 单元格上下文菜单点击「删除整行」立即触发 deleteRowImmediately，无「取消删除 / 待删除」二次确认分支
+        let immediateDelCall = null;
+        showCellContextMenu(
+            { clientX: 90, clientY: 90 },
+            null,
+            {
+                table: tbl,
+                row: tbl.rows[0],
+                colIdx: 1,
+                state: { pendingDeletes: new Map() },
+                actions: {
+                    deleteRowImmediately: async (sKey, tName, rowId) => {
+                        immediateDelCall = { sKey, tName, rowId };
+                    },
+                    refresh: () => {},
+                },
+            }
+        );
+        const menuNode = appended.find(n => typeof n.htmlStr === 'string' && n.htmlStr.includes('acu-cell-menu'));
+        assert.ok(menuNode && menuNode.htmlStr.includes('删除整行') && !menuNode.htmlStr.includes('取消删除'), '右键菜单应直接提供一键「删除整行」而非两段式取消删除');
+        await clickMap.get('#acu-fe-act-delete')();
+        assert.deepEqual(immediateDelCall, { sKey: 'sheet_items', tName: '物品表', rowId: 'r1' }, '点击「删除整行」必须一步直接执行删除，无需二次同意');
+
+        // 2. 多选模式提供独立 #acu-btn-delete-selected 一键批量删除按钮，绝不劫持 #acu-btn-refresh
+        const multiHtml = renderTablePanelHtml(
+            tbl,
+            {
+                currentPage: 1,
+                searchTerm: '',
+                diffMap: new Set(),
+                pendingDeletes: new Map([['sheet_items::r2', { sheetKey: 'sheet_items', tableName: '物品表', rowId: 'r2' }]]),
+                isMultiSelectMode: true,
+                regularTables: tablesByName,
+            },
+            DEFAULT_CONFIG
+        );
+        assert.ok(multiHtml.includes('id="acu-btn-delete-selected"') && multiHtml.includes('acu-del-count'), '多选模式必须渲染独立的「删除所选」垃圾桶按钮与数量角标');
+        assert.ok(multiHtml.includes('id="acu-btn-refresh"') && !multiHtml.includes('acu-save-mode'), '刷新按钮不再被劫持为保存删除确认键');
+        assert.ok(multiHtml.includes('>已选<') && !multiHtml.includes('>待删除<'), '多选卡片角标应显示「已选」而非旧版「待删除」');
+
+        // 3. 审核面板 UI：修改项提供 .acu-action-delete-row 直接删行按钮，已删除项提供查看/恢复/接受按钮
+        const sampleChanges = [
+            {
+                id: 'mod::sheet_items::r1::2',
+                type: 'cell_modified',
+                sheetKey: 'sheet_items',
+                tableName: '物品表',
+                rowId: 'r1',
+                colIdx: 2,
+                header: '数量',
+                title: '旧怀表',
+                oldValue: '1',
+                newValue: '5',
+            },
+            {
+                id: 'del::sheet_items::r2',
+                type: 'row_deleted',
+                sheetKey: 'sheet_items',
+                tableName: '物品表',
+                rowId: 'r2',
+                title: '干粮',
+                rowObj: { 物品名称: '干粮', 数量: '3' },
+                fields: [{ colIdx: 1, header: '物品名称', value: '干粮' }, { colIdx: 2, header: '数量', value: '3' }],
+            },
+        ];
+        const reviewHtml = renderChangesPanelHtml(sampleChanges, { layout: 'horizontal' });
+        assert.ok(reviewHtml.includes('acu-action-delete-row'), '审核面板的修改条目应支持直接点击垃圾桶按钮删除此行');
+        assert.ok(reviewHtml.includes('acu-action-view-deleted') && reviewHtml.includes('acu-action-restore'), '审核面板的 [删] 条目应支持查看详情、恢复与接受删除');
+
+        // 4. E2E：在审核中直接删除一行 -> 立即调用 deleteRow 且在审核中记录为 [删] -> 点击恢复后自动校准新 row_id（零幽灵差异）
+        const app = createVisualizerApp();
+        app.mount();
+        // 模拟 r1 数值被 AI 修改，产生 1 条 [更] 审核记录
+        liveRaw.sheet_items.content[1][2] = '9';
+        app.renderInterface(true);
+        assert.equal(app.state.changesList.length, 1);
+        assert.equal(app.state.changesList[0].type, 'cell_modified');
+        const modChangeId = app.state.changesList[0].id;
+
+        // 4a. 在审核中直接点击 .acu-action-delete-row 删除 r1（一步到位无需二次同意）
+        const delInReviewHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-action-delete-row'));
+        assert.ok(delInReviewHandler, '必须注册审核面板 .acu-action-delete-row 点击处理器');
+        await delInReviewHandler.fn.call({ attrs: { 'data-change-ids': modChangeId } }, { stopPropagation() {} });
+        assert.equal(liveRaw.sheet_items.content.length, 3, '数据库应立即删除该行（表头 + 剩余2行）');
+        assert.ok(apiLog.some(x => x.op === 'deleteRow' && x.tableName === '物品表' && x.rowIndex === 1));
+        assert.equal(app.state.changesList.length, 1, '删除后该行应在审核面板中保留为 1 条 [删] 记录');
+        assert.equal(app.state.changesList[0].type, 'row_deleted', '删除记录类型应为 row_deleted');
+        assert.equal(app.state.changesList[0].title, '旧怀表');
+        const delChangeId = app.state.changesList[0].id;
+
+        // 4b. 点击 [删] 条目应弹出只读原快照详情并带恢复/接受按钮
+        const viewDelHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-action-view-deleted'));
+        assert.ok(viewDelHandler, '必须注册 .acu-action-view-deleted 查看已删内容处理器');
+        viewDelHandler.fn.call({ attrs: { 'data-change-ids': delChangeId } }, { stopPropagation() {} });
+        const delModalNode = [...appended].reverse().find(n => typeof n.htmlStr === 'string' && n.htmlStr.includes('acu-change-edit-overlay'));
+        assert.ok(
+            delModalNode && delModalNode.htmlStr.includes('已删除的原记录内容') && delModalNode.htmlStr.includes('acu-ce-restore-del'),
+            '查看已删除条目应展示原记录字段快照与一键「恢复此行」按钮'
+        );
+
+        // 4c. 在审核中点击 .acu-action-restore 恢复此行 -> 恢复回数据库且基线新 row_id 自动对齐，审核清空无幽灵 [删]+[新]
+        const restoreHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-action-restore'));
+        assert.ok(restoreHandler, '必须注册审核面板 .acu-action-restore 处理器');
+        await restoreHandler.fn.call({ attrs: { 'data-change-ids': delChangeId } }, { stopPropagation() {} });
+        assert.equal(liveRaw.sheet_items.content.length, 4, '恢复后数据库应重新包含该记录');
+        assert.equal(app.state.changesList.length, 0, '恢复已删除行后必须同步校准新 row_id 进基线，杜绝残留 [删]+[新] 幽灵条目');
+
+        // 4d. 多选点击 #acu-btn-delete-selected 立即批量删除并自动记入审核（不再需要点刷新键确认）
+        app.state.isMultiSelectMode = true;
+        app.state.pendingDeletes.set('sheet_items::r2', { sheetKey: 'sheet_items', tableName: '物品表', rowId: 'r2' });
+        const batchDelHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('#acu-btn-delete-selected'));
+        assert.ok(batchDelHandler, '必须注册多选模式独立批量删除按钮 #acu-btn-delete-selected');
+        await batchDelHandler.fn.call({}, { stopPropagation() {} });
+        assert.equal(liveRaw.sheet_items.content.length, 3, '多选点击「删除所选」应一步完成删除');
+        assert.equal(app.state.isMultiSelectMode, false, '多选删除后自动退出多选模式');
+        assert.equal(app.state.changesList.length, 1, '多选删除记录同样记入审核面板');
+        assert.equal(app.state.changesList[0].type, 'row_deleted');
+        assert.equal(app.state.changesList[0].title, '干粮');
+
+        app.dispose();
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        resetKvStoreForTests();
+    }
+});

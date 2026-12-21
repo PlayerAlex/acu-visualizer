@@ -570,8 +570,6 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
     $('.acu-cell-menu, .acu-menu-backdrop').remove();
     const config = getConfig();
     const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
-    const deleteKey = `${table.key}::${row.rowId}`;
-    const isPendingDelete = state.pendingDeletes.has(deleteKey);
     const rowLocked = isRowLocked(table, row.dataRowIdx);
     const cellLocked = isCellLocked(table, row.dataRowIdx, colIdx);
     const deleteBlocked = isRowDeleteBlockedByLock(table, row.dataRowIdx);
@@ -610,10 +608,9 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
                 </div>
             ` : ''}
             <div class="acu-cell-menu-sep"></div>
-            ${isPendingDelete
-                ? '<div class="acu-cell-menu-item" id="acu-fe-act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
-                : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '删除整行'}</span></div>`
-            }
+            <div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete">
+                <i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '删除整行'}</span>
+            </div>
             <div class="acu-cell-menu-item is-muted" id="acu-fe-act-close">
                 <i class="fa-solid fa-times"></i><span>关闭菜单</span>
             </div>
@@ -847,18 +844,17 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
         }
     });
 
-    $menu.find('#acu-fe-act-delete').on('click', () => {
+    $menu.find('#acu-fe-act-delete').on('click', async () => {
         closeAll();
         if (deleteBlocked) {
             showToast('warning', '此行已被锁定或包含锁定单元格，无法删除');
             return;
         }
-        actions.markPendingDelete(table.key, table.name, row.rowId);
-    });
-
-    $menu.find('#acu-fe-act-restore').on('click', () => {
-        closeAll();
-        actions.unmarkPendingDelete(table.key, row.rowId);
+        if (actions && typeof actions.deleteRowImmediately === 'function') {
+            await actions.deleteRowImmediately(table.key, table.name, row.rowId);
+        } else if (actions && typeof actions.markPendingDelete === 'function') {
+            actions.markPendingDelete(table.key, table.name, row.rowId);
+        }
     });
 }
 

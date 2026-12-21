@@ -2007,11 +2007,23 @@ export function buildMainStylesText() {
             70% { box-shadow: 0 0 0 6px rgba(255, 107, 107, 0); }
             100% { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0); }
         }
-        .acu-wrapper${R} button.acu-view-btn.acu-btn-save-mode {
+        .acu-wrapper${R} button.acu-view-btn.acu-btn-save-mode,
+        .acu-wrapper${R} button.acu-view-btn.acu-btn-delete-selected.is-ready {
+            width: auto !important;
+            padding: 0 8px !important;
+            gap: 4px !important;
             color: var(--acu-error-text, #ff6b6b) !important;
             background: var(--acu-error-bg) !important;
             border-color: var(--acu-error-text, #ff6b6b) !important;
-            animation: acuAlertPulse 1.8s infinite;
+        }
+        .acu-wrapper${R} button.acu-view-btn.acu-btn-delete-selected:disabled {
+            opacity: 0.42 !important;
+            cursor: not-allowed !important;
+        }
+        .acu-wrapper${R} button.acu-view-btn.acu-btn-delete-selected .acu-del-count {
+            font-size: 11px !important;
+            font-weight: 700 !important;
+            line-height: 1 !important;
         }
         .acu-wrapper${R} .acu-height-control {
             position: relative !important;
@@ -5684,6 +5696,9 @@ export function buildMainStylesText() {
             border-color: var(--acu-btn-active-bg) !important;
             font-weight: 600 !important;
         }
+        .acu-edit-overlay${R} button.acu-dialog-btn.acu-dialog-btn-left {
+            margin-right: auto !important;
+        }
 
         /* ========== 卡片书签图标（100% 对齐骰子前端极简无框主题色书签）、收藏夹/标签、审核、变量、Debug控制台与配置备份 ========== */
         ${R} button.acu-bookmark-btn {
@@ -6095,12 +6110,14 @@ export function buildMainStylesText() {
             border-color: var(--acu-success-text) !important;
         }
         ${R} button.acu-action-reject:hover,
-        ${R} button.acu-action-restore:hover {
+        ${R} button.acu-action-restore:hover,
+        ${R} button.acu-action-delete-row:hover {
             background: var(--acu-error-bg) !important;
             color: var(--acu-error-text) !important;
             border-color: var(--acu-error-text) !important;
         }
-        ${R} button.acu-action-edit:hover {
+        ${R} button.acu-action-edit:hover,
+        ${R} button.acu-action-view-deleted:hover {
             background: var(--acu-hl-diff-bg) !important;
             color: var(--acu-hl-diff) !important;
             border-color: var(--acu-hl-diff) !important;

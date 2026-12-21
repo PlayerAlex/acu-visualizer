@@ -301,17 +301,25 @@ export function createVisualizerApp() {
     const updateRefreshButtonVisual = () => {
         const $ = getJQ();
         if (!$) return;
+        const $delBtn = $('#acu-btn-delete-selected');
+        if ($delBtn.length) {
+            const cnt = state.pendingDeletes.size;
+            if (typeof $delBtn.prop === 'function') $delBtn.prop('disabled', cnt === 0);
+            if (typeof $delBtn.toggleClass === 'function') $delBtn.toggleClass('is-ready', cnt > 0);
+            if (typeof $delBtn.attr === 'function') {
+                $delBtn.attr('title', cnt > 0 ? `直接删除已选中的 ${cnt} 行（可在审核中恢复）` : '请先勾选要删除的卡片');
+            }
+            if (typeof $delBtn.html === 'function') {
+                $delBtn.html(cnt > 0
+                    ? `<i class="fa-solid fa-trash-can"></i><span class="acu-del-count">${cnt}</span>`
+                    : '<i class="fa-solid fa-trash-can"></i>');
+            }
+        }
         const $btn = $('#acu-btn-refresh');
         if (!$btn.length) return;
-        if (state.pendingDeletes.size > 0) {
-            $btn.html('<i class="fa-solid fa-save"></i>')
-                .addClass('acu-btn-save-mode')
-                .attr('title', `确认删除已标记的 ${state.pendingDeletes.size} 行`);
-        } else {
-            $btn.html('<i class="fa-solid fa-sync-alt"></i>')
-                .removeClass('acu-btn-save-mode')
-                .attr('title', '刷新数据');
-        }
+        $btn.html('<i class="fa-solid fa-sync-alt"></i>')
+            .removeClass('acu-btn-save-mode')
+            .attr('title', '刷新数据');
     };
 
     const updateManualBusyVisual = () => {
@@ -1405,6 +1413,44 @@ export function createVisualizerApp() {
             renderInterface(false);
         },
 
+        async deleteRowsImmediately(entries) {
+            const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+            if (list.length === 0) return { ok: false, deleted: 0, skippedLocked: 0 };
+            const api = getDB();
+            // 删除前确保当前上下文已有审核基线快照，使被删条目自动记录进「审核」面板（可随时在审核中一键恢复或接受）
+            if (!loadContextSnapshot(state.contextKey) && state.rawData && countSnapshotDataRows(state.rawData) > 0) {
+                saveContextSnapshot(state.contextKey, state.rawData);
+            }
+            const res = await runWithWriteGuard(() =>
+                crudService.batchDeleteRows(api, list)
+            );
+            for (const item of list) {
+                state.pendingDeletes.delete(`${item.sheetKey}::${item.rowId}`);
+            }
+            state.rawData = null;
+            refreshDataState(true);
+            renderInterface(false);
+            if (res.deleted > 0) {
+                const extra = res.skippedLocked > 0 ? `（跳过 ${res.skippedLocked} 条已锁定行）` : '';
+                const deletedIdSet = new Set(list.map(item => `${item.sheetKey}::${String(item.rowId)}`));
+                const trackedInReview = state.changesList.some(
+                    c => c.type === 'row_deleted' && deletedIdSet.has(`${c.sheetKey}::${String(c.rowId)}`)
+                );
+                const reviewHint = trackedInReview ? '，可在「审核」中恢复或接受' : '';
+                showToast('success', `已删除 ${res.deleted} 条记录${extra}${reviewHint}`);
+                pushDebugLog('info', `已即时删除 ${res.deleted} 条记录${trackedInReview ? '并记入审核' : ''}`);
+            } else if (res.skippedLocked > 0) {
+                showToast('warning', `${res.skippedLocked} 条选中行已锁定，未执行删除`);
+            } else {
+                showToast('error', res.message || '删除失败');
+            }
+            return res;
+        },
+
+        async deleteRowImmediately(sheetKey, tableName, rowId) {
+            return crudActions.deleteRowsImmediately([{ sheetKey, tableName, rowId }]);
+        },
+
         markPendingDelete(sheetKey, tableName, rowId) {
             const $ = getJQ();
             const deleteKey = `${sheetKey}::${rowId}`;
@@ -1417,7 +1463,7 @@ export function createVisualizerApp() {
                     $card.addClass('acu-card-selected');
                     $card.find('.acu-card-checkbox').prop('checked', true);
                     if (!$card.find('.acu-badge-pending').length) {
-                        $card.prepend('<div class="acu-badge-pending">待删除</div>');
+                        $card.prepend('<div class="acu-badge-pending">已选</div>');
                     }
                 }
             }
@@ -2012,6 +2058,18 @@ export function createVisualizerApp() {
             renderActiveTablePanelOnly();
         });
 
+        $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-delete-selected`, async e => {
+            e.stopPropagation();
+            if (state.pendingDeletes.size === 0) {
+                showToast('info', '请先勾选要删除的记录');
+                return;
+            }
+            const deletedEntries = Array.from(state.pendingDeletes.values());
+            state.pendingDeletes.clear();
+            state.isMultiSelectMode = false;
+            await crudActions.deleteRowsImmediately(deletedEntries);
+        });
+
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-reverse-btn`, function (e) {
             e.stopPropagation();
             const tName = $(this).attr('data-table');
@@ -2036,41 +2094,14 @@ export function createVisualizerApp() {
 
         $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-refresh`, async e => {
             e.stopPropagation();
-            const api = getDB();
-            if (state.pendingDeletes.size > 0) {
-                const deletedEntries = Array.from(state.pendingDeletes.values());
-                const res = await runWithWriteGuard(() =>
-                    crudService.batchDeleteRows(api, deletedEntries)
-                );
-                state.pendingDeletes.clear();
-                state.isMultiSelectMode = false;
-                if (res.deleted > 0) {
-                    const extra = res.skippedLocked > 0 ? `（跳过 ${res.skippedLocked} 条已锁定行）` : '';
-                    showToast('success', `已删除 ${res.deleted} 条记录${extra}`);
-                } else if (res.skippedLocked > 0) {
-                    showToast('warning', `${res.skippedLocked} 条选中行已锁定，未执行删除`);
-                } else {
-                    showToast('error', res.message || '删除失败');
-                }
-                state.rawData = null;
-                refreshDataState(true);
-                syncUserOwnChangesIntoBaseline(deletedEntries.map(item => ({
-                    type: 'row_deleted',
-                    sheetKey: item.sheetKey,
-                    tableName: item.tableName,
-                    rowId: item.rowId,
-                })));
-                renderInterface(false);
-            } else {
-                // 刷新仅重读最新数据库快照并重算审核差异，绝不清空当前待审核基线
-                state.rawData = null;
-                refreshDataState(true);
-                if (getActiveTabState() === TAB_VARIABLES) {
-                    state.varSnapshot = readLiveVariablesSnapshot();
-                }
-                renderInterface(false);
-                showToast('info', state.changesList.length > 0 ? `数据已刷新（待审核 ${state.changesList.length} 处）` : '数据已刷新');
+            // 刷新仅重读最新数据库快照并重算审核差异，绝不清空当前待审核基线，也不劫持为删除操作
+            state.rawData = null;
+            refreshDataState(true);
+            if (getActiveTabState() === TAB_VARIABLES) {
+                state.varSnapshot = readLiveVariablesSnapshot();
             }
+            renderInterface(false);
+            showToast('info', state.changesList.length > 0 ? `数据已刷新（待审核 ${state.changesList.length} 处）` : '数据已刷新');
         });
 
         // 胶囊搜索框（IME 安全）
@@ -2227,7 +2258,18 @@ export function createVisualizerApp() {
             e.stopPropagation();
             if (!state.changesList.length) return;
             const api = getDB();
-            const res = await runWithWriteGuard(() => revertChangeBatch(api, state.changesList, state.tablesByKey));
+            const targets = [...state.changesList];
+            const deletedTargets = targets.filter(t => t.type === 'row_deleted');
+            const beforeIdsByKey = new Map();
+            if (deletedTargets.length > 0) {
+                for (const dt of deletedTargets) {
+                    const tbl = state.tablesByKey[dt.sheetKey] || state.tablesByName[dt.tableName];
+                    if (tbl && !beforeIdsByKey.has(tbl.key)) {
+                        beforeIdsByKey.set(tbl.key, new Set((tbl.rows || []).map(r => String(r.rowId))));
+                    }
+                }
+            }
+            const res = await runWithWriteGuard(() => revertChangeBatch(api, targets, state.tablesByKey));
             if (!res.ok) {
                 showToast('error', res.message || '拒绝全部变更失败');
                 return;
@@ -2236,12 +2278,37 @@ export function createVisualizerApp() {
             showToast('success', `已还原 ${res.reverted} 处变更${skipNote}`);
             pushDebugLog('info', `已拒绝全部变更：还原 ${res.reverted} 处`);
             state.rawData = null;
-            renderInterface(true);
+            refreshDataState(true);
+            if (deletedTargets.length > 0) {
+                const syncItems = deletedTargets.map(dt => ({
+                    type: 'row_deleted',
+                    sheetKey: dt.sheetKey,
+                    tableName: dt.tableName,
+                    rowId: dt.rowId,
+                }));
+                for (const [sKey, beforeIds] of beforeIdsByKey.entries()) {
+                    const updatedTbl = state.tablesByKey[sKey];
+                    if (!updatedTbl) continue;
+                    for (const r of updatedTbl.rows || []) {
+                        if (!beforeIds.has(String(r.rowId))) {
+                            syncItems.push({
+                                type: 'row_added',
+                                sheetKey: updatedTbl.key,
+                                tableName: updatedTbl.name,
+                                rowId: r.rowId,
+                            });
+                        }
+                    }
+                }
+                if (syncItems.length > 0) {
+                    syncUserOwnChangesIntoBaseline(syncItems);
+                    refreshDataState(false);
+                }
+            }
+            renderInterface(false);
         });
-        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-accept`, function (e) {
-            e.stopPropagation();
-            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-            if (targets.length === 0) return;
+        const acceptChangeTargets = targets => {
+            if (!Array.isArray(targets) || targets.length === 0) return;
             const prevSnap = loadContextSnapshot(state.contextKey);
             if (!prevSnap || !state.rawData) {
                 saveContextSnapshot(state.contextKey, state.rawData);
@@ -2254,12 +2321,20 @@ export function createVisualizerApp() {
             state.changesList = collectDetailedChanges(nextSnap, state.rawData);
             showToast('success', `已接受 ${targets.length} 处变更`);
             renderInterface(false);
-        });
-        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-reject, ${rootSel} .acu-action-restore`, async function (e) {
-            e.stopPropagation();
-            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-            if (targets.length === 0) return;
+        };
+        const revertChangeTargets = async targets => {
+            if (!Array.isArray(targets) || targets.length === 0) return;
             const api = getDB();
+            const deletedTargets = targets.filter(t => t.type === 'row_deleted');
+            const beforeIdsByKey = new Map();
+            if (deletedTargets.length > 0) {
+                for (const dt of deletedTargets) {
+                    const tbl = state.tablesByKey[dt.sheetKey] || state.tablesByName[dt.tableName];
+                    if (tbl && !beforeIdsByKey.has(tbl.key)) {
+                        beforeIdsByKey.set(tbl.key, new Set((tbl.rows || []).map(r => String(r.rowId))));
+                    }
+                }
+            }
             const res = await runWithWriteGuard(() => revertChangeBatch(api, targets, state.tablesByKey));
             if (!res.ok) {
                 showToast('error', res.message || '还原失败');
@@ -2270,12 +2345,62 @@ export function createVisualizerApp() {
             showToast('success', `已还原「${targets[0].tableName}」${res.reverted} 处变更${skipNote}`);
             pushDebugLog('info', `已还原变更：${targets[0].tableName} (${res.reverted})`);
             state.rawData = null;
-            renderInterface(true);
-        });
-        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-edit`, function (e) {
-            e.stopPropagation();
-            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-            if (targets.length === 0) return;
+            refreshDataState(true);
+            // 恢复已删除行时，数据库会分配全新的 row_id：同步将旧基线中已恢复的旧 row_id 替换为新插入行，防止审核中同时出现「[删] 旧行 + [新] 新行」幽灵条目
+            if (deletedTargets.length > 0) {
+                const syncItems = [];
+                for (const dt of deletedTargets) {
+                    syncItems.push({
+                        type: 'row_deleted',
+                        sheetKey: dt.sheetKey,
+                        tableName: dt.tableName,
+                        rowId: dt.rowId,
+                    });
+                }
+                for (const [sKey, beforeIds] of beforeIdsByKey.entries()) {
+                    const updatedTbl = state.tablesByKey[sKey];
+                    if (!updatedTbl) continue;
+                    for (const r of updatedTbl.rows || []) {
+                        if (!beforeIds.has(String(r.rowId))) {
+                            syncItems.push({
+                                type: 'row_added',
+                                sheetKey: updatedTbl.key,
+                                tableName: updatedTbl.name,
+                                rowId: r.rowId,
+                            });
+                        }
+                    }
+                }
+                if (syncItems.length > 0) {
+                    syncUserOwnChangesIntoBaseline(syncItems);
+                    refreshDataState(false);
+                }
+            }
+            renderInterface(false);
+        };
+        const deleteRowFromReview = async target => {
+            if (!target) return;
+            const table = state.tablesByKey[target.sheetKey] || state.tablesByName[target.tableName] || null;
+            if (!table) {
+                showToast('error', '目标表格不存在');
+                return;
+            }
+            const row = (table.rows || []).find(r => String(r.rowId) === String(target.rowId));
+            if (!row) {
+                showToast('warning', '目标行已不存在');
+                state.rawData = null;
+                refreshDataState(true);
+                renderInterface(false);
+                return;
+            }
+            if (isRowDeleteBlockedByLock(table, row.dataRowIdx)) {
+                showToast('warning', '该行已锁定或包含锁定单元格，无法删除');
+                return;
+            }
+            await crudActions.deleteRowImmediately(table.key, table.name, row.rowId);
+        };
+        const openReviewDetailModal = targets => {
+            if (!Array.isArray(targets) || targets.length === 0) return;
             const table = state.tablesByKey[targets[0].sheetKey] || state.tablesByName[targets[0].tableName] || null;
             showChangeCompareEditModal(targets, {
                 table,
@@ -2284,24 +2409,33 @@ export function createVisualizerApp() {
                     state.rawData = null;
                     renderInterface(true);
                 },
+                onDeleteRow: target => deleteRowFromReview(target),
+                onRestoreDeleted: items => revertChangeTargets(items),
+                onAcceptDeleted: items => acceptChangeTargets(items),
             });
+        };
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-accept`, function (e) {
+            e.stopPropagation();
+            acceptChangeTargets(resolveChangeTargets($(this).attr('data-change-ids')));
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-reject, ${rootSel} .acu-action-restore`, async function (e) {
+            e.stopPropagation();
+            await revertChangeTargets(resolveChangeTargets($(this).attr('data-change-ids')));
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-delete-row`, async function (e) {
+            e.stopPropagation();
+            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
+            if (targets.length === 0) return;
+            await deleteRowFromReview(targets[0]);
+        });
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-edit, ${rootSel} .acu-action-view-deleted`, function (e) {
+            e.stopPropagation();
+            openReviewDetailModal(resolveChangeTargets($(this).attr('data-change-ids')));
         });
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-item`, function (e) {
             if ($(e.target).closest('button').length) return;
             e.stopPropagation();
-            const kind = String($(this).attr('data-change-kind') || '');
-            if (kind === 'row_deleted') return;
-            const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-            if (targets.length === 0) return;
-            const table = state.tablesByKey[targets[0].sheetKey] || state.tablesByName[targets[0].tableName] || null;
-            showChangeCompareEditModal(targets, {
-                table,
-                api: getDB(),
-                onSaved: () => {
-                    state.rawData = null;
-                    renderInterface(true);
-                },
-            });
+            openReviewDetailModal(resolveChangeTargets($(this).attr('data-change-ids')));
         });
 
         // 变量面板交互

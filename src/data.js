@@ -579,15 +579,15 @@ export const crudService = {
 
         // 重读最新表快照并按稳定 rowId 反查最新 1 基行号
         const freshRaw = readTableDataSnapshot(api);
-        const { tablesByKey } = processJsonData(freshRaw, api);
+        const { tablesByKey, tablesByName } = processJsonData(freshRaw, api);
 
         const bySheet = new Map();
         let skippedLocked = 0;
 
         for (const item of entries) {
-            const table = tablesByKey[item.sheetKey];
+            const table = tablesByKey[item.sheetKey] || (item.tableName ? tablesByName[item.tableName] : null);
             if (!table) continue;
-            const matchedRow = table.rows.find(r => r.rowId === item.rowId);
+            const matchedRow = table.rows.find(r => String(r.rowId) === String(item.rowId));
             if (!matchedRow) continue;
             if (isRowDeleteBlockedByLock(table, matchedRow.dataRowIdx)) {
                 skippedLocked++;

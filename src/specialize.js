@@ -1063,7 +1063,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
                 <div class="acu-spec-tl-item">
                     <div class="acu-spec-tl-rail"><span class="acu-spec-tl-dot ${isRowNew ? 'is-new' : ''}"></span></div>
                     <div class="acu-spec-tl-card acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                         <div class="acu-spec-tl-header">
                             <div class="acu-spec-meta-row">
                                 ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
@@ -1152,7 +1152,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
 
             return `
                 <div class="acu-data-card acu-spec-task-card ${isDone ? 'is-done' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                    ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                    ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                     <div class="acu-card-header acu-spec-task-header">
                         ${mapping.headerStyle === 'auto'
                             ? renderCustomIconSlotHtml(table.name, rawTitle, {
@@ -1241,7 +1241,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
 
             return `
                 <div class="acu-data-card acu-spec-char-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                    ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                    ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                     <div class="acu-card-header acu-spec-char-header">
                         ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
                         <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
@@ -1317,7 +1317,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
 
             return `
                 <div class="acu-data-card acu-spec-catalog-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                    ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                    ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                     <div class="acu-card-header acu-spec-catalog-header">
                         ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
                         <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>

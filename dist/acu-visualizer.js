@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V15.00 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V15.01 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '15.00';
+    const SCRIPT_VERSION = '15.01';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -4085,15 +4085,15 @@
 
             // 重读最新表快照并按稳定 rowId 反查最新 1 基行号
             const freshRaw = readTableDataSnapshot(api);
-            const { tablesByKey } = processJsonData(freshRaw, api);
+            const { tablesByKey, tablesByName } = processJsonData(freshRaw, api);
 
             const bySheet = new Map();
             let skippedLocked = 0;
 
             for (const item of entries) {
-                const table = tablesByKey[item.sheetKey];
+                const table = tablesByKey[item.sheetKey] || (item.tableName ? tablesByName[item.tableName] : null);
                 if (!table) continue;
-                const matchedRow = table.rows.find(r => r.rowId === item.rowId);
+                const matchedRow = table.rows.find(r => String(r.rowId) === String(item.rowId));
                 if (!matchedRow) continue;
                 if (isRowDeleteBlockedByLock(table, matchedRow.dataRowIdx)) {
                     skippedLocked++;
@@ -7498,7 +7498,7 @@
                     <div class="acu-spec-tl-item">
                         <div class="acu-spec-tl-rail"><span class="acu-spec-tl-dot ${isRowNew ? 'is-new' : ''}"></span></div>
                         <div class="acu-spec-tl-card acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                            ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                            ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                             <div class="acu-spec-tl-header">
                                 <div class="acu-spec-meta-row">
                                     ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
@@ -7587,7 +7587,7 @@
 
                 return `
                     <div class="acu-data-card acu-spec-task-card ${isDone ? 'is-done' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                         <div class="acu-card-header acu-spec-task-header">
                             ${mapping.headerStyle === 'auto'
                                 ? renderCustomIconSlotHtml(table.name, rawTitle, {
@@ -7676,7 +7676,7 @@
 
                 return `
                     <div class="acu-data-card acu-spec-char-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                         <div class="acu-card-header acu-spec-char-header">
                             ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
                             <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
@@ -7752,7 +7752,7 @@
 
                 return `
                     <div class="acu-data-card acu-spec-catalog-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                         <div class="acu-card-header acu-spec-catalog-header">
                             ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
                             <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
@@ -9844,11 +9844,23 @@
                 70% { box-shadow: 0 0 0 6px rgba(255, 107, 107, 0); }
                 100% { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0); }
             }
-            .acu-wrapper${R} button.acu-view-btn.acu-btn-save-mode {
+            .acu-wrapper${R} button.acu-view-btn.acu-btn-save-mode,
+            .acu-wrapper${R} button.acu-view-btn.acu-btn-delete-selected.is-ready {
+                width: auto !important;
+                padding: 0 8px !important;
+                gap: 4px !important;
                 color: var(--acu-error-text, #ff6b6b) !important;
                 background: var(--acu-error-bg) !important;
                 border-color: var(--acu-error-text, #ff6b6b) !important;
-                animation: acuAlertPulse 1.8s infinite;
+            }
+            .acu-wrapper${R} button.acu-view-btn.acu-btn-delete-selected:disabled {
+                opacity: 0.42 !important;
+                cursor: not-allowed !important;
+            }
+            .acu-wrapper${R} button.acu-view-btn.acu-btn-delete-selected .acu-del-count {
+                font-size: 11px !important;
+                font-weight: 700 !important;
+                line-height: 1 !important;
             }
             .acu-wrapper${R} .acu-height-control {
                 position: relative !important;
@@ -13521,6 +13533,9 @@
                 border-color: var(--acu-btn-active-bg) !important;
                 font-weight: 600 !important;
             }
+            .acu-edit-overlay${R} button.acu-dialog-btn.acu-dialog-btn-left {
+                margin-right: auto !important;
+            }
 
             /* ========== 卡片书签图标（100% 对齐骰子前端极简无框主题色书签）、收藏夹/标签、审核、变量、Debug控制台与配置备份 ========== */
             ${R} button.acu-bookmark-btn {
@@ -13932,12 +13947,14 @@
                 border-color: var(--acu-success-text) !important;
             }
             ${R} button.acu-action-reject:hover,
-            ${R} button.acu-action-restore:hover {
+            ${R} button.acu-action-restore:hover,
+            ${R} button.acu-action-delete-row:hover {
                 background: var(--acu-error-bg) !important;
                 color: var(--acu-error-text) !important;
                 border-color: var(--acu-error-text) !important;
             }
-            ${R} button.acu-action-edit:hover {
+            ${R} button.acu-action-edit:hover,
+            ${R} button.acu-action-view-deleted:hover {
                 background: var(--acu-hl-diff-bg) !important;
                 color: var(--acu-hl-diff) !important;
                 border-color: var(--acu-hl-diff) !important;
@@ -16296,7 +16313,7 @@
                                 <span class="acu-change-title" title="${escapeAttr(c.title)}">${escapeHtml(c.title)}</span>
                                 <div class="acu-change-actions">
                                     <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受"><i class="fa-solid fa-check"></i></button>
-                                    <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（撤回新增）"><i class="fa-solid fa-rotate-left"></i></button>
+                                    <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（直接删除此新增行）"><i class="fa-solid fa-rotate-left"></i></button>
                                     <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="查看/编辑"><i class="fa-solid fa-pen"></i></button>
                                 </div>
                             </div>
@@ -16311,6 +16328,7 @@
                                 <div class="acu-change-actions">
                                     <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受删除"><i class="fa-solid fa-check"></i></button>
                                     <button type="button" class="acu-change-action-btn acu-action-restore" data-change-ids="${idsAttr}" title="恢复此行到表尾"><i class="fa-solid fa-undo"></i></button>
+                                    <button type="button" class="acu-change-action-btn acu-action-view-deleted" data-change-ids="${idsAttr}" title="查看已删内容"><i class="fa-solid fa-eye"></i></button>
                                 </div>
                             </div>
                         `;
@@ -16334,6 +16352,7 @@
                                     <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受"><i class="fa-solid fa-check"></i></button>
                                     <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="拒绝（还原旧值）"><i class="fa-solid fa-rotate-left"></i></button>
                                     <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="对比与编辑"><i class="fa-solid fa-pen"></i></button>
+                                    <button type="button" class="acu-change-action-btn acu-action-delete-row" data-change-ids="${idsAttr}" title="直接删除此行"><i class="fa-solid fa-trash"></i></button>
                                 </div>
                             </div>
                         `;
@@ -16352,6 +16371,7 @@
                                 <button type="button" class="acu-change-action-btn acu-action-accept" data-change-ids="${idsAttr}" title="接受此行全部修改"><i class="fa-solid fa-check"></i></button>
                                 <button type="button" class="acu-change-action-btn acu-action-reject" data-change-ids="${idsAttr}" title="还原此行全部修改"><i class="fa-solid fa-rotate-left"></i></button>
                                 <button type="button" class="acu-change-action-btn acu-action-edit" data-change-ids="${idsAttr}" title="逐项对比与编辑"><i class="fa-solid fa-pen"></i></button>
+                                <button type="button" class="acu-change-action-btn acu-action-delete-row" data-change-ids="${idsAttr}" title="直接删除此行"><i class="fa-solid fa-trash"></i></button>
                             </div>
                         </div>
                     `;
@@ -16421,7 +16441,10 @@
     /**
      * 骰子前端同款「变更对比编辑弹窗」（快照旧值 ↓ 当前值可编辑），严格遵守表锁与安全 .val() 赋值
      */
-    function showChangeCompareEditModal(changeItems, { table, api, onSaved } = {}) {
+    function showChangeCompareEditModal(
+        changeItems,
+        { table, api, onSaved, onDeleteRow, onRestoreDeleted, onAcceptDeleted } = {}
+    ) {
         const $ = getJQ();
         const doc = getHostDocument();
         if (!$ || !doc) return;
@@ -16432,6 +16455,66 @@
         const config = getConfig();
         const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
         const primary = list[0];
+
+        // 已删除行：展示原快照只读详情，并支持一键恢复或接受删除
+        if (primary.type === 'row_deleted') {
+            const deletedFields = Array.isArray(primary.fields) && primary.fields.length > 0
+                ? primary.fields
+                : Object.entries(primary.rowObj || {}).map(([header, value], idx) => ({
+                    colIdx: idx + 1,
+                    header,
+                    value,
+                }));
+            const blocksHtml = deletedFields.length > 0
+                ? deletedFields.map(f => `
+                    <div class="acu-diff-field-wrap">
+                        <div class="acu-diff-field-caption"><i class="fa-solid fa-tag"></i> ${escapeHtml(f.header)}</div>
+                        <div class="acu-diff-section acu-diff-old-section">
+                            <div class="acu-diff-label"><i class="fa-solid fa-trash-can"></i> 已删除的原记录内容</div>
+                            <div class="acu-diff-readonly">${escapeHtml(f.value || '（空）')}</div>
+                        </div>
+                    </div>
+                `).join('')
+                : '<div class="acu-empty-state"><span>该已删除记录暂无字段详情</span></div>';
+
+            const $delOverlay = $(`
+                <div class="acu-edit-overlay acu-sub-overlay acu-change-edit-overlay ${ROOT_CLASS} ${themeCls}">
+                    <div class="acu-edit-dialog ${themeCls}" role="dialog" aria-modal="true" style="width:min(94vw, 520px);">
+                        <div class="acu-settings-header">
+                            <div class="acu-settings-title">
+                                <span class="acu-change-badge acu-badge-deleted">删</span>
+                                <span>${escapeHtml(primary.tableName)} · ${escapeHtml(primary.title)}</span>
+                            </div>
+                            <button type="button" class="acu-close-btn" id="acu-ce-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+                        <div class="acu-edit-body">
+                            ${blocksHtml}
+                        </div>
+                        <div class="acu-dialog-btns">
+                            <button type="button" class="acu-dialog-btn acu-dialog-btn-left" id="acu-ce-cancel">关闭</button>
+                            ${typeof onAcceptDeleted === 'function' ? '<button type="button" class="acu-dialog-btn" id="acu-ce-accept-del"><i class="fa-solid fa-check"></i> 接受删除</button>' : ''}
+                            ${typeof onRestoreDeleted === 'function' ? '<button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-ce-restore-del"><i class="fa-solid fa-undo"></i> 恢复此行</button>' : ''}
+                        </div>
+                    </div>
+                </div>
+            `.trim());
+
+            $('body').append($delOverlay);
+            const closeDel = () => $delOverlay.remove();
+            $delOverlay.find('#acu-ce-close, #acu-ce-cancel').on('click', closeDel);
+            $delOverlay.on('click', e => {
+                if ($(e.target).hasClass('acu-change-edit-overlay')) closeDel();
+            });
+            $delOverlay.find('#acu-ce-accept-del').on('click', () => {
+                closeDel();
+                if (typeof onAcceptDeleted === 'function') onAcceptDeleted(list);
+            });
+            $delOverlay.find('#acu-ce-restore-del').on('click', async () => {
+                closeDel();
+                if (typeof onRestoreDeleted === 'function') await onRestoreDeleted(list);
+            });
+            return;
+        }
 
         const fieldsToEdit = primary.type === 'row_added'
             ? (primary.fields || []).map(f => ({
@@ -16487,6 +16570,7 @@
                         ${blocksHtml}
                     </div>
                     <div class="acu-dialog-btns">
+                        ${typeof onDeleteRow === 'function' ? '<button type="button" class="acu-dialog-btn acu-btn-danger acu-dialog-btn-left" id="acu-ce-delete-row"><i class="fa-solid fa-trash"></i> 删除此行</button>' : ''}
                         <button type="button" class="acu-dialog-btn" id="acu-ce-cancel">取消</button>
                         <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-ce-save"><i class="fa-solid fa-check"></i> 保存修改</button>
                     </div>
@@ -16504,6 +16588,10 @@
         $overlay.find('#acu-ce-close, #acu-ce-cancel').on('click', close);
         $overlay.on('click', e => {
             if ($(e.target).hasClass('acu-change-edit-overlay')) close();
+        });
+        $overlay.find('#acu-ce-delete-row').on('click', async () => {
+            close();
+            if (typeof onDeleteRow === 'function') await onDeleteRow(primary);
         });
 
         $overlay.find('#acu-ce-save').on('click', async function () {
@@ -18334,7 +18422,6 @@
         const safeTableName = escapeHtml(tableName);
         const attrTableName = escapeAttr(tableName);
         const iconClass = getIconForTableName(tableName);
-        const hasPendingDeletes = state.pendingDeletes.size > 0;
 
         // 空表状态：采用骰子前端 .acu-empty-state，并保留新增行/刷新/高度/关闭控制
         if (!table || !table.rows.length) {
@@ -18354,8 +18441,8 @@
                             </button>
                         </div>
                         <div class="acu-panel-control-set">
-                            <button type="button" class="acu-view-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '确认删除已标记行' : '刷新数据'}">
-                                <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
+                            <button type="button" class="acu-view-btn" id="acu-btn-refresh" title="刷新数据">
+                                <i class="fa-solid fa-sync-alt"></i>
                             </button>
                             <div class="acu-height-control">
                                 <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
@@ -18454,7 +18541,12 @@
                             <i class="fa-solid fa-plus"></i>
                         </button>
                         ${state.isMultiSelectMode
-                            ? '<button type="button" class="acu-view-btn active" id="acu-btn-exit-multiselect" title="退出多选"><i class="fa-solid fa-check-double"></i></button>'
+                            ? `
+                                <button type="button" class="acu-view-btn acu-btn-delete-selected ${selectedCount > 0 ? 'is-ready' : ''}" id="acu-btn-delete-selected" ${selectedCount === 0 ? 'disabled' : ''} title="${selectedCount > 0 ? `直接删除已选中的 ${selectedCount} 行（可在审核中恢复）` : '请先勾选要删除的卡片'}">
+                                    <i class="fa-solid fa-trash-can"></i>${selectedCount > 0 ? `<span class="acu-del-count">${selectedCount}</span>` : ''}
+                                </button>
+                                <button type="button" class="acu-view-btn active" id="acu-btn-exit-multiselect" title="退出多选"><i class="fa-solid fa-check-double"></i></button>
+                            `
                             : '<button type="button" class="acu-view-btn" id="acu-btn-multiselect" title="多选删除"><i class="fa-solid fa-check-square"></i></button>'}
                         ${totalCount > 1 ? `
                             <button type="button" class="acu-view-btn acu-reverse-btn ${isReversed ? 'active' : ''}" data-table="${attrTableName}" data-reversed="${isReversed ? 'true' : 'false'}" title="${isReversed ? '当前：倒序（新→旧），点击切正序' : '当前：正序（旧→新），点击切倒序'}">
@@ -18472,8 +18564,8 @@
                         </div>
                     </div>
                     <div class="acu-panel-control-set">
-                        <button type="button" class="acu-view-btn ${hasPendingDeletes ? 'acu-btn-save-mode' : ''}" id="acu-btn-refresh" title="${hasPendingDeletes ? '确认删除已标记行' : '刷新数据'}">
-                            <i class="fa-solid ${hasPendingDeletes ? 'fa-save' : 'fa-sync-alt'}"></i>
+                        <button type="button" class="acu-view-btn" id="acu-btn-refresh" title="刷新数据">
+                            <i class="fa-solid fa-sync-alt"></i>
                         </button>
                         <div class="acu-height-control">
                             <i class="fa-solid fa-arrows-up-down acu-height-drag-handle" data-table="${attrTableName}" title="拖动调整高度 (双击顶栏重置)"></i>
@@ -18592,7 +18684,7 @@
 
                 html += `
                     <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">待删除</div>' : ''}
+                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
                         <div class="acu-card-header">
                             ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
                             ${renderCustomIconSlotHtml(tableName, rawTitle, { sizeClass: 'sm' })}
@@ -19348,8 +19440,6 @@
         $('.acu-cell-menu, .acu-menu-backdrop').remove();
         const config = getConfig();
         const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
-        const deleteKey = `${table.key}::${row.rowId}`;
-        const isPendingDelete = state.pendingDeletes.has(deleteKey);
         const rowLocked = isRowLocked(table, row.dataRowIdx);
         const cellLocked = isCellLocked(table, row.dataRowIdx, colIdx);
         const deleteBlocked = isRowDeleteBlockedByLock(table, row.dataRowIdx);
@@ -19388,10 +19478,9 @@
                     </div>
                 ` : ''}
                 <div class="acu-cell-menu-sep"></div>
-                ${isPendingDelete
-                    ? '<div class="acu-cell-menu-item" id="acu-fe-act-restore"><i class="fa-solid fa-undo"></i><span>取消删除</span></div>'
-                    : `<div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete"><i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '删除整行'}</span></div>`
-                }
+                <div class="acu-cell-menu-item is-danger ${deleteBlocked ? 'is-disabled' : ''}" id="acu-fe-act-delete">
+                    <i class="fa-solid fa-trash"></i><span>${deleteBlocked ? '已锁定 (不可删)' : '删除整行'}</span>
+                </div>
                 <div class="acu-cell-menu-item is-muted" id="acu-fe-act-close">
                     <i class="fa-solid fa-times"></i><span>关闭菜单</span>
                 </div>
@@ -19625,18 +19714,17 @@
             }
         });
 
-        $menu.find('#acu-fe-act-delete').on('click', () => {
+        $menu.find('#acu-fe-act-delete').on('click', async () => {
             closeAll();
             if (deleteBlocked) {
                 showToast('warning', '此行已被锁定或包含锁定单元格，无法删除');
                 return;
             }
-            actions.markPendingDelete(table.key, table.name, row.rowId);
-        });
-
-        $menu.find('#acu-fe-act-restore').on('click', () => {
-            closeAll();
-            actions.unmarkPendingDelete(table.key, row.rowId);
+            if (actions && typeof actions.deleteRowImmediately === 'function') {
+                await actions.deleteRowImmediately(table.key, table.name, row.rowId);
+            } else if (actions && typeof actions.markPendingDelete === 'function') {
+                actions.markPendingDelete(table.key, table.name, row.rowId);
+            }
         });
     }
 
@@ -22761,17 +22849,25 @@
         const updateRefreshButtonVisual = () => {
             const $ = getJQ();
             if (!$) return;
+            const $delBtn = $('#acu-btn-delete-selected');
+            if ($delBtn.length) {
+                const cnt = state.pendingDeletes.size;
+                if (typeof $delBtn.prop === 'function') $delBtn.prop('disabled', cnt === 0);
+                if (typeof $delBtn.toggleClass === 'function') $delBtn.toggleClass('is-ready', cnt > 0);
+                if (typeof $delBtn.attr === 'function') {
+                    $delBtn.attr('title', cnt > 0 ? `直接删除已选中的 ${cnt} 行（可在审核中恢复）` : '请先勾选要删除的卡片');
+                }
+                if (typeof $delBtn.html === 'function') {
+                    $delBtn.html(cnt > 0
+                        ? `<i class="fa-solid fa-trash-can"></i><span class="acu-del-count">${cnt}</span>`
+                        : '<i class="fa-solid fa-trash-can"></i>');
+                }
+            }
             const $btn = $('#acu-btn-refresh');
             if (!$btn.length) return;
-            if (state.pendingDeletes.size > 0) {
-                $btn.html('<i class="fa-solid fa-save"></i>')
-                    .addClass('acu-btn-save-mode')
-                    .attr('title', `确认删除已标记的 ${state.pendingDeletes.size} 行`);
-            } else {
-                $btn.html('<i class="fa-solid fa-sync-alt"></i>')
-                    .removeClass('acu-btn-save-mode')
-                    .attr('title', '刷新数据');
-            }
+            $btn.html('<i class="fa-solid fa-sync-alt"></i>')
+                .removeClass('acu-btn-save-mode')
+                .attr('title', '刷新数据');
         };
 
         const updateManualBusyVisual = () => {
@@ -23865,6 +23961,44 @@
                 renderInterface(false);
             },
 
+            async deleteRowsImmediately(entries) {
+                const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+                if (list.length === 0) return { ok: false, deleted: 0, skippedLocked: 0 };
+                const api = getDB();
+                // 删除前确保当前上下文已有审核基线快照，使被删条目自动记录进「审核」面板（可随时在审核中一键恢复或接受）
+                if (!loadContextSnapshot(state.contextKey) && state.rawData && countSnapshotDataRows(state.rawData) > 0) {
+                    saveContextSnapshot(state.contextKey, state.rawData);
+                }
+                const res = await runWithWriteGuard(() =>
+                    crudService.batchDeleteRows(api, list)
+                );
+                for (const item of list) {
+                    state.pendingDeletes.delete(`${item.sheetKey}::${item.rowId}`);
+                }
+                state.rawData = null;
+                refreshDataState(true);
+                renderInterface(false);
+                if (res.deleted > 0) {
+                    const extra = res.skippedLocked > 0 ? `（跳过 ${res.skippedLocked} 条已锁定行）` : '';
+                    const deletedIdSet = new Set(list.map(item => `${item.sheetKey}::${String(item.rowId)}`));
+                    const trackedInReview = state.changesList.some(
+                        c => c.type === 'row_deleted' && deletedIdSet.has(`${c.sheetKey}::${String(c.rowId)}`)
+                    );
+                    const reviewHint = trackedInReview ? '，可在「审核」中恢复或接受' : '';
+                    showToast('success', `已删除 ${res.deleted} 条记录${extra}${reviewHint}`);
+                    pushDebugLog('info', `已即时删除 ${res.deleted} 条记录${trackedInReview ? '并记入审核' : ''}`);
+                } else if (res.skippedLocked > 0) {
+                    showToast('warning', `${res.skippedLocked} 条选中行已锁定，未执行删除`);
+                } else {
+                    showToast('error', res.message || '删除失败');
+                }
+                return res;
+            },
+
+            async deleteRowImmediately(sheetKey, tableName, rowId) {
+                return crudActions.deleteRowsImmediately([{ sheetKey, tableName, rowId }]);
+            },
+
             markPendingDelete(sheetKey, tableName, rowId) {
                 const $ = getJQ();
                 const deleteKey = `${sheetKey}::${rowId}`;
@@ -23877,7 +24011,7 @@
                         $card.addClass('acu-card-selected');
                         $card.find('.acu-card-checkbox').prop('checked', true);
                         if (!$card.find('.acu-badge-pending').length) {
-                            $card.prepend('<div class="acu-badge-pending">待删除</div>');
+                            $card.prepend('<div class="acu-badge-pending">已选</div>');
                         }
                     }
                 }
@@ -24472,6 +24606,18 @@
                 renderActiveTablePanelOnly();
             });
 
+            $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-delete-selected`, async e => {
+                e.stopPropagation();
+                if (state.pendingDeletes.size === 0) {
+                    showToast('info', '请先勾选要删除的记录');
+                    return;
+                }
+                const deletedEntries = Array.from(state.pendingDeletes.values());
+                state.pendingDeletes.clear();
+                state.isMultiSelectMode = false;
+                await crudActions.deleteRowsImmediately(deletedEntries);
+            });
+
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-reverse-btn`, function (e) {
                 e.stopPropagation();
                 const tName = $(this).attr('data-table');
@@ -24496,41 +24642,14 @@
 
             $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-refresh`, async e => {
                 e.stopPropagation();
-                const api = getDB();
-                if (state.pendingDeletes.size > 0) {
-                    const deletedEntries = Array.from(state.pendingDeletes.values());
-                    const res = await runWithWriteGuard(() =>
-                        crudService.batchDeleteRows(api, deletedEntries)
-                    );
-                    state.pendingDeletes.clear();
-                    state.isMultiSelectMode = false;
-                    if (res.deleted > 0) {
-                        const extra = res.skippedLocked > 0 ? `（跳过 ${res.skippedLocked} 条已锁定行）` : '';
-                        showToast('success', `已删除 ${res.deleted} 条记录${extra}`);
-                    } else if (res.skippedLocked > 0) {
-                        showToast('warning', `${res.skippedLocked} 条选中行已锁定，未执行删除`);
-                    } else {
-                        showToast('error', res.message || '删除失败');
-                    }
-                    state.rawData = null;
-                    refreshDataState(true);
-                    syncUserOwnChangesIntoBaseline(deletedEntries.map(item => ({
-                        type: 'row_deleted',
-                        sheetKey: item.sheetKey,
-                        tableName: item.tableName,
-                        rowId: item.rowId,
-                    })));
-                    renderInterface(false);
-                } else {
-                    // 刷新仅重读最新数据库快照并重算审核差异，绝不清空当前待审核基线
-                    state.rawData = null;
-                    refreshDataState(true);
-                    if (getActiveTabState() === TAB_VARIABLES) {
-                        state.varSnapshot = readLiveVariablesSnapshot();
-                    }
-                    renderInterface(false);
-                    showToast('info', state.changesList.length > 0 ? `数据已刷新（待审核 ${state.changesList.length} 处）` : '数据已刷新');
+                // 刷新仅重读最新数据库快照并重算审核差异，绝不清空当前待审核基线，也不劫持为删除操作
+                state.rawData = null;
+                refreshDataState(true);
+                if (getActiveTabState() === TAB_VARIABLES) {
+                    state.varSnapshot = readLiveVariablesSnapshot();
                 }
+                renderInterface(false);
+                showToast('info', state.changesList.length > 0 ? `数据已刷新（待审核 ${state.changesList.length} 处）` : '数据已刷新');
             });
 
             // 胶囊搜索框（IME 安全）
@@ -24687,7 +24806,18 @@
                 e.stopPropagation();
                 if (!state.changesList.length) return;
                 const api = getDB();
-                const res = await runWithWriteGuard(() => revertChangeBatch(api, state.changesList, state.tablesByKey));
+                const targets = [...state.changesList];
+                const deletedTargets = targets.filter(t => t.type === 'row_deleted');
+                const beforeIdsByKey = new Map();
+                if (deletedTargets.length > 0) {
+                    for (const dt of deletedTargets) {
+                        const tbl = state.tablesByKey[dt.sheetKey] || state.tablesByName[dt.tableName];
+                        if (tbl && !beforeIdsByKey.has(tbl.key)) {
+                            beforeIdsByKey.set(tbl.key, new Set((tbl.rows || []).map(r => String(r.rowId))));
+                        }
+                    }
+                }
+                const res = await runWithWriteGuard(() => revertChangeBatch(api, targets, state.tablesByKey));
                 if (!res.ok) {
                     showToast('error', res.message || '拒绝全部变更失败');
                     return;
@@ -24696,12 +24826,37 @@
                 showToast('success', `已还原 ${res.reverted} 处变更${skipNote}`);
                 pushDebugLog('info', `已拒绝全部变更：还原 ${res.reverted} 处`);
                 state.rawData = null;
-                renderInterface(true);
+                refreshDataState(true);
+                if (deletedTargets.length > 0) {
+                    const syncItems = deletedTargets.map(dt => ({
+                        type: 'row_deleted',
+                        sheetKey: dt.sheetKey,
+                        tableName: dt.tableName,
+                        rowId: dt.rowId,
+                    }));
+                    for (const [sKey, beforeIds] of beforeIdsByKey.entries()) {
+                        const updatedTbl = state.tablesByKey[sKey];
+                        if (!updatedTbl) continue;
+                        for (const r of updatedTbl.rows || []) {
+                            if (!beforeIds.has(String(r.rowId))) {
+                                syncItems.push({
+                                    type: 'row_added',
+                                    sheetKey: updatedTbl.key,
+                                    tableName: updatedTbl.name,
+                                    rowId: r.rowId,
+                                });
+                            }
+                        }
+                    }
+                    if (syncItems.length > 0) {
+                        syncUserOwnChangesIntoBaseline(syncItems);
+                        refreshDataState(false);
+                    }
+                }
+                renderInterface(false);
             });
-            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-accept`, function (e) {
-                e.stopPropagation();
-                const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-                if (targets.length === 0) return;
+            const acceptChangeTargets = targets => {
+                if (!Array.isArray(targets) || targets.length === 0) return;
                 const prevSnap = loadContextSnapshot(state.contextKey);
                 if (!prevSnap || !state.rawData) {
                     saveContextSnapshot(state.contextKey, state.rawData);
@@ -24714,12 +24869,20 @@
                 state.changesList = collectDetailedChanges(nextSnap, state.rawData);
                 showToast('success', `已接受 ${targets.length} 处变更`);
                 renderInterface(false);
-            });
-            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-reject, ${rootSel} .acu-action-restore`, async function (e) {
-                e.stopPropagation();
-                const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-                if (targets.length === 0) return;
+            };
+            const revertChangeTargets = async targets => {
+                if (!Array.isArray(targets) || targets.length === 0) return;
                 const api = getDB();
+                const deletedTargets = targets.filter(t => t.type === 'row_deleted');
+                const beforeIdsByKey = new Map();
+                if (deletedTargets.length > 0) {
+                    for (const dt of deletedTargets) {
+                        const tbl = state.tablesByKey[dt.sheetKey] || state.tablesByName[dt.tableName];
+                        if (tbl && !beforeIdsByKey.has(tbl.key)) {
+                            beforeIdsByKey.set(tbl.key, new Set((tbl.rows || []).map(r => String(r.rowId))));
+                        }
+                    }
+                }
                 const res = await runWithWriteGuard(() => revertChangeBatch(api, targets, state.tablesByKey));
                 if (!res.ok) {
                     showToast('error', res.message || '还原失败');
@@ -24730,12 +24893,62 @@
                 showToast('success', `已还原「${targets[0].tableName}」${res.reverted} 处变更${skipNote}`);
                 pushDebugLog('info', `已还原变更：${targets[0].tableName} (${res.reverted})`);
                 state.rawData = null;
-                renderInterface(true);
-            });
-            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-edit`, function (e) {
-                e.stopPropagation();
-                const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-                if (targets.length === 0) return;
+                refreshDataState(true);
+                // 恢复已删除行时，数据库会分配全新的 row_id：同步将旧基线中已恢复的旧 row_id 替换为新插入行，防止审核中同时出现「[删] 旧行 + [新] 新行」幽灵条目
+                if (deletedTargets.length > 0) {
+                    const syncItems = [];
+                    for (const dt of deletedTargets) {
+                        syncItems.push({
+                            type: 'row_deleted',
+                            sheetKey: dt.sheetKey,
+                            tableName: dt.tableName,
+                            rowId: dt.rowId,
+                        });
+                    }
+                    for (const [sKey, beforeIds] of beforeIdsByKey.entries()) {
+                        const updatedTbl = state.tablesByKey[sKey];
+                        if (!updatedTbl) continue;
+                        for (const r of updatedTbl.rows || []) {
+                            if (!beforeIds.has(String(r.rowId))) {
+                                syncItems.push({
+                                    type: 'row_added',
+                                    sheetKey: updatedTbl.key,
+                                    tableName: updatedTbl.name,
+                                    rowId: r.rowId,
+                                });
+                            }
+                        }
+                    }
+                    if (syncItems.length > 0) {
+                        syncUserOwnChangesIntoBaseline(syncItems);
+                        refreshDataState(false);
+                    }
+                }
+                renderInterface(false);
+            };
+            const deleteRowFromReview = async target => {
+                if (!target) return;
+                const table = state.tablesByKey[target.sheetKey] || state.tablesByName[target.tableName] || null;
+                if (!table) {
+                    showToast('error', '目标表格不存在');
+                    return;
+                }
+                const row = (table.rows || []).find(r => String(r.rowId) === String(target.rowId));
+                if (!row) {
+                    showToast('warning', '目标行已不存在');
+                    state.rawData = null;
+                    refreshDataState(true);
+                    renderInterface(false);
+                    return;
+                }
+                if (isRowDeleteBlockedByLock(table, row.dataRowIdx)) {
+                    showToast('warning', '该行已锁定或包含锁定单元格，无法删除');
+                    return;
+                }
+                await crudActions.deleteRowImmediately(table.key, table.name, row.rowId);
+            };
+            const openReviewDetailModal = targets => {
+                if (!Array.isArray(targets) || targets.length === 0) return;
                 const table = state.tablesByKey[targets[0].sheetKey] || state.tablesByName[targets[0].tableName] || null;
                 showChangeCompareEditModal(targets, {
                     table,
@@ -24744,24 +24957,33 @@
                         state.rawData = null;
                         renderInterface(true);
                     },
+                    onDeleteRow: target => deleteRowFromReview(target),
+                    onRestoreDeleted: items => revertChangeTargets(items),
+                    onAcceptDeleted: items => acceptChangeTargets(items),
                 });
+            };
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-accept`, function (e) {
+                e.stopPropagation();
+                acceptChangeTargets(resolveChangeTargets($(this).attr('data-change-ids')));
+            });
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-reject, ${rootSel} .acu-action-restore`, async function (e) {
+                e.stopPropagation();
+                await revertChangeTargets(resolveChangeTargets($(this).attr('data-change-ids')));
+            });
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-delete-row`, async function (e) {
+                e.stopPropagation();
+                const targets = resolveChangeTargets($(this).attr('data-change-ids'));
+                if (targets.length === 0) return;
+                await deleteRowFromReview(targets[0]);
+            });
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-action-edit, ${rootSel} .acu-action-view-deleted`, function (e) {
+                e.stopPropagation();
+                openReviewDetailModal(resolveChangeTargets($(this).attr('data-change-ids')));
             });
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-change-item`, function (e) {
                 if ($(e.target).closest('button').length) return;
                 e.stopPropagation();
-                const kind = String($(this).attr('data-change-kind') || '');
-                if (kind === 'row_deleted') return;
-                const targets = resolveChangeTargets($(this).attr('data-change-ids'));
-                if (targets.length === 0) return;
-                const table = state.tablesByKey[targets[0].sheetKey] || state.tablesByName[targets[0].tableName] || null;
-                showChangeCompareEditModal(targets, {
-                    table,
-                    api: getDB(),
-                    onSaved: () => {
-                        state.rawData = null;
-                        renderInterface(true);
-                    },
-                });
+                openReviewDetailModal(resolveChangeTargets($(this).attr('data-change-ids')));
             });
 
             // 变量面板交互
