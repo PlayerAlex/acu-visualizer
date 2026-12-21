@@ -75,6 +75,8 @@ import {
     triggerManualUpdate,
 } from './host.js';
 import {
+    closeActiveCellContextMenu,
+    isCellMenuOutsideDismissGuardActive,
     showAddRowModal,
     showCardEditModal,
     showCellContextMenu,
@@ -1501,7 +1503,7 @@ export function createVisualizerApp() {
         // 点击面板外部自动收起悬浮数据窗
         $(doc).on(`click${EVENT_NS}`, e => {
             if (state.isEditingOrder || state.isResizingPanel) return;
-            if (Date.now() < suppressOutsideClickUntil) return;
+            if (Date.now() < suppressOutsideClickUntil || isCellMenuOutsideDismissGuardActive()) return;
             if (!$('#acu-data-area').hasClass('visible')) return;
             const $target = $(e.target);
             if ($target.closest(`.${ROOT_CLASS}, .acu-menu-backdrop`).length) return;
@@ -2956,6 +2958,7 @@ export function createVisualizerApp() {
             boundApi = null;
         }
 
+        closeActiveCellContextMenu();
         const $ = getJQ();
         const doc = getHostDocument();
         if ($) {

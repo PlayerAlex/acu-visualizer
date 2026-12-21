@@ -169,7 +169,13 @@ import {
 } from '../src/dashboard.js';
 import { buildOptionsHtml, extractOptionItems } from '../src/optionsPanel.js';
 import { createVisualizerApp } from '../src/app.js';
-import { showCellContextMenu, showEditCellModal, showSettingsModal } from '../src/modals.js';
+import {
+    closeActiveCellContextMenu,
+    isCellMenuOutsideDismissGuardActive,
+    showCellContextMenu,
+    showEditCellModal,
+    showSettingsModal,
+} from '../src/modals.js';
 import {
     clearLocalFrontendCache,
     clearStorageCacheForTests,
@@ -3607,6 +3613,145 @@ test('V14.92: 刷新后通知弹窗上描边彻底清除（同步优先+BEM外�
         assert.equal(mockDoc.getElementById(STYLE_IDS.DB_BEAUTIFY), null);
         assert.equal(mockShadowRoot.getElementById(STYLE_IDS.DB_BEAUTIFY), null);
     } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+    }
+});
+
+test('V14.93: 通知弹窗规划中与规划成功字色严格统一 + 单元格编辑菜单点击空白处即时关闭且不误关面板', () => {
+    // 1. 通知弹窗 info（规划中）与 success（规划成功/完成）必须严格使用同一主题强调色
+    const defaultDarkBubble = buildNoticeBubbleAppearance({ theme: 'default-dark', dbTheme: 'sync', syncDbPopup: true, fontFamily: 'default' });
+    assert.equal(defaultDarkBubble.colors.info.toLowerCase(), '#7fd6ca');
+    assert.equal(defaultDarkBubble.colors.success.toLowerCase(), '#7fd6ca', '玄墨深色下规划中(info)与规划成功(success)必须严格同色');
+    assert.equal(defaultDarkBubble.colors.joke.toLowerCase(), '#7fd6ca');
+    assert.equal(defaultDarkBubble.colors.jokeHeading.toLowerCase(), '#7fd6ca');
+
+    const nightSkyBubble = buildNoticeBubbleAppearance({ theme: 'dark', dbTheme: 'sync', syncDbPopup: true, fontFamily: 'default' });
+    assert.equal(nightSkyBubble.colors.info.toLowerCase(), '#9b8cd9');
+    assert.equal(nightSkyBubble.colors.success.toLowerCase(), nightSkyBubble.colors.info.toLowerCase(), '极夜深空下规划中(info)与规划成功(success)必须严格同色');
+
+    // 2. .acu-menu-backdrop 样式必须显式铺满视口并支持 iOS/Android 命中
+    const mainCss = buildMainStylesText();
+    const bdIdx = mainCss.indexOf('.acu-menu-backdrop {');
+    assert.ok(bdIdx > 0);
+    const bdRule = mainCss.slice(bdIdx, mainCss.indexOf('}', bdIdx) + 1);
+    assert.ok(bdRule.includes('pointer-events: auto !important;') && bdRule.includes('cursor: pointer !important;') && bdRule.includes('rgba(0, 0, 0, 0.001)'), '遮罩层应显式开启触控/鼠标命中');
+
+    // 3. 点击菜单内部不误关，点击菜单外空白处（pointerdown / touchstart / backdrop）立即关闭并吞并尾随 click
+    const docListeners = new Map();
+    const removedNodes = [];
+    const appended = [];
+    const makeNode = (htmlStr = '') => {
+        const handlers = new Map();
+        const domEl = {
+            htmlStr,
+            contains: target => target === domEl || (target && target._insideMenu === domEl),
+        };
+        const jq = {
+            0: domEl,
+            htmlStr,
+            append(...children) { appended.push(...children); return jq; },
+            remove() { removedNodes.push(jq); return jq; },
+            find() { return jq; },
+            on(evStr, fn) {
+                for (const ev of String(evStr).split(/\s+/).filter(Boolean)) {
+                    handlers.set(ev, fn);
+                }
+                return jq;
+            },
+            off() { return jq; },
+            css() { return jq; },
+            outerWidth() { return 170; },
+            outerHeight() { return 240; },
+            width() { return 1280; },
+            height() { return 800; },
+            _handlers: handlers,
+        };
+        return jq;
+    };
+
+    const mockDoc = {
+        head: null,
+        body: {},
+        querySelector: () => null,
+        addEventListener(type, fn, capture) {
+            if (!docListeners.has(type)) docListeners.set(type, new Set());
+            docListeners.get(type).add({ fn, capture: Boolean(capture) });
+        },
+        removeEventListener(type, fn) {
+            const set = docListeners.get(type);
+            if (!set) return;
+            for (const entry of set) {
+                if (entry.fn === fn) set.delete(entry);
+            }
+        },
+    };
+
+    const prevWin = globalThis.window;
+    globalThis.window = {
+        innerWidth: 1280,
+        innerHeight: 800,
+        document: mockDoc,
+        jQuery: arg => makeNode(typeof arg === 'string' ? arg : ''),
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        AutoCardUpdaterAPI: { toggleTableRowLock: () => true },
+    };
+    globalThis.window.parent = globalThis.window;
+    globalThis.window.top = globalThis.window;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+
+    try {
+        showCellContextMenu(
+            { clientX: 200, clientY: 200 },
+            null,
+            {
+                table: { key: 'sheet_a', name: '物品表', headers: ['row_id', '名称'], locks: { rows: new Set(), cols: new Set(), cells: new Set() } },
+                row: { rowId: '1', dataRowIdx: 0, cells: ['1', '火把'] },
+                colIdx: 1,
+                state: { pendingDeletes: new Map() },
+                actions: {},
+            }
+        );
+        const backdropNode = appended.find(n => n.htmlStr.includes('acu-menu-backdrop'));
+        const menuNode = appended.find(n => n.htmlStr.includes('acu-cell-menu'));
+        assert.ok(backdropNode && menuNode, '应挂载遮罩与单元格菜单');
+        assert.ok(docListeners.get('pointerdown')?.size === 1, '应注册文档捕获阶段 pointerdown 监听');
+
+        // 点在菜单内部子元素：绝不应关闭菜单
+        const pdEntry = Array.from(docListeners.get('pointerdown'))[0];
+        assert.equal(pdEntry.capture, true, '外部点击监听必须运行在 capture 阶段');
+        let prevented = false;
+        pdEntry.fn({ type: 'pointerdown', target: { _insideMenu: menuNode[0] }, preventDefault() { prevented = true; }, stopPropagation() {} });
+        assert.equal(removedNodes.includes(menuNode), false, '点击菜单内部时绝不应关闭菜单');
+        assert.equal(prevented, false);
+
+        // 点在菜单旁边空白处：立即关闭菜单与遮罩，并开启尾随 click 吞并护盾防止误关表格面板
+        let stopped = false;
+        pdEntry.fn({
+            type: 'pointerdown',
+            target: { _outside: true },
+            preventDefault() { prevented = true; },
+            stopPropagation() { stopped = true; },
+            stopImmediatePropagation() {},
+        });
+        assert.equal(removedNodes.includes(menuNode), true, '点击空白处应立即关闭编辑菜单');
+        assert.equal(removedNodes.includes(backdropNode), true, '点击空白处应同步移除遮罩');
+        assert.equal(prevented, true);
+        assert.equal(stopped, true);
+        assert.equal(isCellMenuOutsideDismissGuardActive(), true, '外部关闭后应短暂激活护盾防止尾随 click 误关数据面板');
+        assert.equal(docListeners.get('pointerdown')?.size || 0, 0, '关闭后应彻底注销文档外部点击监听');
+
+        // 模拟紧随其后的尾随 click：被一次性吞并并自动注销
+        assert.equal(docListeners.get('click')?.size, 1);
+        let swallowed = false;
+        const clickEntry = Array.from(docListeners.get('click'))[0];
+        clickEntry.fn({ preventDefault() {}, stopPropagation() { swallowed = true; }, stopImmediatePropagation() {} });
+        assert.equal(swallowed, true, '尾随合成 click 应被吞并');
+        assert.equal(docListeners.get('click')?.size || 0, 0, '吞并一次后应立即清理临时 click 监听');
+    } finally {
+        closeActiveCellContextMenu();
         globalThis.window = prevWin;
         resetHostCacheForTests();
         clearStorageCacheForTests();

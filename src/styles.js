@@ -379,11 +379,9 @@ export function buildNoticeBubbleAppearance(config) {
         rawAccent = pickConcreteColor(t.v2Accent || t.accent || t.uiColor, isDark ? '#9b8cd9' : '#3b82f6');
     }
 
-    // 标题/提示色直接对齐当前数据库面板主题强调色（如玄墨深色 #7FD6CA），与面板内高亮字色 100% 一致
-    const infoColor = rawAccent;
-    const jokeAccent = rawAccent;
+    // 统一气泡常规状态强调色：规划中(info) / 规划成功与完成(success) / 语录(joke) 100% 对齐同一套主题强调色，消除“规划中与规划成功两种字色”的割裂感
+    const unifiedAccent = rawAccent;
 
-    const success = softenBubbleAccentColor(pickConcreteColor(t.successText, isDark ? '#8dba9a' : '#2f855a'), isDark, { maxSat: 0.40, minLight: 0.58, maxLight: 0.70 });
     const warning = softenBubbleAccentColor(pickConcreteColor(t.warningText, isDark ? '#c9a35e' : '#b7791f'), isDark, { maxSat: 0.48, minLight: 0.58, maxLight: 0.70 });
     const danger = softenBubbleAccentColor(pickConcreteColor(t.errorText, isDark ? '#d07a74' : '#c53030'), isDark, { maxSat: 0.48, minLight: 0.58, maxLight: 0.70 });
 
@@ -393,13 +391,13 @@ export function buildNoticeBubbleAppearance(config) {
             text,
             muted,
             border,
-            info: infoColor,
-            success,
+            info: unifiedAccent,
+            success: unifiedAccent,
             warning,
             error: danger,
-            joke: jokeAccent,
+            joke: unifiedAccent,
             jokeBackground: jokeBg,
-            jokeHeading: jokeAccent,
+            jokeHeading: unifiedAccent,
             danger,
             dangerText: danger,
         },
@@ -444,9 +442,17 @@ export function syncDatabaseNoticeBubble(config, { force = true } = {}) {
         if (typeof bubble.getAppearance === 'function') {
             try {
                 const live = bubble.getAppearance();
-                if (live && live.colors && live.colors.background &&
-                    String(live.colors.background).toLowerCase() !== String(appearance.colors.background).toLowerCase()) {
-                    alreadyApplied = false;
+                const liveColors = live && live.colors;
+                if (liveColors) {
+                    const bgMismatch = liveColors.background &&
+                        String(liveColors.background).toLowerCase() !== String(appearance.colors.background).toLowerCase();
+                    const infoMismatch = liveColors.info &&
+                        String(liveColors.info).toLowerCase() !== String(appearance.colors.info).toLowerCase();
+                    const successMismatch = liveColors.success &&
+                        String(liveColors.success).toLowerCase() !== String(appearance.colors.success).toLowerCase();
+                    if (bgMismatch || infoMismatch || successMismatch) {
+                        alreadyApplied = false;
+                    }
                 }
             } catch {
                 // ignore
@@ -3266,8 +3272,19 @@ export function buildMainStylesText() {
         /* ========== 右键/点击单元格菜单 ========== */
         .acu-menu-backdrop {
             position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            bottom: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            height: 100dvh !important;
             inset: 0 !important;
-            background: transparent;
+            display: block !important;
+            pointer-events: auto !important;
+            cursor: pointer !important;
+            background: rgba(0, 0, 0, 0.001) !important;
+            touch-action: manipulation !important;
             z-index: 31090 !important;
         }
         .acu-cell-menu${R} {

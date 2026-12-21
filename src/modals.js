@@ -530,11 +530,28 @@ export function showAddRowModal(table, { onSubmit }) {
     $dialog.find('.acu-card-edit-input').first().focus();
 }
 
+let activeCellMenuCleanup = null;
+let cellMenuDismissGuardUntil = 0;
+
+export function closeActiveCellContextMenu() {
+    if (typeof activeCellMenuCleanup === 'function') {
+        const cleanup = activeCellMenuCleanup;
+        activeCellMenuCleanup = null;
+        cleanup();
+    }
+}
+
+export function isCellMenuOutsideDismissGuardActive() {
+    return Date.now() < cellMenuDismissGuardUntil;
+}
+
 export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, actions }) {
     const $ = getJQ();
     const hostWin = getHostWindow();
+    const doc = getHostDocument();
     if (!$ || !table || !row) return;
 
+    closeActiveCellContextMenu();
     $('.acu-cell-menu, .acu-menu-backdrop').remove();
     const config = getConfig();
     const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
@@ -619,14 +636,97 @@ export function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, act
     $menu.css({ top: `${Math.round(top)}px`, left: `${Math.round(left)}px` });
 
     let unbindEsc = () => {};
+    let closed = false;
+    let unbindDocOutside = () => {};
+
+    const installTrailingClickSwallow = () => {
+        cellMenuDismissGuardUntil = Date.now() + 360;
+        if (!doc || typeof doc.addEventListener !== 'function') return;
+        let timer = null;
+        const cleanupSwallow = () => {
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            try {
+                doc.removeEventListener('click', swallowClick, true);
+            } catch {
+                // ignore
+            }
+        };
+        const swallowClick = clickEv => {
+            try {
+                if (typeof clickEv.preventDefault === 'function') clickEv.preventDefault();
+                if (typeof clickEv.stopPropagation === 'function') clickEv.stopPropagation();
+                if (typeof clickEv.stopImmediatePropagation === 'function') clickEv.stopImmediatePropagation();
+            } catch {
+                // ignore
+            }
+            cleanupSwallow();
+        };
+        try {
+            doc.addEventListener('click', swallowClick, true);
+            timer = setTimeout(cleanupSwallow, 360);
+        } catch {
+            // ignore
+        }
+    };
+
     const closeAll = () => {
+        if (closed) return;
+        closed = true;
+        if (activeCellMenuCleanup === closeAll) activeCellMenuCleanup = null;
+        unbindDocOutside();
         unbindEsc();
         $menu.remove();
         $backdrop.remove();
     };
+    activeCellMenuCleanup = closeAll;
     unbindEsc = bindEscToClose(closeAll);
 
-    $backdrop.on('click', ev => { ev.stopPropagation(); closeAll(); });
+    const dismissFromOutside = ev => {
+        if (closed) return;
+        if (ev && (ev === e || ev === origEv)) return;
+        const target = ev && ev.target;
+        const menuEl = $menu[0];
+        if (target && menuEl) {
+            if (target === menuEl) return;
+            if (typeof menuEl.contains === 'function' && menuEl.contains(target)) return;
+            if (typeof target.closest === 'function' && target.closest('.acu-cell-menu') === menuEl) return;
+        }
+        try {
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            if (ev && typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+        } catch {
+            // ignore
+        }
+        const evType = String(ev && ev.type || '');
+        if (evType && evType !== 'click') {
+            installTrailingClickSwallow();
+        } else {
+            cellMenuDismissGuardUntil = Date.now() + 120;
+        }
+        closeAll();
+    };
+
+    if (doc && typeof doc.addEventListener === 'function') {
+        const outsideTypes = ['pointerdown', 'mousedown', 'touchstart', 'contextmenu'];
+        for (const t of outsideTypes) {
+            doc.addEventListener(t, dismissFromOutside, true);
+        }
+        unbindDocOutside = () => {
+            for (const t of outsideTypes) {
+                try {
+                    doc.removeEventListener(t, dismissFromOutside, true);
+                } catch {
+                    // ignore
+                }
+            }
+        };
+    }
+
+    $backdrop.on('pointerdown mousedown touchstart click contextmenu', dismissFromOutside);
     $menu.find('#acu-fe-act-close').on('click', closeAll);
 
     $menu.find('#acu-fe-act-edit').on('click', () => {

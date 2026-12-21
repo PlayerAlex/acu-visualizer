@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.92 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.93 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.92';
+    const SCRIPT_VERSION = '14.93';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const EVENT_NS = '.acu_fe';
@@ -8089,11 +8089,9 @@
             rawAccent = pickConcreteColor(t.v2Accent || t.accent || t.uiColor, isDark ? '#9b8cd9' : '#3b82f6');
         }
 
-        // 标题/提示色直接对齐当前数据库面板主题强调色（如玄墨深色 #7FD6CA），与面板内高亮字色 100% 一致
-        const infoColor = rawAccent;
-        const jokeAccent = rawAccent;
+        // 统一气泡常规状态强调色：规划中(info) / 规划成功与完成(success) / 语录(joke) 100% 对齐同一套主题强调色，消除“规划中与规划成功两种字色”的割裂感
+        const unifiedAccent = rawAccent;
 
-        const success = softenBubbleAccentColor(pickConcreteColor(t.successText, isDark ? '#8dba9a' : '#2f855a'), isDark, { maxSat: 0.40, minLight: 0.58, maxLight: 0.70 });
         const warning = softenBubbleAccentColor(pickConcreteColor(t.warningText, isDark ? '#c9a35e' : '#b7791f'), isDark, { maxSat: 0.48, minLight: 0.58, maxLight: 0.70 });
         const danger = softenBubbleAccentColor(pickConcreteColor(t.errorText, isDark ? '#d07a74' : '#c53030'), isDark, { maxSat: 0.48, minLight: 0.58, maxLight: 0.70 });
 
@@ -8103,13 +8101,13 @@
                 text,
                 muted,
                 border,
-                info: infoColor,
-                success,
+                info: unifiedAccent,
+                success: unifiedAccent,
                 warning,
                 error: danger,
-                joke: jokeAccent,
+                joke: unifiedAccent,
                 jokeBackground: jokeBg,
-                jokeHeading: jokeAccent,
+                jokeHeading: unifiedAccent,
                 danger,
                 dangerText: danger,
             },
@@ -8154,9 +8152,17 @@
             if (typeof bubble.getAppearance === 'function') {
                 try {
                     const live = bubble.getAppearance();
-                    if (live && live.colors && live.colors.background &&
-                        String(live.colors.background).toLowerCase() !== String(appearance.colors.background).toLowerCase()) {
-                        alreadyApplied = false;
+                    const liveColors = live && live.colors;
+                    if (liveColors) {
+                        const bgMismatch = liveColors.background &&
+                            String(liveColors.background).toLowerCase() !== String(appearance.colors.background).toLowerCase();
+                        const infoMismatch = liveColors.info &&
+                            String(liveColors.info).toLowerCase() !== String(appearance.colors.info).toLowerCase();
+                        const successMismatch = liveColors.success &&
+                            String(liveColors.success).toLowerCase() !== String(appearance.colors.success).toLowerCase();
+                        if (bgMismatch || infoMismatch || successMismatch) {
+                            alreadyApplied = false;
+                        }
                     }
                 } catch {
                     // ignore
@@ -10976,8 +10982,19 @@
             /* ========== 右键/点击单元格菜单 ========== */
             .acu-menu-backdrop {
                 position: fixed !important;
+                top: 0 !important;
+                left: 0 !important;
+                right: 0 !important;
+                bottom: 0 !important;
+                width: 100vw !important;
+                height: 100vh !important;
+                height: 100dvh !important;
                 inset: 0 !important;
-                background: transparent;
+                display: block !important;
+                pointer-events: auto !important;
+                cursor: pointer !important;
+                background: rgba(0, 0, 0, 0.001) !important;
+                touch-action: manipulation !important;
                 z-index: 31090 !important;
             }
             .acu-cell-menu${R} {
@@ -18269,11 +18286,28 @@
         $dialog.find('.acu-card-edit-input').first().focus();
     }
 
+    let activeCellMenuCleanup = null;
+    let cellMenuDismissGuardUntil = 0;
+
+    function closeActiveCellContextMenu() {
+        if (typeof activeCellMenuCleanup === 'function') {
+            const cleanup = activeCellMenuCleanup;
+            activeCellMenuCleanup = null;
+            cleanup();
+        }
+    }
+
+    function isCellMenuOutsideDismissGuardActive() {
+        return Date.now() < cellMenuDismissGuardUntil;
+    }
+
     function showCellContextMenu(e, _cellEl, { table, row, colIdx, state, actions }) {
         const $ = getJQ();
         const hostWin = getHostWindow();
+        const doc = getHostDocument();
         if (!$ || !table || !row) return;
 
+        closeActiveCellContextMenu();
         $('.acu-cell-menu, .acu-menu-backdrop').remove();
         const config = getConfig();
         const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
@@ -18358,14 +18392,97 @@
         $menu.css({ top: `${Math.round(top)}px`, left: `${Math.round(left)}px` });
 
         let unbindEsc = () => {};
+        let closed = false;
+        let unbindDocOutside = () => {};
+
+        const installTrailingClickSwallow = () => {
+            cellMenuDismissGuardUntil = Date.now() + 360;
+            if (!doc || typeof doc.addEventListener !== 'function') return;
+            let timer = null;
+            const cleanupSwallow = () => {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+                try {
+                    doc.removeEventListener('click', swallowClick, true);
+                } catch {
+                    // ignore
+                }
+            };
+            const swallowClick = clickEv => {
+                try {
+                    if (typeof clickEv.preventDefault === 'function') clickEv.preventDefault();
+                    if (typeof clickEv.stopPropagation === 'function') clickEv.stopPropagation();
+                    if (typeof clickEv.stopImmediatePropagation === 'function') clickEv.stopImmediatePropagation();
+                } catch {
+                    // ignore
+                }
+                cleanupSwallow();
+            };
+            try {
+                doc.addEventListener('click', swallowClick, true);
+                timer = setTimeout(cleanupSwallow, 360);
+            } catch {
+                // ignore
+            }
+        };
+
         const closeAll = () => {
+            if (closed) return;
+            closed = true;
+            if (activeCellMenuCleanup === closeAll) activeCellMenuCleanup = null;
+            unbindDocOutside();
             unbindEsc();
             $menu.remove();
             $backdrop.remove();
         };
+        activeCellMenuCleanup = closeAll;
         unbindEsc = bindEscToClose(closeAll);
 
-        $backdrop.on('click', ev => { ev.stopPropagation(); closeAll(); });
+        const dismissFromOutside = ev => {
+            if (closed) return;
+            if (ev && (ev === e || ev === origEv)) return;
+            const target = ev && ev.target;
+            const menuEl = $menu[0];
+            if (target && menuEl) {
+                if (target === menuEl) return;
+                if (typeof menuEl.contains === 'function' && menuEl.contains(target)) return;
+                if (typeof target.closest === 'function' && target.closest('.acu-cell-menu') === menuEl) return;
+            }
+            try {
+                if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+                if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                if (ev && typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            } catch {
+                // ignore
+            }
+            const evType = String(ev && ev.type || '');
+            if (evType && evType !== 'click') {
+                installTrailingClickSwallow();
+            } else {
+                cellMenuDismissGuardUntil = Date.now() + 120;
+            }
+            closeAll();
+        };
+
+        if (doc && typeof doc.addEventListener === 'function') {
+            const outsideTypes = ['pointerdown', 'mousedown', 'touchstart', 'contextmenu'];
+            for (const t of outsideTypes) {
+                doc.addEventListener(t, dismissFromOutside, true);
+            }
+            unbindDocOutside = () => {
+                for (const t of outsideTypes) {
+                    try {
+                        doc.removeEventListener(t, dismissFromOutside, true);
+                    } catch {
+                        // ignore
+                    }
+                }
+            };
+        }
+
+        $backdrop.on('pointerdown mousedown touchstart click contextmenu', dismissFromOutside);
         $menu.find('#acu-fe-act-close').on('click', closeAll);
 
         $menu.find('#acu-fe-act-edit').on('click', () => {
@@ -21371,7 +21488,7 @@
         });
     }
 
-    Object.assign(exports, { showQuickViewModal, showEditCellModal, showCardEditModal, showAddRowModal, showCellContextMenu, showDashSlotModal, showIconPresetManagerModal, showRegexPresetManagerModal, showTagInputModal, showSettingsModal });
+    Object.assign(exports, { showQuickViewModal, showEditCellModal, showCardEditModal, showAddRowModal, closeActiveCellContextMenu, isCellMenuOutsideDismissGuardActive, showCellContextMenu, showDashSlotModal, showIconPresetManagerModal, showRegexPresetManagerModal, showTagInputModal, showSettingsModal });
   },
   './app.js': function (exports, __require) {
     /**
@@ -21393,7 +21510,7 @@
     const { hydrateCustomIconsIn } = __require('./iconPresets.js');
     const { applyActiveRegexPresetToDatabase, isRegexAutoApplyEnabled, } = __require('./tableRegex.js');
     const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, getLatestHistoryFloorForBaseline, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
-    const { showAddRowModal, showCardEditModal, showCellContextMenu, showDashSlotModal, showQuickViewModal, showSettingsModal, showTagInputModal, } = __require('./modals.js');
+    const { closeActiveCellContextMenu, isCellMenuOutsideDismissGuardActive, showAddRowModal, showCardEditModal, showCellContextMenu, showDashSlotModal, showQuickViewModal, showSettingsModal, showTagInputModal, } = __require('./modals.js');
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, syncViewportOptionsBounds, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
     const { readLiveVariablesSnapshot, renderVariablesPanelHtml, } = __require('./variablesPanel.js');
     const { getSillyTavernSettingsHandle, getSyncedNamespaceSignature, invalidateAllCaches, registerKeyWriteListener, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
@@ -22759,7 +22876,7 @@
             // 点击面板外部自动收起悬浮数据窗
             $(doc).on(`click${EVENT_NS}`, e => {
                 if (state.isEditingOrder || state.isResizingPanel) return;
-                if (Date.now() < suppressOutsideClickUntil) return;
+                if (Date.now() < suppressOutsideClickUntil || isCellMenuOutsideDismissGuardActive()) return;
                 if (!$('#acu-data-area').hasClass('visible')) return;
                 const $target = $(e.target);
                 if ($target.closest(`.${ROOT_CLASS}, .acu-menu-backdrop`).length) return;
@@ -24214,6 +24331,7 @@
                 boundApi = null;
             }
 
+            closeActiveCellContextMenu();
             const $ = getJQ();
             const doc = getHostDocument();
             if ($) {
