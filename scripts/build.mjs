@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '修复悬浮球展开时误升格为屏幕悬浮层（展开自动顺滑滚至聊天最底，与长条/胶囊模式一致）及悬浮导航栏 z-index 遮挡设置弹窗问题';
+const LATEST_CHANGELOG = '彻底修复悬浮球展开浮在聊天文字上方问题（展开自动滚至最底并始终贴合聊天最底部，与长条/胶囊模式一致）+ 同步修复浮球内联 z-index + Debug控制台新增通知气泡实时样式诊断';
 
 const SCRIPT_META = {
     type: 'script',

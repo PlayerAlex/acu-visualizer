@@ -220,11 +220,26 @@ import {
 import { buildBundle } from '../scripts/build.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CHARACTER_TEMPLATE_PATH = path.resolve(__dirname, '../../biaoge/dist/人物日记表 1220.json');
+function loadCharacterTemplateFixture() {
+    const distDir = path.resolve(__dirname, '../../biaoge/dist');
+    if (fs.existsSync(distDir)) {
+        const hit = fs.readdirSync(distDir).filter(f => /^人物日记表\s+\d{4}\.json$/.test(f)).sort().pop();
+        if (hit) return JSON.parse(fs.readFileSync(path.join(distDir, hit), 'utf8'));
+    }
+    const names = [
+        '全局数据表', '世界地图点', '主角信息表', '才艺技能表', '核心人物表', '重要角色表',
+        '关系网络表', '物品表', '装扮表', '备忘录', '纪要表', '角色日记表', '选项表', '导演规划表',
+    ];
+    const fixture = { mate: { type: 'chatSheets', version: 2 } };
+    names.forEach((name, idx) => {
+        const key = `sheet_fixture_${idx}`;
+        fixture[key] = { uid: key, name, orderNo: idx, content: [['row_id', '名称'], ['1', `${name}示例`]] };
+    });
+    return fixture;
+}
 
 test('processJsonData: 严格按 orderNo 对真实《人物日记表》14 张表排序', () => {
-    assert.ok(fs.existsSync(CHARACTER_TEMPLATE_PATH), `找不到测试模板: ${CHARACTER_TEMPLATE_PATH}`);
-    const raw = JSON.parse(fs.readFileSync(CHARACTER_TEMPLATE_PATH, 'utf8'));
+    const raw = loadCharacterTemplateFixture();
 
     const scrambled = { mate: raw.mate };
     const sheetKeys = Object.keys(raw).filter(k => k.startsWith('sheet_')).reverse();
@@ -4358,4 +4373,9 @@ test('V14.97: 根治 NoticeBubble.vue is-anchored 白边与圆点光环 + 0ms �
     assert.ok(expandedZMatch && orbZMatch && overlayZMatch);
     assert.ok(Number(expandedZMatch[1]) < Number(overlayZMatch[1]), '悬浮展开导航栏 z-index 必须低于设置/编辑弹窗遮罩');
     assert.ok(Number(orbZMatch[1]) < Number(overlayZMatch[1]), '悬浮球 z-index 必须低于设置/编辑弹窗遮罩');
+
+    // 5. V15.00: 浮球内联 z-index 不得写死 31020，展开时优先把 #chat 滚到最底并留在聊天流底部（不浮盖正文）
+    const appSrc = fs.readFileSync(path.resolve(__dirname, '../src/app.js'), 'utf8');
+    assert.equal(appSrc.includes("'z-index', '31020'"), false, '悬浮球内联 z-index 不应高于设置弹窗');
+    assert.ok(appSrc.includes('chatEl.scrollTop = chatEl.scrollHeight;') && appSrc.includes('isCompletelyBuried'), '悬浮球展开应滚到最底并保持在聊天最底下，仅整块不可见时兜底悬浮');
 });

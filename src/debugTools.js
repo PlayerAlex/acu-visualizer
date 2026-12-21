@@ -10,6 +10,7 @@ import {
     getDB,
     getDBv2,
     getHistoryContextKey,
+    getHostDocument,
     getHostWindow,
     getJQ,
     inspectDatabaseCapabilities,
@@ -18,7 +19,7 @@ import {
 import { getAllIconPresets } from './iconPresets.js';
 import { getStorageModeLabel, getStorageTelemetry, invalidateAllCaches } from './kvStore.js';
 import { getConfig, getStorageCacheStats } from './storage.js';
-import { buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
+import { STYLE_IDS, buildCssVarsObject, cssVarsToInlineStyle } from './styles.js';
 import { getActiveRegexPreset, isRegexAutoApplyEnabled } from './tableRegex.js';
 import { escapeAttr, escapeHtml } from './utils.js';
 
@@ -70,12 +71,42 @@ export function collectRuntimeDiagnostics(tablesByName = null) {
     const tables = tablesByName && typeof tablesByName === 'object' ? Object.values(tablesByName) : [];
     const totalRows = tables.reduce((acc, t) => acc + (Array.isArray(t?.rows) ? t.rows.length : 0), 0);
     const activeRegex = getActiveRegexPreset();
+    let noticeBubbleDiag = null;
+    try {
+        const doc = getHostDocument();
+        const win = getHostWindow();
+        if (doc) {
+            const dbStyleEl = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
+            const bubbleEl = typeof doc.querySelector === 'function'
+                ? (doc.querySelector('.acu-notice-bubble') || doc.querySelector('[class*="notice-bubble"]'))
+                : null;
+            const sfcStyles = typeof doc.querySelectorAll === 'function'
+                ? Array.from(doc.querySelectorAll('style[data-acu-v2-sfc]')).length
+                : 0;
+            const cs = bubbleEl && win && typeof win.getComputedStyle === 'function'
+                ? win.getComputedStyle(bubbleEl)
+                : null;
+            noticeBubbleDiag = {
+                hasDbBeautifyStyle: Boolean(dbStyleEl),
+                isDbBeautifyLastInHead: Boolean(dbStyleEl && doc.head && doc.head.lastElementChild === dbStyleEl),
+                sfcStyleCount: sfcStyles,
+                syncDbPopup: config.syncDbPopup !== false,
+                bubblePresent: Boolean(bubbleEl),
+                bubbleClass: bubbleEl ? String(bubbleEl.className || '') : '',
+                bubbleBoxShadow: cs ? String(cs.boxShadow || '') : '',
+                bubbleBorderTop: cs ? String(cs.borderTop || '') : '',
+            };
+        }
+    } catch {
+        noticeBubbleDiag = null;
+    }
     return {
         version: `V${SCRIPT_VERSION}`,
         hasAcuApi: Boolean(api),
         hasAcuV2Api: Boolean(v2),
         apiVersion: caps.apiVersion || '',
         hasNoticeBubble: caps.canNoticeBubble,
+        noticeBubbleDiag,
         capabilities: caps,
         storage,
         cacheStats,

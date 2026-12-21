@@ -1,10 +1,10 @@
 {
-  "version": "14.99",
-  "tag": "v14.99",
+  "version": "15.00",
+  "tag": "v15.00",
   "repo": "PlayerAlex/acu-visualizer",
   "branch": "main",
   "bundleFile": "dist/acu-visualizer.js",
-  "sha256": "37be73fb9fd4f82957683326f516352663c3ea04c6d1fcdb82efce84156fb04d",
-  "size": 1258753,
-  "changelog": "修复悬浮球展开时误升格为屏幕悬浮层（展开自动顺滑滚至聊天最底，与长条/胶囊模式一致）及悬浮导航栏 z-index 遮挡设置弹窗问题"
+  "sha256": "ff441e4fbbb1e21887ce921b3c63308288cdf84b45fd4f6a850749ef3cbf61f3",
+  "size": 1260293,
+  "changelog": "彻底修复悬浮球展开浮在聊天文字上方问题（展开自动滚至最底并始终贴合聊天最底部，与长条/胶囊模式一致）+ 同步修复浮球内联 z-index + Debug控制台新增通知气泡实时样式诊断"
 }

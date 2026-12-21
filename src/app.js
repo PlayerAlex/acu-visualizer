@@ -582,6 +582,7 @@ export function createVisualizerApp() {
         const config = getConfig();
         const wasFloating = config.collapseStyle === 'floating';
         state.isCollapsed = false;
+        state.floatingOverlayActive = false;
         saveUiCollapsed(false);
         renderInterface(false);
 
@@ -592,34 +593,33 @@ export function createVisualizerApp() {
             const el = $wrapper && $wrapper[0];
             const chatEl = $ ? $('#chat')[0] : null;
 
-            // 展开导航栏会把 #chat 底部撑高约 1 个导航栏高度：若用户原本就位于聊天底部附近，
-            // 先顺势把 #chat 滚到最底，让导航栏像长条/胶囊模式一样自然贴在最底下，绝不误触发全屏悬浮窗
+            // 与「长条 / 胶囊」模式完全一致：展开后始终锚定在聊天最底部，不浮在正文上方；
+            // 同时将 #chat 顺滑滚到最底，确保点击浮球后立刻看到最底下的导航栏
             if (chatEl && Number.isFinite(chatEl.scrollHeight) && Number.isFinite(chatEl.clientHeight)) {
-                const wrapH = (el && typeof el.getBoundingClientRect === 'function')
-                    ? Math.max(80, Math.round(el.getBoundingClientRect().height || 0))
-                    : 160;
-                const remaining = chatEl.scrollHeight - (Number(chatEl.scrollTop) || 0) - chatEl.clientHeight;
-                if (remaining > 0 && remaining <= wrapH + 240) {
-                    chatEl.scrollTop = chatEl.scrollHeight;
+                chatEl.scrollTop = chatEl.scrollHeight;
+            }
+            if (el && typeof el.scrollIntoView === 'function') {
+                try {
+                    el.scrollIntoView({ behavior: 'auto', block: 'end' });
+                } catch {
+                    // ignore
                 }
             }
 
+            // 仅当极端异常宿主环境下滚到最底后导航栏仍被底部输入框彻底埋没不可见时，才兜底升格为可视区悬浮展开
             const bounds = getSafeViewportBounds();
             const topSafeY = getTopBarSafeY(doc, bounds);
             const bottomSafe = getViewportBottomOffset(doc, bounds);
-            const visibleBottom = bounds.top + bounds.height - Math.max(8, bottomSafe - 10);
-            let isInView = false;
+            const sendFormTop = bounds.top + bounds.height - Math.max(0, bottomSafe - 8);
+            let isCompletelyBuried = true;
             if (el && typeof el.getBoundingClientRect === 'function') {
                 const r = el.getBoundingClientRect();
-                isInView = r.height >= 24
-                    && r.width >= 100
-                    && r.top >= topSafeY - 8
-                    && r.bottom <= visibleBottom
-                    && r.left >= bounds.left - 8
-                    && r.right <= bounds.left + bounds.width + 8;
+                const hasSize = r.height >= 24 && r.width >= 100;
+                const horizontallyOnScreen = r.right > bounds.left + 40 && r.left < bounds.left + bounds.width - 40;
+                const verticallyVisible = r.top < sendFormTop - 16 && r.bottom > topSafeY + 16;
+                isCompletelyBuried = !(hasSize && horizontallyOnScreen && verticallyVisible);
             }
-            if (!isInView) {
-                // 仅当用户向上翻阅历史很远、锚点确实不在可视区内或被输入框严重遮挡时，才升格为可视区悬浮展开
+            if (isCompletelyBuried) {
                 state.floatingOverlayActive = true;
                 renderInterface(false);
             }
@@ -688,7 +688,7 @@ export function createVisualizerApp() {
             el.style.setProperty('overflow', 'visible', 'important');
             el.style.setProperty('visibility', 'visible', 'important');
             el.style.setProperty('opacity', '1', 'important');
-            el.style.setProperty('z-index', '31020', 'important');
+            el.style.setProperty('z-index', '2500', 'important');
 
             // 移动端实测自校正：若 SillyTavern 宿主滚动根或缩放偏移导致 fixed 浮球跑出可视区，立即拉回屏幕内
             if (typeof el.getBoundingClientRect === 'function') {
