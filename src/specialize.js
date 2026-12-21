@@ -13,6 +13,7 @@ import { SPECIALIZATION_DEFS } from './constants.js';
 import { isCellLocked, isRowLocked } from './data.js';
 import {
     buildCharacterRefIndex,
+    computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
@@ -767,6 +768,7 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
     const isGridMode = bodyLayout === 'grid';
     const isChipsMode = bodyLayout === 'chips';
     const showLabels = style?.showLabels !== false;
+    const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
     const prepared = [];
 
     for (const cIdx of colIndices) {
@@ -782,6 +784,7 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
             selfContext,
             allowHideLabel: true,
             hideInvalid: true,
+            shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
         });
         if (!rendered.shouldRender) continue;
         const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
@@ -978,6 +981,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
         if (quoteCol > 0) used.add(quoteCol);
         const progressCols = resolveProgressCols(used);
         const bodyCols = visibleCols.filter(c => !used.has(c));
+        const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
 
         const itemsHtml = slicedRows.map(({ row }) => {
             const realIndex = row.dataRowIdx;
@@ -1002,6 +1006,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
                     selfContext,
                     allowHideLabel: false,
                     hideInvalid: true,
+                    shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                 });
                 if (!rendered.shouldRender) return;
                 metaPills.push(`<span class="acu-cell ${pillCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(rendered.headerName)}">${rendered.contentHtml}</span>`);
@@ -1032,6 +1037,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
                     selfContext,
                     allowHideLabel: false,
                     hideInvalid: true,
+                    shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                 });
                 if (!rendered.shouldRender) return '';
                 const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';

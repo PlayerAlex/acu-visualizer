@@ -1,30 +1,39 @@
-# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.94）
+# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.95）
 
 面向 SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）与 **龙血玄黄·数据库（AlbusKen/shujuku 2.2+ / SP·数据库 VII）** 的现代化模块化可视化前端脚本。
 
-## 成品导入文件
+## 成品导入文件（二选一，保留相同脚本 ID，配置无缝互通）
 
-- 直接导入酒馆助手的脚本包：[dist/可视化前端-V14.94.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.94.json)
-- 构建产物保留原脚本 `id`（`a718d1f6-9abe-455e-9490-bf448b8308ac`）与全部用户配置键名，从 V13.50 / V14.x 升级自动无缝迁移。
+1. **🌟 推荐 · 在线自动更新引导包**（只需导入一次，以后永久自动跟随最新版）：
+   - 本地产物：[dist/可视化前端-自动更新版.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-自动更新版.json)
+   - 远程直链：`https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@main/dist/%E5%8F%AF%E8%A7%86%E5%8C%96%E5%89%8D%E7%AB%AF-%E8%87%AA%E5%8A%A8%E6%9B%B4%E6%96%B0%E7%89%88.json`
+   - 特性：GitHub + 多 CDN 镜像（`cdn.jsdelivr.net` / `fastly.jsdelivr.net` / `testingcf.jsdelivr.net` / `raw.githubusercontent.com`）自动容灾 + IndexedDB 本地秒启与断网兜底 + 发现新版后台拉取并无缝热更新 + 设置页「工具维护 → 检查与自动更新」随时一键手动拉新。
+2. **离线完整版**（纯离线单文件，无需访问外网）：
+   - 本地产物：[dist/可视化前端-V14.95.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.95.json)
 
-## V14.94 核心修复（手机端悬浮球防顶出屏幕与消失）
+> 构建产物保留原脚本 `id`（`a718d1f6-9abe-455e-9490-bf448b8308ac`）与全部用户配置键名，从 V13.50 / V14.x 覆盖导入升级自动无缝迁移。
 
-1. **浮球坐标设备本地隔离 + `visualViewport` 真实安全区约束（`constants.js` + `storage.js` + `app.js`）**：
-   - 将悬浮球坐标拆分为本机独立的 `acu_fe_floating_pos_v1`（移出跨端同步集，避免电脑大屏坐标污染手机端或拖动产生服务端保存回声）。
-   - `clampFloatingPos` 全面接入 `visualViewport`（`offsetLeft`/`offsetTop`/`width`/`height` 与布局视口取交集），叠加 `#top-bar` 顶部安全线与 `#send_form` 底部避让。
-2. **SillyTavern 移动端固定层实测坐标自校正（`app.js` + `styles.js`）**：
-   - 借鉴骰子前端移动端实测校正机制：无论处于**收起悬浮球态**还是**展开悬浮/固定底部态**，每次定位后均立刻读取 `getBoundingClientRect()` 校验是否越界或被宿主滚动根位移，若有偏移自动以 `translate3d` 精确拉回可视区内，确保**物理上不可能漂移出屏幕之外**。
-   - 展开悬浮球时严格校验原锚点是否完整处于 `#send_form` 上方的可见区域，一旦被输入框遮挡或滑出视野立即升格为屏幕内悬浮展开，杜绝「点了浮球后浮球和面板一起消失」。
-3. **数据面板锚点精准测高防顶出顶部屏幕（`app.js`）**：
-   - `computePanelAvailableBounds` 改为测量 `.acu-wrapper`（`.acu-data-display` 的真实定位父容器，计入内嵌选项条高度），并移除强行抬底 `Math.max(180, ...)` 溢出逻辑；极端小屏/弹出软键盘时动态约束导航栏上限与 `bottomOffset`，绝不把顶栏和面板顶到屏幕上方看不见的地方。
-   - 升级浮球拖拽为原生 `capture: true, passive: false` 指针追踪 + `setPointerCapture` + `pointerId` 过滤，手机端拖动丝滑不丢手。
+## V14.95 核心升级
+
+1. **骰子前端同款 GitHub + 多 CDN 自动更新体系（`autoUpdate.js` + `modals.js` + `build.mjs` + `ci.yml`）**：
+   - 自动构建 4 项确定性产物：`dist/acu-visualizer.js`、`dist/version.json`（含版本、Tag 与 SHA-256）、`dist/可视化前端-自动更新版.json`（仅约 10KB 的智能容灾引导包）与 `dist/可视化前端-V14.95.json`（离线完整包）。
+   - 引导包优先从 IndexedDB 本地秒启（< 10ms，断网可用），后台并发探测多镜像 `version.json` 优选最高版本，并通过 `@v14.95` 不可变 Tag URL 秒级拉取新包完成 SHA-256 校验与无缝热更新。
+   - 设置 → 工具维护新增「检查与自动更新」弹窗：支持实时版本对比、更新说明展示、一键热更新与清缓存强制刷新。
+2. **彻底根治刷新页面首帧通知弹窗「闪一下白边再消失」（`styles.js` + `app.js`）**：
+   - 将探测到的数据库真实通知气泡外壳/状态圆点/顶部高光选择器持久化到本机 `acu_fe_db_bubble_selectors_v1`，浏览器 `F5` 刷新第 0 帧即提前预注入覆写样式，在数据库弹出「脚本启动」弹窗之前就已精准命中。
+   - 将 `headObserver` / `bodyStyleObserver` 的样式压底与补扫从延迟到下一帧的 `rafThrottle` 升级为 `MutationObserver` 微任务同步执行，赶在浏览器首次绘制前完成级联压覆，消除刷新瞬间的白边闪烁。
+3. **重做表格卡片更新高亮样式（`tableView.js` + `styles.js`）**：
+   - 去除 `.acu-card-value.acu-highlight-changed` 与 `.acu-editable-title.acu-highlight-changed` 铺满整行的青色大矩形底块，改为让胶囊气泡（`.acu-badge`）自身高优先级变色发光、纯文本值通过 `.acu-hl-inline` 紧贴文字高亮且绝不吞没左侧字段名、卡片标题通过 `.acu-title-inner` 居中紧贴高亮。
+4. **同列统一「短文本气泡徽章」与兼容子选项（`diceCompat.js` + `modals.js` + 全视图同步）**：
+   - 在「设置 → 兼容选项 → 兼容骰子前端显示」下与「数值气泡徽章」并列新增子选项「短文本气泡徽章」（`统一` / `紧凑` / `关闭`）。
+   - 默认「统一」模式按列统计所有有效值：同列全部为简洁短语（≤ 12 字且无句中标点/换行/时间日期）时整列统一套气泡（如 `已焚毁` 与 `脱落在床榻边地板` 均统一套气泡），同列含长文叙述句时整列统一纯文本，彻底消除同列「有的有气泡、有的没气泡」的割裂感。
 
 ## 工程命令
 
 ```powershell
 . X:\gongzuoqu\qianzhi\env-dev.ps1
 cd X:\gongzuoqu\acu-visualizer
-npm run build      # 打包 dist/acu-visualizer.js 与 dist/可视化前端-V14.94.json
-npm run validate   # 校验源码/产物一致性、语法、JSON Schema 与静态安全审计
+npm run build      # 打包 4 项产物（acu-visualizer.js / 离线包 / 自动更新引导包 / version.json）
+npm run validate   # 校验全部产物一致性、语法、SHA-256、JSON Schema 与静态安全审计
 npm test           # 运行全部单元、交互与端到端沙箱测试
 ```

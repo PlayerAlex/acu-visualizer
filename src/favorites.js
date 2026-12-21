@@ -8,6 +8,7 @@
 import { STORAGE_KEYS, TAB_FAVORITES } from './constants.js';
 import {
     buildCharacterRefIndex,
+    computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
@@ -312,6 +313,14 @@ export function renderFavoritesPanelHtml(
     `;
 
     const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(tables) : null;
+    const badgeEligibleCache = new Map();
+    const getTableBadgeCols = tbl => {
+        if (!tbl) return null;
+        if (!badgeEligibleCache.has(tbl.name)) {
+            badgeEligibleCache.set(tbl.name, computeTableBadgeEligibleCols(tbl, config));
+        }
+        return badgeEligibleCache.get(tbl.name);
+    };
     const cardsHtml = filtered.length > 0
         ? filtered.map(({ fav, table, row, titleCol, rawTitle, displayTitle }) => {
             const iconClass = getIconForTableName(fav.tableName);
@@ -321,6 +330,7 @@ export function renderFavoritesPanelHtml(
             if (table && row) {
                 const headers = table.headers || [];
                 const bodyCols = (table.visibleColIndices || []).filter(c => c !== titleCol).slice(0, 5);
+                const badgeEligibleCols = getTableBadgeCols(table);
                 previewRowsHtml = bodyCols.map(cIdx => {
                     const val = normalizeCellValue(row.cells?.[cIdx]).trim();
                     if (!val || val === 'auto_merged') return '';
@@ -332,6 +342,7 @@ export function renderFavoritesPanelHtml(
                         selfContext,
                         allowHideLabel: true,
                         hideInvalid: true,
+                        shortBadgeEligible: badgeEligibleCols && badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                     });
                     if (!rendered.shouldRender) return '';
                     return `

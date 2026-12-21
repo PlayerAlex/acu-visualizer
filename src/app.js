@@ -3000,11 +3000,19 @@ export function createVisualizerApp() {
         if (!doc || !doc.head || typeof MutationObserver === 'undefined') return;
         if (headObserver) headObserver.disconnect();
         const ownStyleIdSet = new Set(Object.values(STYLE_IDS));
-        const resyncDbTheme = rafThrottle(() => {
-            if (state.disposed) return;
-            injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
-        });
+        let syncingDbTheme = false;
+        const resyncDbThemeNow = () => {
+            if (state.disposed || syncingDbTheme) return;
+            syncingDbTheme = true;
+            try {
+                // 在 MutationObserver 微任务内同步压底并补扫新插入的气泡样式，赶在浏览器首次绘制前完成，杜绝刷新瞬间闪白边
+                injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
+            } finally {
+                syncingDbTheme = false;
+            }
+        };
         headObserver = new MutationObserver(mutations => {
+            if (syncingDbTheme) return;
             let sawForeignStyle = false;
             for (const m of mutations) {
                 for (const node of m.addedNodes || []) {
@@ -3017,7 +3025,7 @@ export function createVisualizerApp() {
                 }
                 if (sawForeignStyle) break;
             }
-            if (sawForeignStyle) resyncDbTheme();
+            if (sawForeignStyle) resyncDbThemeNow();
         });
         headObserver.observe(doc.head, { childList: true, subtree: false });
 
@@ -3025,6 +3033,7 @@ export function createVisualizerApp() {
         if (doc.body) {
             if (bodyStyleObserver) bodyStyleObserver.disconnect();
             bodyStyleObserver = new MutationObserver(mutations => {
+                if (syncingDbTheme) return;
                 let shouldResync = false;
                 for (const m of mutations) {
                     for (const node of m.addedNodes || []) {
@@ -3042,7 +3051,7 @@ export function createVisualizerApp() {
                     }
                     if (shouldResync) break;
                 }
-                if (shouldResync) resyncDbTheme();
+                if (shouldResync) resyncDbThemeNow();
             });
             bodyStyleObserver.observe(doc.body, { childList: true, subtree: false });
         }

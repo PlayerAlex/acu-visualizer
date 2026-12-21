@@ -34,6 +34,9 @@ const NUMERIC_VALUE_TOKEN_RE = /^-?\d+(?:\.\d+)?%?(?:\/-?\d+(?:\.\d+)?)?$/;
 const NUMERIC_LEVEL_RE = /^Lv\.?\s*\d+$/i;
 const NUMERIC_RANGE_COMPOUND_RE = /^(-?\d+(?:\.\d+)?%?(?:\/-?\d+(?:\.\d+)?)?)\s*[,，]?\s*(\[\s*-?\d+(?:\.\d+)?\s*[,，~～-]\s*-?\d+(?:\.\d+)?\s*\])(?:\s*[,，]?\s*(.+))?$/;
 const NUMERIC_FRACTION_DESC_RE = /^(\d+(?:\.\d+)?\/\d+(?:\.\d+)?)\s*[,，]\s*(.+)$/;
+const BADGE_SENTENCE_PUNCT_RE = /[，,。！？；;!?\n]/;
+const BADGE_TIMESTAMP_RE = /\d{1,2}:\d{2}/;
+const BADGE_DATE_RE = /\d{2,4}[年/\-.]\d{1,2}[月/\-.]\d{1,2}/;
 
 const CHARACTER_TABLE_KEYWORDS = [
     '主角', '角色', '人物', '对象', 'npc', '伙伴', '队友', '宠物', '弟子', '成员', 'player', 'character',
@@ -62,6 +65,60 @@ export function isDiceCharPreviewEnabled(config) {
 
 export function isDiceNumericBadgeEnabled(config) {
     return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceNumericBadge);
+}
+
+export function getDiceShortTextBadgeMode(config) {
+    if (!isDiceDisplayCompatEnabled(config)) return 'off';
+    const mode = config?.diceShortTextBadge;
+    if (mode === 'short' || mode === 'off') return mode;
+    return 'unified';
+}
+
+export function isConciseShortBadgeCandidate(text) {
+    const str = String(text ?? '').trim();
+    if (!str) return false;
+    if (str.length > 12) return false;
+    if (str.includes('http://') || str.includes('https://')) return false;
+    if (BADGE_SENTENCE_PUNCT_RE.test(str)) return false;
+    if (BADGE_TIMESTAMP_RE.test(str) || BADGE_DATE_RE.test(str)) return false;
+    return true;
+}
+
+/**
+ * 统计整张表各列是否适合统一渲染为「短文本气泡徽章」（仅在 diceShortTextBadge === 'unified' 时分析）：
+ * - 扫描该列所有有效非空值（跳过空值、auto_merged 与无效占位符）
+ * - 仅当同列全部有效值均为简洁短语（≤ 12 字、不含句中标点/换行/时间日期/URL）时，整列统一开启气泡
+ * - 只要同列出现长文本或叙述句，整列统一降级为纯文本，彻底消除同列「有的有气泡、有的没气泡」的割裂感
+ * @returns {Map<number, boolean>}
+ */
+export function computeTableBadgeEligibleCols(table, config, playerName) {
+    const map = new Map();
+    if (!table || !Array.isArray(table.rows) || table.rows.length === 0) return map;
+    if (getDiceShortTextBadgeMode(config) !== 'unified') return map;
+
+    const visibleCols = Array.isArray(table.visibleColIndices) && table.visibleColIndices.length > 0
+        ? table.visibleColIndices
+        : (Array.isArray(table.headers) ? table.headers.map((_, i) => i).filter(i => i > 0) : []);
+
+    for (const cIdx of visibleCols) {
+        let validCount = 0;
+        let allConcise = true;
+        for (const row of table.rows) {
+            const raw = normalizeDisplayNewlines(normalizeCellValue(row?.cells?.[cIdx])).trim();
+            if (!raw || raw === 'auto_merged') continue;
+            const displayStr = replaceUserPlaceholders(raw, playerName);
+            if (!displayStr || isDiceInvalidValue(displayStr)) continue;
+            validCount++;
+            if (!isConciseShortBadgeCandidate(displayStr)) {
+                allConcise = false;
+                break;
+            }
+        }
+        if (validCount > 0) {
+            map.set(cIdx, allConcise);
+        }
+    }
+    return map;
 }
 
 export function isDiceInvalidValue(value) {
@@ -222,11 +279,22 @@ export function lookupCharacterRef(charRefIndex, name, selfContext = null) {
     return hit;
 }
 
-export function getDiceBadgeStyle(text, numericBadgeEnabled = false) {
+export function getDiceBadgeStyle(text, numericBadgeEnabled = false, options = null) {
     const str = String(text ?? '').trim();
     if (!str || str.includes('\n')) return '';
     if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
         return numericBadgeEnabled ? 'acu-badge-neutral' : '';
+    }
+    const mode = options && typeof options === 'object' && options.shortBadgeMode
+        ? options.shortBadgeMode
+        : 'short';
+    if (mode === 'off') return '';
+    if (mode === 'unified') {
+        const eligible = options && typeof options.shortBadgeEligible === 'boolean'
+            ? options.shortBadgeEligible
+            : null;
+        if (eligible === false) return '';
+        return isConciseShortBadgeCandidate(str) ? 'acu-badge-neutral' : '';
     }
     if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
     if (STATUS_BADGE_VALUES.has(str)) return 'acu-badge-neutral';
@@ -448,10 +516,13 @@ export function renderDiceCellContent({
     playerName,
     allowHideLabel = true,
     hideInvalid = true,
+    shortBadgeEligible = null,
 }) {
     const diceCompat = isDiceDisplayCompatEnabled(config);
     const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
     const numericBadgeOn = isDiceNumericBadgeEnabled(config);
+    const shortBadgeMode = getDiceShortTextBadgeMode(config);
+    const badgeOpts = { shortBadgeMode, shortBadgeEligible };
     const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
     const headerName = formatDisplayHeader(rawHeader, diceCompat);
     const rawText = normalizeDisplayNewlines(normalizeCellValue(cell)).trim();
@@ -478,7 +549,7 @@ export function renderDiceCellContent({
 
     const isIdentity = isIdentityHeader(rawHeader) || isIdentityHeader(headerName);
     if (isIdentity) {
-        const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
+        const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn, badgeOpts);
         const safe = escapeHtmlWithLineBreaks(displayStr);
         return {
             headerName,
@@ -584,9 +655,9 @@ export function renderDiceCellContent({
             .split(/[;；]/)
             .map(s => s.trim())
             .filter(s => s && !isDiceInvalidValue(s));
-        if (parts.length > 1 && parts.every(p => p.length <= 6)) {
+        if (shortBadgeMode !== 'off' && parts.length > 1 && parts.every(p => p.length <= 6)) {
             const tagsHtml = parts.map(part => {
-                const subStyle = getDiceBadgeStyle(part, numericBadgeOn) || 'acu-badge-neutral';
+                const subStyle = getDiceBadgeStyle(part, numericBadgeOn, badgeOpts) || 'acu-badge-neutral';
                 return `<span class="acu-badge ${subStyle}">${escapeHtml(part)}</span>`;
             }).join('');
             return {
@@ -629,8 +700,8 @@ export function renderDiceCellContent({
         }
     }
 
-    // 6. 普通短文本 / 状态小徽章（纯数值默认按普通文本显示，开启「数值绿色徽章」后切为绿色徽章）
-    const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
+    // 6. 普通短文本 / 状态小徽章（支持 同列统一 / 紧凑≤6字 / 关闭 三档调节）
+    const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn, badgeOpts);
     const safeText = escapeHtmlWithLineBreaks(displayStr);
     return {
         headerName,

@@ -6,7 +6,7 @@
  * 4. 完整适配 龙血玄黄·数据库 2.2+ Vue V2 UI (#acu-app-v2 23 项 Token) + 旧版 popup
  */
 
-import { FONTS, ROOT_CLASS, SCRIPT_ID, THEME_VARS } from './constants.js';
+import { FONTS, ROOT_CLASS, SCRIPT_ID, STORAGE_KEYS, THEME_VARS } from './constants.js';
 import {
     buildCustomThemesCss,
     getResolvedThemeVars,
@@ -712,6 +712,12 @@ export function buildDatabaseThemeCss(
         `${prefix}[class*="acu-pet-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}[class*="acu-desk-pet-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}[class*="desk-pet-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="desk-pet"] [class*="bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="speech-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="pet-speech"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-notification"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-status-bubble"]${NOT_INNER_CHILD}`,
+        `${prefix}[class*="acu-toast-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}[class*="acu-notify"]${NOT_INNER_CHILD}`,
         `${prefix}[class*="acu-bubble"]${NOT_INNER_CHILD}`,
         `${prefix}[class*="notice-bubble"]${NOT_INNER_CHILD}`,
@@ -918,6 +924,56 @@ export function applyDatabaseToastMute(config) {
     }
 }
 
+function readCachedBubbleSelectors() {
+    try {
+        const hw = getHostWindow();
+        const ls = (hw && hw.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+        if (!ls || typeof ls.getItem !== 'function') return { outer: [], dot: [], pseudo: [] };
+        const raw = ls.getItem(STORAGE_KEYS.DB_BUBBLE_SELECTORS);
+        if (!raw) return { outer: [], dot: [], pseudo: [] };
+        const parsed = JSON.parse(raw);
+        const cleanArr = arr => (Array.isArray(arr) ? arr.filter(s => typeof s === 'string' && s.trim() && s.length <= 180 && !/[{}<>]/.test(s)) : []);
+        return {
+            outer: cleanArr(parsed?.outer),
+            dot: cleanArr(parsed?.dot),
+            pseudo: cleanArr(parsed?.pseudo),
+        };
+    } catch {
+        return { outer: [], dot: [], pseudo: [] };
+    }
+}
+
+function saveCachedBubbleSelectors(outer, dot, pseudo) {
+    try {
+        const hw = getHostWindow();
+        const ls = (hw && hw.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+        if (!ls || typeof ls.setItem !== 'function') return;
+        const payload = JSON.stringify({
+            outer: outer.slice(0, 32),
+            dot: dot.slice(0, 32),
+            pseudo: pseudo.slice(0, 32),
+        });
+        if (ls.getItem(STORAGE_KEYS.DB_BUBBLE_SELECTORS) !== payload) {
+            ls.setItem(STORAGE_KEYS.DB_BUBBLE_SELECTORS, payload);
+        }
+    } catch {
+        // ignore quota or readonly storage
+    }
+}
+
+function mergeUniqueStrings(a, b) {
+    const out = [];
+    const seen = new Set();
+    for (const item of [...(a || []), ...(b || [])]) {
+        const s = String(item || '').trim();
+        if (s && !seen.has(s)) {
+            seen.add(s);
+            out.push(s);
+        }
+    }
+    return out;
+}
+
 export function injectDatabaseStyles(config, { forceBubbleSync = true } = {}) {
     const doc = getHostDocument();
     if (!doc || !doc.head) return;
@@ -926,9 +982,17 @@ export function injectDatabaseStyles(config, { forceBubbleSync = true } = {}) {
     syncDatabaseNoticeBubble(config, { force: forceBubbleSync });
 
     const existing = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
-    const extraBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc);
-    const extraDotSelectors = discoverNoticeBubbleDotSelectors(doc);
-    const extraPseudoSelectors = discoverNoticeBubbleTopHighlightPseudos(doc);
+    const liveBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc);
+    const liveDotSelectors = discoverNoticeBubbleDotSelectors(doc);
+    const livePseudoSelectors = discoverNoticeBubbleTopHighlightPseudos(doc);
+    // 合并历史缓存的数据库真实气泡选择器：刷新第 0 帧即可在数据库懒注入样式前提前精准命中，消除「先闪一下白边再消失」
+    const cached = readCachedBubbleSelectors();
+    const extraBubbleSelectors = mergeUniqueStrings(cached.outer, liveBubbleSelectors);
+    const extraDotSelectors = mergeUniqueStrings(cached.dot, liveDotSelectors);
+    const extraPseudoSelectors = mergeUniqueStrings(cached.pseudo, livePseudoSelectors);
+    if (liveBubbleSelectors.length > 0 || liveDotSelectors.length > 0 || livePseudoSelectors.length > 0) {
+        saveCachedBubbleSelectors(extraBubbleSelectors, extraDotSelectors, extraPseudoSelectors);
+    }
     const css = buildDatabaseThemeCss(config, extraBubbleSelectors, extraDotSelectors, extraPseudoSelectors);
     const v2Root = doc.getElementById('acu-app-v2');
     const effectiveId = resolveEffectiveDbThemeId(config);
@@ -2345,11 +2409,41 @@ export function buildMainStylesText() {
             display: inline-block;
             animation: acuPulseHighlight 2s infinite;
         }
-        .acu-highlight-changed .acu-badge,
-        .acu-highlight-changed .acu-relation-badge {
-            border-color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+        /* 卡片内容值与标题高亮：绝不把整行容器或左侧 float 标签涂成大块矩形，而是紧贴文本/气泡胶囊本身高亮 */
+        .acu-wrapper${R} .acu-card-body .acu-card-value.acu-highlight-changed,
+        .acu-preview-overlay${R} .acu-card-body .acu-card-value.acu-highlight-changed {
+            background-color: transparent !important;
+            padding: 0 !important;
+            border-radius: 0 !important;
+            animation: none !important;
             color: var(--acu-highlight, var(--acu-hl-diff)) !important;
-            background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+        }
+        .acu-wrapper${R} .acu-editable-title.acu-highlight-changed,
+        .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed {
+            background-color: transparent !important;
+            padding: 0 !important;
+            animation: none !important;
+            color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+        }
+        .acu-wrapper${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner,
+        .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner {
+            display: inline-block !important;
+            padding: 1px 8px !important;
+            border-radius: 5px !important;
+            color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+            background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+            animation: acuPulseHighlight 2s infinite;
+        }
+        ${R} .acu-hl-inline {
+            display: inline !important;
+            color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+            background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+            border-radius: 4px !important;
+            padding: 1px 5px !important;
+            font-weight: 700 !important;
+            box-decoration-break: clone;
+            -webkit-box-decoration-break: clone;
+            animation: acuPulseHighlight 2s infinite;
         }
 
         /* ========== 骰子前端显示兼容样式（徽章 / 短标签 / 关联角色 / 人际关系 / 属性网格） ========== */
@@ -2468,6 +2562,17 @@ export function buildMainStylesText() {
             border-color: var(--acu-accent) !important;
             background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-badge-bg)) !important;
             color: var(--acu-text-main) !important;
+        }
+        /* 放在 .acu-badge-neutral / .acu-relation-badge 之后以更高优先级胜出，确保高亮胶囊自身发光而非背后出现大长方形底色 */
+        ${R} .acu-highlight-changed .acu-badge,
+        ${R} .acu-highlight-changed .acu-badge-neutral,
+        ${R} .acu-highlight-changed .acu-badge-green,
+        ${R} .acu-highlight-changed .acu-relation-badge {
+            border-color: color-mix(in srgb, var(--acu-highlight, var(--acu-hl-diff)) 68%, transparent) !important;
+            color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+            background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+            font-weight: 700 !important;
+            animation: acuPulseHighlight 2s infinite;
         }
         ${R} .acu-multi-attr-container {
             display: grid !important;

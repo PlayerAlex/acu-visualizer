@@ -19,6 +19,7 @@ import {
     TAB_FAVORITES,
     TAB_VARIABLES,
 } from './constants.js';
+import { showAutoUpdateModal } from './autoUpdate.js';
 import { showConfigBackupModal } from './configBackup.js';
 import {
     getAllThemeOptions,
@@ -37,6 +38,7 @@ import {
 import { showDebugConsoleModal } from './debugTools.js';
 import {
     buildCharacterRefIndex,
+    computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
@@ -145,7 +147,8 @@ function renderSegmented(id, label, options, selectedValue) {
         <div class="acu-setting-segmented" id="${escapeAttr(id)}" role="radiogroup" aria-label="${escapeAttr(label)}">
             ${options.map(opt => {
                 const active = String(opt.value) === String(selectedValue);
-                return `<button type="button" class="acu-setting-segmented-option ${active ? 'active' : ''}" data-value="${escapeAttr(opt.value)}" role="radio" aria-checked="${active ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`;
+                const titleAttr = opt.title ? ` title="${escapeAttr(opt.title)}"` : '';
+                return `<button type="button" class="acu-setting-segmented-option ${active ? 'active' : ''}" data-value="${escapeAttr(opt.value)}" role="radio" aria-checked="${active ? 'true' : 'false'}"${titleAttr}>${escapeHtml(opt.label)}</button>`;
             }).join('')}
         </div>
     `;
@@ -178,6 +181,7 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null, op
         return trimmed !== 'auto_merged';
     });
 
+    const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
     const preparedRows = [];
     for (const cIdx of bodyCols) {
         const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
@@ -190,6 +194,7 @@ export function showQuickViewModal(row, table, titleColIdx, allTables = null, op
             selfContext,
             allowHideLabel: true,
             hideInvalid: true,
+            shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
         });
         if (!rendered.shouldRender) continue;
         const trimmed = rawCell.trim();
@@ -2542,6 +2547,14 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                                 <div class="acu-setting-info"><span class="acu-setting-label">数值气泡徽章</span></div>
                                                 ${renderSegmented('cfg-dice-numeric-badge', '数值气泡徽章', enableDisableOpts, config.diceNumericBadge ? 'enabled' : 'disabled')}
                                             </div>
+                                            <div class="acu-setting-row" id="row-dice-short-badge">
+                                                <div class="acu-setting-info"><span class="acu-setting-label">短文本气泡徽章</span></div>
+                                                ${renderSegmented('cfg-dice-short-badge', '短文本气泡徽章', [
+                                                    { value: 'unified', label: '统一', title: '同列均为简洁短语(≤12字)时整列统一气泡，含长文/句读时整列纯文本' },
+                                                    { value: 'short', label: '紧凑', title: '原版骰子规则：仅 ≤6 字极短词套气泡' },
+                                                    { value: 'off', label: '关闭', title: '普通短文本不套气泡，全部以纯文本显示' },
+                                                ], config.diceShortTextBadge === 'short' || config.diceShortTextBadge === 'off' ? config.diceShortTextBadge : 'unified')}
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -2609,6 +2622,13 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                         <span class="acu-set-tool-main">
                                             <span class="acu-set-tool-icon"><i class="fa-solid fa-layer-group"></i></span>
                                             <span class="acu-set-tool-name">配置方案与备份</span>
+                                        </span>
+                                        <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
+                                    </button>
+                                    <button type="button" id="cfg-open-auto-update" class="acu-set-tool-card">
+                                        <span class="acu-set-tool-main">
+                                            <span class="acu-set-tool-icon"><i class="fa-solid fa-cloud-arrow-down"></i></span>
+                                            <span class="acu-set-tool-name">检查与自动更新</span>
                                         </span>
                                         <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
                                     </button>
@@ -2930,6 +2950,9 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                 else if (onRender) onRender(true);
             },
         });
+    });
+    $dialog.find('#cfg-open-auto-update').on('click', () => {
+        showAutoUpdateModal();
     });
     $dialog.find('#cfg-clear-local-cache').on('click', () => openConfirmModal('acu-clear-cache-modal'));
     $dialog.on('click', '[data-manager-close="true"]', e => {
@@ -3591,6 +3614,9 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
     bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
     bindSegmented('cfg-dice-numeric-badge', val => updateCfg({ diceNumericBadge: val === 'enabled' }, true));
+    bindSegmented('cfg-dice-short-badge', val => updateCfg({
+        diceShortTextBadge: (val === 'short' || val === 'off') ? val : 'unified',
+    }, true));
     bindSegmented('cfg-actions-bottom-right', val => {
         const enabled = val === 'enabled';
         $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);

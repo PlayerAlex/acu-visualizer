@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.94 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.95 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,9 +8,18 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.94';
+    const SCRIPT_VERSION = '14.95';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
+    const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
+    const AUTO_UPDATE_REPO = 'PlayerAlex/acu-visualizer';
+    const AUTO_UPDATE_BRANCH = 'main';
+    const AUTO_UPDATE_MIRRORS = [
+        { name: 'jsDelivr', baseTemplate: 'https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@{ref}/' },
+        { name: 'Fastly jsDelivr', baseTemplate: 'https://fastly.jsdelivr.net/gh/PlayerAlex/acu-visualizer@{ref}/' },
+        { name: 'CF jsDelivr', baseTemplate: 'https://testingcf.jsdelivr.net/gh/PlayerAlex/acu-visualizer@{ref}/' },
+        { name: 'GitHub Raw', baseTemplate: 'https://raw.githubusercontent.com/PlayerAlex/acu-visualizer/{ref}/' },
+    ];
     const EVENT_NS = '.acu_fe';
     const ROOT_CLASS = 'acu-fe-root';
 
@@ -37,6 +46,7 @@
         SETTINGS_GROUPS: 'acu_fe_settings_groups_v1',
         SETTINGS_TAB: 'acu_fe_settings_tab_v1',
         DB_BUBBLE_SYNCED: 'acu_fe_db_bubble_synced_v1',
+        DB_BUBBLE_SELECTORS: 'acu_fe_db_bubble_selectors_v1',
         ICON_PRESETS: 'acu_fe_icon_presets_v1',
         REGEX_PRESETS: 'acu_fe_regex_presets_v1',
         FAVORITES: 'acu_fe_favorites_v1',
@@ -140,6 +150,7 @@
         diceDisplayCompat: true,
         diceCharPreview: false,
         diceNumericBadge: false,
+        diceShortTextBadge: 'unified',
         dbToastEnabled: true,
         dbTheme: 'sync',
         syncDbPopup: true,
@@ -1022,7 +1033,7 @@
         'slot_6_1', 'slot_6_2',
     ];
 
-    Object.assign(exports, { SCRIPT_ID, SCRIPT_VERSION, CONFIG_VERSION, INSTANCE_KEY, EVENT_NS, ROOT_CLASS, TAB_DASHBOARD, TAB_CHANGES, TAB_VARIABLES, TAB_FAVORITES, STORAGE_KEYS, ACTION_BUTTON_DEFS, SPECIALIZATION_DEFS, DEFAULT_SPECIALIZATIONS, DEFAULT_CONFIG, THEMES, FONTS, HIGHLIGHT_COLORS, THEME_VARS, DEFAULT_ACTION_ORDER, DASHBOARD_SLOT_IDS });
+    Object.assign(exports, { SCRIPT_ID, SCRIPT_VERSION, CONFIG_VERSION, INSTANCE_KEY, UPDATER_GLOBAL_KEY, AUTO_UPDATE_REPO, AUTO_UPDATE_BRANCH, AUTO_UPDATE_MIRRORS, EVENT_NS, ROOT_CLASS, TAB_DASHBOARD, TAB_CHANGES, TAB_VARIABLES, TAB_FAVORITES, STORAGE_KEYS, ACTION_BUTTON_DEFS, SPECIALIZATION_DEFS, DEFAULT_SPECIALIZATIONS, DEFAULT_CONFIG, THEMES, FONTS, HIGHLIGHT_COLORS, THEME_VARS, DEFAULT_ACTION_ORDER, DASHBOARD_SLOT_IDS });
   },
   './utils.js': function (exports, __require) {
     /**
@@ -4174,6 +4185,9 @@
     const NUMERIC_LEVEL_RE = /^Lv\.?\s*\d+$/i;
     const NUMERIC_RANGE_COMPOUND_RE = /^(-?\d+(?:\.\d+)?%?(?:\/-?\d+(?:\.\d+)?)?)\s*[,，]?\s*(\[\s*-?\d+(?:\.\d+)?\s*[,，~～-]\s*-?\d+(?:\.\d+)?\s*\])(?:\s*[,，]?\s*(.+))?$/;
     const NUMERIC_FRACTION_DESC_RE = /^(\d+(?:\.\d+)?\/\d+(?:\.\d+)?)\s*[,，]\s*(.+)$/;
+    const BADGE_SENTENCE_PUNCT_RE = /[，,。！？；;!?\n]/;
+    const BADGE_TIMESTAMP_RE = /\d{1,2}:\d{2}/;
+    const BADGE_DATE_RE = /\d{2,4}[年/\-.]\d{1,2}[月/\-.]\d{1,2}/;
 
     const CHARACTER_TABLE_KEYWORDS = [
         '主角', '角色', '人物', '对象', 'npc', '伙伴', '队友', '宠物', '弟子', '成员', 'player', 'character',
@@ -4202,6 +4216,60 @@
 
     function isDiceNumericBadgeEnabled(config) {
         return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceNumericBadge);
+    }
+
+    function getDiceShortTextBadgeMode(config) {
+        if (!isDiceDisplayCompatEnabled(config)) return 'off';
+        const mode = config?.diceShortTextBadge;
+        if (mode === 'short' || mode === 'off') return mode;
+        return 'unified';
+    }
+
+    function isConciseShortBadgeCandidate(text) {
+        const str = String(text ?? '').trim();
+        if (!str) return false;
+        if (str.length > 12) return false;
+        if (str.includes('http://') || str.includes('https://')) return false;
+        if (BADGE_SENTENCE_PUNCT_RE.test(str)) return false;
+        if (BADGE_TIMESTAMP_RE.test(str) || BADGE_DATE_RE.test(str)) return false;
+        return true;
+    }
+
+    /**
+     * 统计整张表各列是否适合统一渲染为「短文本气泡徽章」（仅在 diceShortTextBadge === 'unified' 时分析）：
+     * - 扫描该列所有有效非空值（跳过空值、auto_merged 与无效占位符）
+     * - 仅当同列全部有效值均为简洁短语（≤ 12 字、不含句中标点/换行/时间日期/URL）时，整列统一开启气泡
+     * - 只要同列出现长文本或叙述句，整列统一降级为纯文本，彻底消除同列「有的有气泡、有的没气泡」的割裂感
+     * @returns {Map<number, boolean>}
+     */
+    function computeTableBadgeEligibleCols(table, config, playerName) {
+        const map = new Map();
+        if (!table || !Array.isArray(table.rows) || table.rows.length === 0) return map;
+        if (getDiceShortTextBadgeMode(config) !== 'unified') return map;
+
+        const visibleCols = Array.isArray(table.visibleColIndices) && table.visibleColIndices.length > 0
+            ? table.visibleColIndices
+            : (Array.isArray(table.headers) ? table.headers.map((_, i) => i).filter(i => i > 0) : []);
+
+        for (const cIdx of visibleCols) {
+            let validCount = 0;
+            let allConcise = true;
+            for (const row of table.rows) {
+                const raw = normalizeDisplayNewlines(normalizeCellValue(row?.cells?.[cIdx])).trim();
+                if (!raw || raw === 'auto_merged') continue;
+                const displayStr = replaceUserPlaceholders(raw, playerName);
+                if (!displayStr || isDiceInvalidValue(displayStr)) continue;
+                validCount++;
+                if (!isConciseShortBadgeCandidate(displayStr)) {
+                    allConcise = false;
+                    break;
+                }
+            }
+            if (validCount > 0) {
+                map.set(cIdx, allConcise);
+            }
+        }
+        return map;
     }
 
     function isDiceInvalidValue(value) {
@@ -4362,11 +4430,22 @@
         return hit;
     }
 
-    function getDiceBadgeStyle(text, numericBadgeEnabled = false) {
+    function getDiceBadgeStyle(text, numericBadgeEnabled = false, options = null) {
         const str = String(text ?? '').trim();
         if (!str || str.includes('\n')) return '';
         if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
             return numericBadgeEnabled ? 'acu-badge-neutral' : '';
+        }
+        const mode = options && typeof options === 'object' && options.shortBadgeMode
+            ? options.shortBadgeMode
+            : 'short';
+        if (mode === 'off') return '';
+        if (mode === 'unified') {
+            const eligible = options && typeof options.shortBadgeEligible === 'boolean'
+                ? options.shortBadgeEligible
+                : null;
+            if (eligible === false) return '';
+            return isConciseShortBadgeCandidate(str) ? 'acu-badge-neutral' : '';
         }
         if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
         if (STATUS_BADGE_VALUES.has(str)) return 'acu-badge-neutral';
@@ -4588,10 +4667,13 @@
         playerName,
         allowHideLabel = true,
         hideInvalid = true,
+        shortBadgeEligible = null,
     }) {
         const diceCompat = isDiceDisplayCompatEnabled(config);
         const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
         const numericBadgeOn = isDiceNumericBadgeEnabled(config);
+        const shortBadgeMode = getDiceShortTextBadgeMode(config);
+        const badgeOpts = { shortBadgeMode, shortBadgeEligible };
         const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
         const headerName = formatDisplayHeader(rawHeader, diceCompat);
         const rawText = normalizeDisplayNewlines(normalizeCellValue(cell)).trim();
@@ -4618,7 +4700,7 @@
 
         const isIdentity = isIdentityHeader(rawHeader) || isIdentityHeader(headerName);
         if (isIdentity) {
-            const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
+            const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn, badgeOpts);
             const safe = escapeHtmlWithLineBreaks(displayStr);
             return {
                 headerName,
@@ -4724,9 +4806,9 @@
                 .split(/[;；]/)
                 .map(s => s.trim())
                 .filter(s => s && !isDiceInvalidValue(s));
-            if (parts.length > 1 && parts.every(p => p.length <= 6)) {
+            if (shortBadgeMode !== 'off' && parts.length > 1 && parts.every(p => p.length <= 6)) {
                 const tagsHtml = parts.map(part => {
-                    const subStyle = getDiceBadgeStyle(part, numericBadgeOn) || 'acu-badge-neutral';
+                    const subStyle = getDiceBadgeStyle(part, numericBadgeOn, badgeOpts) || 'acu-badge-neutral';
                     return `<span class="acu-badge ${subStyle}">${escapeHtml(part)}</span>`;
                 }).join('');
                 return {
@@ -4769,8 +4851,8 @@
             }
         }
 
-        // 6. 普通短文本 / 状态小徽章（纯数值默认按普通文本显示，开启「数值绿色徽章」后切为绿色徽章）
-        const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn);
+        // 6. 普通短文本 / 状态小徽章（支持 同列统一 / 紧凑≤6字 / 关闭 三档调节）
+        const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn, badgeOpts);
         const safeText = escapeHtmlWithLineBreaks(displayStr);
         return {
             headerName,
@@ -4781,7 +4863,7 @@
         };
     }
 
-    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, renderDiceCellContent });
+    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, getDiceShortTextBadgeMode, isConciseShortBadgeCandidate, computeTableBadgeEligibleCols, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, renderDiceCellContent });
   },
   './iconPresets.js': function (exports, __require) {
     /**
@@ -5361,7 +5443,7 @@
      */
 
     const { STORAGE_KEYS, TAB_FAVORITES } = __require('./constants.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { kvGetItem, kvSetItem, registerCacheInvalidator } = __require('./kvStore.js');
     const { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } = __require('./utils.js');
@@ -5662,6 +5744,14 @@
         `;
 
         const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(tables) : null;
+        const badgeEligibleCache = new Map();
+        const getTableBadgeCols = tbl => {
+            if (!tbl) return null;
+            if (!badgeEligibleCache.has(tbl.name)) {
+                badgeEligibleCache.set(tbl.name, computeTableBadgeEligibleCols(tbl, config));
+            }
+            return badgeEligibleCache.get(tbl.name);
+        };
         const cardsHtml = filtered.length > 0
             ? filtered.map(({ fav, table, row, titleCol, rawTitle, displayTitle }) => {
                 const iconClass = getIconForTableName(fav.tableName);
@@ -5671,6 +5761,7 @@
                 if (table && row) {
                     const headers = table.headers || [];
                     const bodyCols = (table.visibleColIndices || []).filter(c => c !== titleCol).slice(0, 5);
+                    const badgeEligibleCols = getTableBadgeCols(table);
                     previewRowsHtml = bodyCols.map(cIdx => {
                         const val = normalizeCellValue(row.cells?.[cIdx]).trim();
                         if (!val || val === 'auto_merged') return '';
@@ -5682,6 +5773,7 @@
                             selfContext,
                             allowHideLabel: true,
                             hideInvalid: true,
+                            shortBadgeEligible: badgeEligibleCols && badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                         });
                         if (!rendered.shouldRender) return '';
                         return `
@@ -6360,7 +6452,7 @@
 
     const { SPECIALIZATION_DEFS } = __require('./constants.js');
     const { isCellLocked, isRowLocked } = __require('./data.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { isRowBookmarked } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { clamp, escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, normalizeDisplayNewlines, } = __require('./utils.js');
@@ -7103,6 +7195,7 @@
         const isGridMode = bodyLayout === 'grid';
         const isChipsMode = bodyLayout === 'chips';
         const showLabels = style?.showLabels !== false;
+        const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
         const prepared = [];
 
         for (const cIdx of colIndices) {
@@ -7118,6 +7211,7 @@
                 selfContext,
                 allowHideLabel: true,
                 hideInvalid: true,
+                shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
             });
             if (!rendered.shouldRender) continue;
             const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
@@ -7314,6 +7408,7 @@
             if (quoteCol > 0) used.add(quoteCol);
             const progressCols = resolveProgressCols(used);
             const bodyCols = visibleCols.filter(c => !used.has(c));
+            const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
 
             const itemsHtml = slicedRows.map(({ row }) => {
                 const realIndex = row.dataRowIdx;
@@ -7338,6 +7433,7 @@
                         selfContext,
                         allowHideLabel: false,
                         hideInvalid: true,
+                        shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                     });
                     if (!rendered.shouldRender) return;
                     metaPills.push(`<span class="acu-cell ${pillCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(rendered.headerName)}">${rendered.contentHtml}</span>`);
@@ -7368,6 +7464,7 @@
                         selfContext,
                         allowHideLabel: false,
                         hideInvalid: true,
+                        shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                     });
                     if (!rendered.shouldRender) return '';
                     const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
@@ -7742,7 +7839,7 @@
      * 4. 完整适配 龙血玄黄·数据库 2.2+ Vue V2 UI (#acu-app-v2 23 项 Token) + 旧版 popup
      */
 
-    const { FONTS, ROOT_CLASS, SCRIPT_ID, THEME_VARS } = __require('./constants.js');
+    const { FONTS, ROOT_CLASS, SCRIPT_ID, STORAGE_KEYS, THEME_VARS } = __require('./constants.js');
     const { buildCustomThemesCss, getResolvedThemeVars, isValidThemeId, } = __require('./customThemes.js');
     const { getDB, getHostDocument, getHostWindow, getJQ } = __require('./host.js');
     const { buildSpecializationsCustomCss } = __require('./specialize.js');
@@ -8444,6 +8541,12 @@
             `${prefix}[class*="acu-pet-bubble"]${NOT_INNER_CHILD}`,
             `${prefix}[class*="acu-desk-pet-bubble"]${NOT_INNER_CHILD}`,
             `${prefix}[class*="desk-pet-bubble"]${NOT_INNER_CHILD}`,
+            `${prefix}[class*="desk-pet"] [class*="bubble"]${NOT_INNER_CHILD}`,
+            `${prefix}[class*="speech-bubble"]${NOT_INNER_CHILD}`,
+            `${prefix}[class*="pet-speech"]${NOT_INNER_CHILD}`,
+            `${prefix}[class*="acu-notification"]${NOT_INNER_CHILD}`,
+            `${prefix}[class*="acu-status-bubble"]${NOT_INNER_CHILD}`,
+            `${prefix}[class*="acu-toast-bubble"]${NOT_INNER_CHILD}`,
             `${prefix}[class*="acu-notify"]${NOT_INNER_CHILD}`,
             `${prefix}[class*="acu-bubble"]${NOT_INNER_CHILD}`,
             `${prefix}[class*="notice-bubble"]${NOT_INNER_CHILD}`,
@@ -8650,6 +8753,56 @@
         }
     }
 
+    function readCachedBubbleSelectors() {
+        try {
+            const hw = getHostWindow();
+            const ls = (hw && hw.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+            if (!ls || typeof ls.getItem !== 'function') return { outer: [], dot: [], pseudo: [] };
+            const raw = ls.getItem(STORAGE_KEYS.DB_BUBBLE_SELECTORS);
+            if (!raw) return { outer: [], dot: [], pseudo: [] };
+            const parsed = JSON.parse(raw);
+            const cleanArr = arr => (Array.isArray(arr) ? arr.filter(s => typeof s === 'string' && s.trim() && s.length <= 180 && !/[{}<>]/.test(s)) : []);
+            return {
+                outer: cleanArr(parsed?.outer),
+                dot: cleanArr(parsed?.dot),
+                pseudo: cleanArr(parsed?.pseudo),
+            };
+        } catch {
+            return { outer: [], dot: [], pseudo: [] };
+        }
+    }
+
+    function saveCachedBubbleSelectors(outer, dot, pseudo) {
+        try {
+            const hw = getHostWindow();
+            const ls = (hw && hw.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+            if (!ls || typeof ls.setItem !== 'function') return;
+            const payload = JSON.stringify({
+                outer: outer.slice(0, 32),
+                dot: dot.slice(0, 32),
+                pseudo: pseudo.slice(0, 32),
+            });
+            if (ls.getItem(STORAGE_KEYS.DB_BUBBLE_SELECTORS) !== payload) {
+                ls.setItem(STORAGE_KEYS.DB_BUBBLE_SELECTORS, payload);
+            }
+        } catch {
+            // ignore quota or readonly storage
+        }
+    }
+
+    function mergeUniqueStrings(a, b) {
+        const out = [];
+        const seen = new Set();
+        for (const item of [...(a || []), ...(b || [])]) {
+            const s = String(item || '').trim();
+            if (s && !seen.has(s)) {
+                seen.add(s);
+                out.push(s);
+            }
+        }
+        return out;
+    }
+
     function injectDatabaseStyles(config, { forceBubbleSync = true } = {}) {
         const doc = getHostDocument();
         if (!doc || !doc.head) return;
@@ -8658,9 +8811,17 @@
         syncDatabaseNoticeBubble(config, { force: forceBubbleSync });
 
         const existing = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
-        const extraBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc);
-        const extraDotSelectors = discoverNoticeBubbleDotSelectors(doc);
-        const extraPseudoSelectors = discoverNoticeBubbleTopHighlightPseudos(doc);
+        const liveBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc);
+        const liveDotSelectors = discoverNoticeBubbleDotSelectors(doc);
+        const livePseudoSelectors = discoverNoticeBubbleTopHighlightPseudos(doc);
+        // 合并历史缓存的数据库真实气泡选择器：刷新第 0 帧即可在数据库懒注入样式前提前精准命中，消除「先闪一下白边再消失」
+        const cached = readCachedBubbleSelectors();
+        const extraBubbleSelectors = mergeUniqueStrings(cached.outer, liveBubbleSelectors);
+        const extraDotSelectors = mergeUniqueStrings(cached.dot, liveDotSelectors);
+        const extraPseudoSelectors = mergeUniqueStrings(cached.pseudo, livePseudoSelectors);
+        if (liveBubbleSelectors.length > 0 || liveDotSelectors.length > 0 || livePseudoSelectors.length > 0) {
+            saveCachedBubbleSelectors(extraBubbleSelectors, extraDotSelectors, extraPseudoSelectors);
+        }
         const css = buildDatabaseThemeCss(config, extraBubbleSelectors, extraDotSelectors, extraPseudoSelectors);
         const v2Root = doc.getElementById('acu-app-v2');
         const effectiveId = resolveEffectiveDbThemeId(config);
@@ -10077,11 +10238,41 @@
                 display: inline-block;
                 animation: acuPulseHighlight 2s infinite;
             }
-            .acu-highlight-changed .acu-badge,
-            .acu-highlight-changed .acu-relation-badge {
-                border-color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+            /* 卡片内容值与标题高亮：绝不把整行容器或左侧 float 标签涂成大块矩形，而是紧贴文本/气泡胶囊本身高亮 */
+            .acu-wrapper${R} .acu-card-body .acu-card-value.acu-highlight-changed,
+            .acu-preview-overlay${R} .acu-card-body .acu-card-value.acu-highlight-changed {
+                background-color: transparent !important;
+                padding: 0 !important;
+                border-radius: 0 !important;
+                animation: none !important;
                 color: var(--acu-highlight, var(--acu-hl-diff)) !important;
-                background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+            }
+            .acu-wrapper${R} .acu-editable-title.acu-highlight-changed,
+            .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed {
+                background-color: transparent !important;
+                padding: 0 !important;
+                animation: none !important;
+                color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+            }
+            .acu-wrapper${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner,
+            .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner {
+                display: inline-block !important;
+                padding: 1px 8px !important;
+                border-radius: 5px !important;
+                color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+                background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+                animation: acuPulseHighlight 2s infinite;
+            }
+            ${R} .acu-hl-inline {
+                display: inline !important;
+                color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+                background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+                border-radius: 4px !important;
+                padding: 1px 5px !important;
+                font-weight: 700 !important;
+                box-decoration-break: clone;
+                -webkit-box-decoration-break: clone;
+                animation: acuPulseHighlight 2s infinite;
             }
 
             /* ========== 骰子前端显示兼容样式（徽章 / 短标签 / 关联角色 / 人际关系 / 属性网格） ========== */
@@ -10200,6 +10391,17 @@
                 border-color: var(--acu-accent) !important;
                 background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-badge-bg)) !important;
                 color: var(--acu-text-main) !important;
+            }
+            /* 放在 .acu-badge-neutral / .acu-relation-badge 之后以更高优先级胜出，确保高亮胶囊自身发光而非背后出现大长方形底色 */
+            ${R} .acu-highlight-changed .acu-badge,
+            ${R} .acu-highlight-changed .acu-badge-neutral,
+            ${R} .acu-highlight-changed .acu-badge-green,
+            ${R} .acu-highlight-changed .acu-relation-badge {
+                border-color: color-mix(in srgb, var(--acu-highlight, var(--acu-hl-diff)) 68%, transparent) !important;
+                color: var(--acu-highlight, var(--acu-hl-diff)) !important;
+                background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
+                font-weight: 700 !important;
+                animation: acuPulseHighlight 2s infinite;
             }
             ${R} .acu-multi-attr-container {
                 display: grid !important;
@@ -14866,6 +15068,365 @@
 
     Object.assign(exports, { STYLE_IDS, getNavigationFontMetrics, computeSmartMobileGridCols, buildCssVarsObject, cssVarsToInlineStyle, resolveEffectiveDbThemeId, softenBubbleAccentColor, buildNoticeBubbleAppearance, syncDatabaseNoticeBubble, discoverNoticeBubbleWhiteBevelSelectors, discoverNoticeBubbleTopHighlightPseudos, discoverNoticeBubbleDotSelectors, buildDatabaseThemeCss, applyDatabaseToastMute, injectDatabaseStyles, applyConfigStyles, buildMainStylesText, installMainStyles, uninstallAllStyles });
   },
+  './autoUpdate.js': function (exports, __require) {
+    /**
+     * 自动更新与远程版本检测模块（GitHub + 多 CDN 镜像容灾）：
+     * - 兼容「在线自动更新版」引导脚本（实时热更新 + 缓存清理）与「离线完整版」手动版本检测
+     * - 并发查询多镜像 dist/version.json 并优选最高版本号，兼顾国内直连速度与发布秒级可见性
+     */
+
+    const { AUTO_UPDATE_BRANCH, AUTO_UPDATE_MIRRORS, AUTO_UPDATE_REPO, EVENT_NS, ROOT_CLASS, SCRIPT_VERSION, UPDATER_GLOBAL_KEY, } = __require('./constants.js');
+    const { getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
+    const { getConfig } = __require('./storage.js');
+    const { buildCssVarsObject, cssVarsToInlineStyle } = __require('./styles.js');
+    const { escapeAttr, escapeHtml } = __require('./utils.js');
+
+    function compareVersionStrings(a, b) {
+        const parse = val => String(val || '')
+            .trim()
+            .replace(/^v/i, '')
+            .split(/[^0-9]+/)
+            .filter(Boolean)
+            .map(n => Number.parseInt(n, 10) || 0);
+        const pa = parse(a);
+        const pb = parse(b);
+        const len = Math.max(pa.length, pb.length);
+        for (let i = 0; i < len; i++) {
+            const na = pa[i] || 0;
+            const nb = pb[i] || 0;
+            if (na > nb) return 1;
+            if (na < nb) return -1;
+        }
+        return 0;
+    }
+
+    function buildMirrorUrl(mirror, ref, relPath, cacheBust = '') {
+        const safeRef = encodeURIComponent(String(ref || AUTO_UPDATE_BRANCH));
+        const base = String(mirror?.baseTemplate || '').replace('{ref}', safeRef);
+        const cleanPath = String(relPath || '').replace(/^\/+/, '');
+        const sep = cleanPath.includes('?') ? '&' : '?';
+        return cacheBust ? `${base}${cleanPath}${sep}_t=${encodeURIComponent(cacheBust)}` : `${base}${cleanPath}`;
+    }
+
+    function getLoaderRuntimeBridge() {
+        const hostWin = getHostWindow();
+        if (hostWin && hostWin[UPDATER_GLOBAL_KEY] && typeof hostWin[UPDATER_GLOBAL_KEY] === 'object') {
+            return hostWin[UPDATER_GLOBAL_KEY];
+        }
+        if (typeof window !== 'undefined' && window[UPDATER_GLOBAL_KEY] && typeof window[UPDATER_GLOBAL_KEY] === 'object') {
+            return window[UPDATER_GLOBAL_KEY];
+        }
+        return null;
+    }
+
+    function getAutoUpdateRuntimeInfo() {
+        const bridge = getLoaderRuntimeBridge();
+        return {
+            currentVersion: SCRIPT_VERSION,
+            isAutoLoader: Boolean(bridge && bridge.mode === 'auto-loader'),
+            repo: (bridge && bridge.repo) || AUTO_UPDATE_REPO,
+            branch: (bridge && bridge.branch) || AUTO_UPDATE_BRANCH,
+            source: (bridge && bridge.source) || 'offline-bundle',
+            cachedVersion: (bridge && bridge.cachedVersion) || null,
+            loaderVersion: (bridge && bridge.loaderVersion) || null,
+            lastCheckedAt: (bridge && bridge.lastCheckedAt) || null,
+        };
+    }
+
+    function getLoaderDownloadUrl() {
+        return `https://cdn.jsdelivr.net/gh/${AUTO_UPDATE_REPO}@${AUTO_UPDATE_BRANCH}/dist/${encodeURIComponent('可视化前端-自动更新版.json')}`;
+    }
+
+    function getRepoReleasesUrl() {
+        return `https://github.com/${AUTO_UPDATE_REPO}`;
+    }
+
+    async function fetchJsonWithTimeout(url, timeoutMs, fetchImpl) {
+        const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : getHostWindow()?.fetch);
+        if (typeof doFetch !== 'function') {
+            throw new Error('当前环境不支持 fetch');
+        }
+        const AbortCtor = typeof AbortController === 'function' ? AbortController : getHostWindow()?.AbortController;
+        const ctrl = AbortCtor ? new AbortCtor() : null;
+        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch { /* ignore */ } }, timeoutMs) : null;
+        try {
+            const res = await doFetch(url, {
+                cache: 'no-store',
+                signal: ctrl ? ctrl.signal : undefined,
+            });
+            if (!res || !res.ok) {
+                throw new Error(`HTTP ${res ? res.status : 'unknown'}`);
+            }
+            return await res.json();
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
+    /**
+     * 并发探测所有镜像的 dist/version.json，优选版本号最高且格式合法的清单
+     */
+    async function fetchRemoteVersionManifest({ timeoutMs = 5500, fetchImpl = null, mirrors = AUTO_UPDATE_MIRRORS } = {}) {
+        const bust = String(Date.now());
+        const tasks = (mirrors || AUTO_UPDATE_MIRRORS).map(async mirror => {
+            const url = buildMirrorUrl(mirror, AUTO_UPDATE_BRANCH, 'dist/version.json', bust);
+            const data = await fetchJsonWithTimeout(url, timeoutMs, fetchImpl);
+            if (!data || typeof data !== 'object' || typeof data.version !== 'string' || !data.version.trim()) {
+                throw new Error('清单缺少有效 version 字段');
+            }
+            return {
+                version: data.version.trim(),
+                tag: typeof data.tag === 'string' && data.tag.trim() ? data.tag.trim() : `v${data.version.trim()}`,
+                bundleFile: typeof data.bundleFile === 'string' && data.bundleFile.trim() ? data.bundleFile.trim() : 'dist/acu-visualizer.js',
+                sha256: typeof data.sha256 === 'string' ? data.sha256.trim() : '',
+                size: Number(data.size) || 0,
+                changelog: typeof data.changelog === 'string' ? data.changelog.trim() : '',
+                source: mirror.name || 'CDN',
+                url,
+            };
+        });
+
+        const settled = await Promise.allSettled(tasks);
+        const okList = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
+        if (okList.length === 0) {
+            const firstErr = settled.find(r => r.status === 'rejected')?.reason;
+            throw new Error(firstErr?.message || '所有镜像源均请求失败，请检查网络或代理设置');
+        }
+
+        okList.sort((a, b) => compareVersionStrings(b.version, a.version));
+        return okList[0];
+    }
+
+    /**
+     * 清理浏览器 Cache API 与自动更新引导器 IndexedDB 中的脚本缓存（绝不触碰用户配置、主题与收藏数据）
+     */
+    async function clearAutoUpdateCaches() {
+        let removedCacheEntries = 0;
+        const wins = [];
+        if (typeof window !== 'undefined') wins.push(window);
+        const hw = getHostWindow();
+        if (hw && !wins.includes(hw)) wins.push(hw);
+
+        const urlPatterns = [
+            AUTO_UPDATE_REPO.toLowerCase(),
+            'acu-visualizer.js',
+            'dist/version.json',
+        ];
+
+        for (const w of wins) {
+            try {
+                if (!w || !w.caches || typeof w.caches.keys !== 'function') continue;
+                const cacheNames = await w.caches.keys();
+                for (const name of cacheNames) {
+                    const cache = await w.caches.open(name);
+                    const requests = await cache.keys();
+                    for (const req of requests) {
+                        const lowerUrl = String(req?.url || '').toLowerCase();
+                        if (urlPatterns.some(pat => lowerUrl.includes(pat))) {
+                            const ok = await cache.delete(req);
+                            if (ok) removedCacheEntries++;
+                        }
+                    }
+                }
+            } catch {
+                // ignore Cache API restrictions
+            }
+        }
+
+        const bridge = getLoaderRuntimeBridge();
+        if (bridge && typeof bridge.clearLoaderCache === 'function') {
+            try {
+                await bridge.clearLoaderCache();
+            } catch {
+                // ignore
+            }
+        }
+        return removedCacheEntries;
+    }
+
+    async function triggerImmediateScriptUpdate({ reload = false } = {}) {
+        await clearAutoUpdateCaches();
+        const bridge = getLoaderRuntimeBridge();
+        if (!reload && bridge && typeof bridge.forceUpdate === 'function') {
+            const res = await bridge.forceUpdate();
+            return { ok: true, mode: 'hot-swap', version: res?.version || SCRIPT_VERSION, source: res?.source || '' };
+        }
+        const hw = getHostWindow();
+        if (hw && hw.location && typeof hw.location.reload === 'function') {
+            hw.location.reload();
+            return { ok: true, mode: 'reload' };
+        }
+        if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
+            return { ok: true, mode: 'reload' };
+        }
+        return { ok: false, mode: 'unsupported' };
+    }
+
+    function showAutoUpdateModal() {
+        const $ = getJQ();
+        const doc = getHostDocument();
+        if (!$) return;
+        $('.acu-auto-update-overlay').remove();
+
+        const config = getConfig();
+        const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
+        const styleAttr = escapeAttr(cssVarsToInlineStyle(buildCssVarsObject(config)));
+        const info = getAutoUpdateRuntimeInfo();
+        const loaderUrl = getLoaderDownloadUrl();
+        const repoUrl = getRepoReleasesUrl();
+
+        const modeBadge = info.isAutoLoader
+            ? '<span class="acu-panel-pill" style="background:color-mix(in srgb, var(--acu-accent) 18%, transparent);color:var(--acu-accent);border:1px solid color-mix(in srgb, var(--acu-accent) 45%, transparent);">在线自动更新模式</span>'
+            : '<span class="acu-panel-pill">离线完整包模式</span>';
+
+        const $overlay = $(`
+            <div class="acu-edit-overlay acu-sub-overlay acu-auto-update-overlay ${ROOT_CLASS} ${themeCls}" style="${styleAttr}">
+                <div class="acu-edit-dialog ${themeCls}" role="dialog" aria-modal="true" style="width:min(94vw, 460px);">
+                    <div class="acu-settings-header">
+                        <div class="acu-settings-title">
+                            <span class="acu-settings-title-icon"><i class="fa-solid fa-cloud-arrow-down"></i></span>
+                            <span>脚本自动更新</span>
+                        </div>
+                        <div class="acu-settings-header-right">
+                            <button type="button" class="acu-close-btn" id="acu-upd-close" title="关闭"><i class="fa-solid fa-times"></i></button>
+                        </div>
+                    </div>
+                    <div class="acu-edit-body" style="display:flex;flex-direction:column;gap:12px;padding:14px 16px;">
+                        <div class="acu-set-card" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                                <span style="font-weight:700;color:var(--acu-text-main);">当前版本：V${escapeHtml(info.currentVersion)}</span>
+                                ${modeBadge}
+                            </div>
+                            <div style="font-size:12px;color:var(--acu-text-sub);word-break:break-all;">
+                                更新源：GitHub (${escapeHtml(info.repo)}) · 多 CDN 镜像容灾${info.isAutoLoader && info.source ? ` · 当前线路：${escapeHtml(info.source)}` : ''}
+                            </div>
+                        </div>
+
+                        <div id="acu-upd-status-box" class="acu-set-card" style="padding:12px;font-size:12.5px;line-height:1.55;color:var(--acu-text-main);">
+                            <i class="fa-solid fa-spinner fa-spin" style="color:var(--acu-accent);margin-right:6px;"></i>正在并发检测多镜像最新版本...
+                        </div>
+
+                        <div class="acu-set-card" style="padding:10px 12px;display:flex;gap:10px;align-items:flex-start;">
+                            <i class="fa-solid fa-shield-halved" style="color:var(--acu-accent);font-size:15px;margin-top:2px;flex:0 0 auto;"></i>
+                            <div style="display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.45;">
+                                <strong style="color:var(--acu-text-main);">数据安全保证</strong>
+                                <span style="color:var(--acu-text-sub);">您的外观主题、表格特化、仪表盘卡槽、排序、收藏夹与书签均保存在酒馆服务端与本机存储中，更新绝不丢失。</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="acu-dialog-btns" style="flex-wrap:wrap;gap:8px;">
+                        <button type="button" class="acu-dialog-btn" id="acu-upd-recheck"><i class="fa-solid fa-magnifying-glass"></i> 重新检查</button>
+                        ${info.isAutoLoader ? `
+                            <button type="button" class="acu-dialog-btn" id="acu-upd-force-reload" title="清空脚本缓存并刷新酒馆页面"><i class="fa-solid fa-arrows-rotate"></i> 清缓存刷新</button>
+                            <button type="button" class="acu-dialog-btn acu-btn-confirm" id="acu-upd-apply-now"><i class="fa-solid fa-bolt"></i> 立即更新</button>
+                        ` : `
+                            <a class="acu-dialog-btn acu-btn-confirm" id="acu-upd-download-loader" href="${escapeAttr(loaderUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;"><i class="fa-solid fa-download"></i> 获取自动更新引导包</a>
+                        `}
+                    </div>
+                </div>
+            </div>
+        `.trim());
+
+        $('body').append($overlay);
+
+        const escNs = `${EVENT_NS}_upd_esc_${Date.now()}`;
+        const close = () => {
+            if (doc) $(doc).off(`keydown${escNs}`);
+            $overlay.remove();
+        };
+        if (doc) {
+            $(doc).on(`keydown${escNs}`, e => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    close();
+                }
+            });
+        }
+
+        const $statusBox = $overlay.find('#acu-upd-status-box');
+        const runCheck = async () => {
+            $statusBox.html('<i class="fa-solid fa-spinner fa-spin" style="color:var(--acu-accent);margin-right:6px;"></i>正在并发检测多镜像最新版本...');
+            try {
+                const manifest = await fetchRemoteVersionManifest();
+                const cmp = compareVersionStrings(manifest.version, info.currentVersion);
+                const changeLine = manifest.changelog
+                    ? `<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--acu-border);color:var(--acu-text-sub);font-size:12px;">更新说明：${escapeHtml(manifest.changelog)}</div>`
+                    : '';
+                if (cmp > 0) {
+                    $statusBox.html(`
+                        <div style="display:flex;align-items:center;gap:6px;font-weight:700;color:var(--acu-accent);">
+                            <i class="fa-solid fa-circle-arrow-up"></i>
+                            <span>发现新版本：V${escapeHtml(manifest.version)}（线路：${escapeHtml(manifest.source)}）</span>
+                        </div>
+                        ${changeLine}
+                        ${info.isAutoLoader
+                            ? '<div style="margin-top:6px;font-size:12px;color:var(--acu-text-sub);">点击下方「立即更新」即可秒级拉取最新脚本并热切换。</div>'
+                            : `<div style="margin-top:6px;font-size:12px;color:var(--acu-text-sub);">导入一次「自动更新引导包」覆盖当前脚本，以后即可永久自动跟随最新版（保留同 ID 与全部设置）。<a href="${escapeAttr(repoUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--acu-accent);margin-left:4px;">查看 GitHub 仓库</a></div>`
+                        }
+                    `);
+                } else {
+                    $statusBox.html(`
+                        <div style="display:flex;align-items:center;gap:6px;font-weight:700;color:var(--acu-text-main);">
+                            <i class="fa-solid fa-circle-check" style="color:var(--acu-accent);"></i>
+                            <span>当前已是最新版本（V${escapeHtml(info.currentVersion)} · 线路：${escapeHtml(manifest.source)}）</span>
+                        </div>
+                        ${changeLine}
+                        ${!info.isAutoLoader
+                            ? '<div style="margin-top:6px;font-size:12px;color:var(--acu-text-sub);">提示：如需后续像骰子前端一样免手动导入自动更新，可点击下方按钮获取「自动更新引导包」替换导入一次即可。</div>'
+                            : ''
+                        }
+                    `);
+                }
+            } catch (err) {
+                $statusBox.html(`
+                    <div style="color:var(--acu-error-text, #ff6b6b);font-weight:600;">
+                        <i class="fa-solid fa-triangle-exclamation" style="margin-right:6px;"></i>检测更新失败：${escapeHtml(err?.message || '网络不可达')}
+                    </div>
+                    <div style="margin-top:4px;font-size:12px;color:var(--acu-text-sub);">请稍后点击「重新检查」，或确认网络可访问 jsDelivr / GitHub。</div>
+                `);
+            }
+        };
+
+        $overlay.find('#acu-upd-close').on('click', close);
+        $overlay.on('click', e => {
+            if ($(e.target).hasClass('acu-auto-update-overlay')) close();
+        });
+        $overlay.find('#acu-upd-recheck').on('click', () => {
+            void runCheck();
+        });
+
+        $overlay.find('#acu-upd-apply-now').on('click', async function () {
+            const $btn = $(this);
+            $btn.prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin"></i> 更新中...');
+            try {
+                const res = await triggerImmediateScriptUpdate({ reload: false });
+                if (res.ok && res.mode === 'hot-swap') {
+                    close();
+                    showToast('success', `已热更新至 V${res.version}${res.source ? ` (${res.source})` : ''}`);
+                }
+            } catch (err) {
+                showToast('error', `更新失败：${err?.message || '请尝试清缓存刷新'}`);
+                $btn.prop('disabled', false).html('<i class="fa-solid fa-bolt"></i> 立即更新');
+            }
+        });
+
+        $overlay.find('#acu-upd-force-reload').on('click', async function () {
+            const $btn = $(this);
+            $btn.prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin"></i> 清理并刷新...');
+            try {
+                await triggerImmediateScriptUpdate({ reload: true });
+            } catch (err) {
+                showToast('error', `清理缓存失败：${err?.message || '未知错误'}`);
+                $btn.prop('disabled', false).html('<i class="fa-solid fa-arrows-rotate"></i> 清缓存刷新');
+            }
+        });
+
+        void runCheck();
+    }
+
+    Object.assign(exports, { compareVersionStrings, buildMirrorUrl, getLoaderRuntimeBridge, getAutoUpdateRuntimeInfo, getLoaderDownloadUrl, getRepoReleasesUrl, fetchRemoteVersionManifest, clearAutoUpdateCaches, triggerImmediateScriptUpdate, showAutoUpdateModal });
+  },
   './changesPanel.js': function (exports, __require) {
     /**
      * 更新审核面板（1:1 对齐骰子前端「完整审核」UI/UX + 2.2+ 锁安全增量 CRUD）：
@@ -16492,7 +17053,7 @@
      */
 
     const { ROOT_CLASS, TAB_DASHBOARD } = __require('./constants.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { getJQ } = __require('./host.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { isTableOptionSpecialized } = __require('./specialize.js');
@@ -16751,6 +17312,7 @@
             : visibleCols;
         const isRowNew = Boolean(config?.highlightNew && diffMap?.has(`${table.key}::row::${targetRow.rowId}`));
         const selfContext = { tableName: table.name, dataRowIdx: targetRow.dataRowIdx };
+        const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
 
         const rawCells = [];
         for (const cIdx of explicitCols) {
@@ -16765,6 +17327,7 @@
                 selfContext,
                 allowHideLabel: false,
                 hideInvalid: true,
+                shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
             });
             if (!rendered.shouldRender) continue;
             if (searchTerm && !rendered.headerName.toLowerCase().includes(searchTerm) && !val.toLowerCase().includes(searchTerm)) {
@@ -17193,7 +17756,7 @@
      */
 
     const { isCellLocked, isRowLocked } = __require('./data.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { isRowBookmarked } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { extractOptionEntries } = __require('./optionsPanel.js');
@@ -17523,6 +18086,7 @@
             html += '<div class="acu-card-grid">';
 
             const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
+            const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
 
             if (slicedRows.length === 0) {
                 html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
@@ -17558,6 +18122,7 @@
                         selfContext,
                         allowHideLabel: true,
                         hideInvalid: true,
+                        shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                     });
                     if (!rendered.shouldRender) continue;
                     const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
@@ -17599,10 +18164,17 @@
 
                     const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
                     const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
+                    const hasRichChild = rendered.isRichBlock
+                        || rendered.contentHtml.includes('acu-badge')
+                        || rendered.contentHtml.includes('acu-tag-container')
+                        || rendered.contentHtml.includes('acu-num-compound');
+                    const displayValueHtml = (isCellChanged && !hasRichChild)
+                        ? `<span class="acu-hl-inline">${rendered.contentHtml}</span>`
+                        : rendered.contentHtml;
                     bodyRowsHtml += `
                         <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${attrs}>
                             <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
-                            <div class="acu-card-value ${highlightCls}">${rendered.contentHtml}</div>
+                            <div class="acu-card-value ${highlightCls}">${displayValueHtml}</div>
                         </div>
                     `;
                 }
@@ -17619,7 +18191,7 @@
                                   data-row="${realIndex}"
                                   data-rowid="${escapeAttr(row.rowId)}"
                                   data-col="${titleColIndex}"
-                                  title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(displayTitle)}</span>
+                                  title="点击操作：${escapeAttr(rawTitle)}"><span class="acu-title-inner">${escapeHtml(displayTitle)}</span></span>
                             <button type="button" class="acu-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}"
                                     data-sheet-key="${escapeAttr(table.key)}"
                                     data-tname="${attrTableName}"
@@ -17904,12 +18476,13 @@
      */
 
     const { ACTION_BUTTON_DEFS, DEFAULT_ACTION_ORDER, EVENT_NS, FONTS, HIGHLIGHT_COLORS, ROOT_CLASS, SCRIPT_VERSION, TAB_CHANGES, TAB_DASHBOARD, TAB_FAVORITES, TAB_VARIABLES, } = __require('./constants.js');
+    const { showAutoUpdateModal } = __require('./autoUpdate.js');
     const { showConfigBackupModal } = __require('./configBackup.js');
     const { getAllThemeOptions, showCustomThemeStudioModal, } = __require('./customThemes.js');
     const { DASHBOARD_ALL_SLOT_IDS, resolveEffectiveDashSlots, } = __require('./dashboard.js');
     const { crudService, isCellLocked, isRowDeleteBlockedByLock, isRowLocked, } = __require('./data.js');
     const { showDebugConsoleModal } = __require('./debugTools.js');
-    const { buildCharacterRefIndex, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { getAllFavoriteTags, isRowFavorited, toggleFavoriteRow } = __require('./favorites.js');
     const { getDB, getHostDocument, getHostWindow, getJQ, showToast } = __require('./host.js');
     const { buildIconPackExportData, collectIconPresetCandidates, deleteIconPreset, getIconPresetEntry, importIconPackData, resolveIconAssetUrl, safeFileReadAsDataUrl, safeFileReadAsText, saveLocalIconPreset, saveUrlIconPreset, validateLocalIconFile, } = __require('./iconPresets.js');
@@ -17942,7 +18515,8 @@
             <div class="acu-setting-segmented" id="${escapeAttr(id)}" role="radiogroup" aria-label="${escapeAttr(label)}">
                 ${options.map(opt => {
                     const active = String(opt.value) === String(selectedValue);
-                    return `<button type="button" class="acu-setting-segmented-option ${active ? 'active' : ''}" data-value="${escapeAttr(opt.value)}" role="radio" aria-checked="${active ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`;
+                    const titleAttr = opt.title ? ` title="${escapeAttr(opt.title)}"` : '';
+                    return `<button type="button" class="acu-setting-segmented-option ${active ? 'active' : ''}" data-value="${escapeAttr(opt.value)}" role="radio" aria-checked="${active ? 'true' : 'false'}"${titleAttr}>${escapeHtml(opt.label)}</button>`;
                 }).join('')}
             </div>
         `;
@@ -17975,6 +18549,7 @@
             return trimmed !== 'auto_merged';
         });
 
+        const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
         const preparedRows = [];
         for (const cIdx of bodyCols) {
             const rawHeaderName = normalizeCellValue(headers[cIdx]) || `属性${cIdx}`;
@@ -17987,6 +18562,7 @@
                 selfContext,
                 allowHideLabel: true,
                 hideInvalid: true,
+                shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
             });
             if (!rendered.shouldRender) continue;
             const trimmed = rawCell.trim();
@@ -20339,6 +20915,14 @@
                                                     <div class="acu-setting-info"><span class="acu-setting-label">数值气泡徽章</span></div>
                                                     ${renderSegmented('cfg-dice-numeric-badge', '数值气泡徽章', enableDisableOpts, config.diceNumericBadge ? 'enabled' : 'disabled')}
                                                 </div>
+                                                <div class="acu-setting-row" id="row-dice-short-badge">
+                                                    <div class="acu-setting-info"><span class="acu-setting-label">短文本气泡徽章</span></div>
+                                                    ${renderSegmented('cfg-dice-short-badge', '短文本气泡徽章', [
+                                                        { value: 'unified', label: '统一', title: '同列均为简洁短语(≤12字)时整列统一气泡，含长文/句读时整列纯文本' },
+                                                        { value: 'short', label: '紧凑', title: '原版骰子规则：仅 ≤6 字极短词套气泡' },
+                                                        { value: 'off', label: '关闭', title: '普通短文本不套气泡，全部以纯文本显示' },
+                                                    ], config.diceShortTextBadge === 'short' || config.diceShortTextBadge === 'off' ? config.diceShortTextBadge : 'unified')}
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
@@ -20406,6 +20990,13 @@
                                             <span class="acu-set-tool-main">
                                                 <span class="acu-set-tool-icon"><i class="fa-solid fa-layer-group"></i></span>
                                                 <span class="acu-set-tool-name">配置方案与备份</span>
+                                            </span>
+                                            <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
+                                        </button>
+                                        <button type="button" id="cfg-open-auto-update" class="acu-set-tool-card">
+                                            <span class="acu-set-tool-main">
+                                                <span class="acu-set-tool-icon"><i class="fa-solid fa-cloud-arrow-down"></i></span>
+                                                <span class="acu-set-tool-name">检查与自动更新</span>
                                             </span>
                                             <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
                                         </button>
@@ -20727,6 +21318,9 @@
                     else if (onRender) onRender(true);
                 },
             });
+        });
+        $dialog.find('#cfg-open-auto-update').on('click', () => {
+            showAutoUpdateModal();
         });
         $dialog.find('#cfg-clear-local-cache').on('click', () => openConfirmModal('acu-clear-cache-modal'));
         $dialog.on('click', '[data-manager-close="true"]', e => {
@@ -21388,6 +21982,9 @@
         });
         bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
         bindSegmented('cfg-dice-numeric-badge', val => updateCfg({ diceNumericBadge: val === 'enabled' }, true));
+        bindSegmented('cfg-dice-short-badge', val => updateCfg({
+            diceShortTextBadge: (val === 'short' || val === 'off') ? val : 'unified',
+        }, true));
         bindSegmented('cfg-actions-bottom-right', val => {
             const enabled = val === 'enabled';
             $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);
@@ -24412,11 +25009,19 @@
             if (!doc || !doc.head || typeof MutationObserver === 'undefined') return;
             if (headObserver) headObserver.disconnect();
             const ownStyleIdSet = new Set(Object.values(STYLE_IDS));
-            const resyncDbTheme = rafThrottle(() => {
-                if (state.disposed) return;
-                injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
-            });
+            let syncingDbTheme = false;
+            const resyncDbThemeNow = () => {
+                if (state.disposed || syncingDbTheme) return;
+                syncingDbTheme = true;
+                try {
+                    // 在 MutationObserver 微任务内同步压底并补扫新插入的气泡样式，赶在浏览器首次绘制前完成，杜绝刷新瞬间闪白边
+                    injectDatabaseStyles(getConfig(), { forceBubbleSync: false });
+                } finally {
+                    syncingDbTheme = false;
+                }
+            };
             headObserver = new MutationObserver(mutations => {
+                if (syncingDbTheme) return;
                 let sawForeignStyle = false;
                 for (const m of mutations) {
                     for (const node of m.addedNodes || []) {
@@ -24429,7 +25034,7 @@
                     }
                     if (sawForeignStyle) break;
                 }
-                if (sawForeignStyle) resyncDbTheme();
+                if (sawForeignStyle) resyncDbThemeNow();
             });
             headObserver.observe(doc.head, { childList: true, subtree: false });
 
@@ -24437,6 +25042,7 @@
             if (doc.body) {
                 if (bodyStyleObserver) bodyStyleObserver.disconnect();
                 bodyStyleObserver = new MutationObserver(mutations => {
+                    if (syncingDbTheme) return;
                     let shouldResync = false;
                     for (const m of mutations) {
                         for (const node of m.addedNodes || []) {
@@ -24454,7 +25060,7 @@
                         }
                         if (shouldResync) break;
                     }
-                    if (shouldResync) resyncDbTheme();
+                    if (shouldResync) resyncDbThemeNow();
                 });
                 bodyStyleObserver.observe(doc.body, { childList: true, subtree: false });
             }

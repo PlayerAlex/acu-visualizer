@@ -149,15 +149,23 @@ import {
 } from '../src/specialize.js';
 import {
     buildCharacterRefIndex,
+    computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     formatDisplayHeader,
     getDiceBadgeStyle,
+    getDiceShortTextBadgeMode,
+    isConciseShortBadgeCandidate,
     parseAttributeString,
     parseCharacterName,
     parseNumericCompoundValue,
     parseRelationshipString,
     renderDiceCellContent,
 } from '../src/diceCompat.js';
+import {
+    buildMirrorUrl,
+    compareVersionStrings,
+    fetchRemoteVersionManifest,
+} from '../src/autoUpdate.js';
 import { renderTablePanelHtml } from '../src/tableView.js';
 import {
     clearAllDashboardSlots,
@@ -3959,4 +3967,272 @@ test('V14.94: 手机端悬浮球防顶出屏幕与消失（本机坐标隔离+vi
         invalidateAllCaches({ keepSnapshots: false });
         resetKvStoreForTests();
     }
+});
+
+test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、紧贴气泡/正文高亮与同列统一短文本气泡', async () => {
+    // 1. 版本比较与多镜像并发择优（镜像1故障、镜像2陈旧、镜像3最新）
+    assert.equal(compareVersionStrings('14.95', '14.94'), 1);
+    assert.equal(compareVersionStrings('v14.95', '14.95'), 0);
+    assert.equal(compareVersionStrings('14.94', '14.95'), -1);
+    assert.equal(compareVersionStrings('14.100', '14.95'), 1);
+
+    const sampleMirror = { name: 'jsDelivr', baseTemplate: 'https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@{ref}/' };
+    assert.equal(
+        buildMirrorUrl(sampleMirror, 'v14.95', 'dist/acu-visualizer.js'),
+        'https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@v14.95/dist/acu-visualizer.js'
+    );
+
+    const mockFetch = async url => {
+        if (url.includes('cdn.jsdelivr.net')) {
+            throw new Error('network timeout');
+        }
+        if (url.includes('fastly.jsdelivr.net')) {
+            return {
+                ok: true,
+                status: 200,
+                async json() {
+                    return { version: '14.94', tag: 'v14.94', sha256: 'old', changelog: 'old' };
+                },
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            async json() {
+                return { version: '14.96', tag: 'v14.96', sha256: 'newsha', changelog: 'fresh' };
+            },
+        };
+    };
+    const manifestHit = await fetchRemoteVersionManifest({ fetchImpl: mockFetch, timeoutMs: 2000 });
+    assert.equal(manifestHit.version, '14.96', '并发探测多镜像应优先返回最高版本清单');
+    assert.equal(manifestHit.tag, 'v14.96');
+
+    // 2. 端到端沙箱执行自动更新引导脚本：脚本 ID 一致、镜像1降级镜像2、按不可变 Tag 拉包并挂载运行时桥接
+    const built = buildBundle();
+    assert.equal(built.loaderJsonObj.id, built.scriptJsonObj.id, '自动更新引导包与离线包必须共享相同脚本 id');
+    assert.equal(built.versionManifestObj.version, SCRIPT_VERSION);
+    assert.equal(built.versionManifestObj.tag, `v${SCRIPT_VERSION}`);
+    assert.equal(built.versionManifestObj.sha256, built.bundleSha256);
+
+    let executedBundleRuns = 0;
+    const fetchedUrls = [];
+    const loaderSandbox = {
+        console,
+        setTimeout,
+        clearTimeout,
+        AbortController,
+        URL,
+        __mockExecuted() {
+            executedBundleRuns++;
+        },
+        fetch: async url => {
+            fetchedUrls.push(String(url));
+            if (String(url).includes('cdn.jsdelivr.net')) {
+                return { ok: false, status: 503, async text() { return 'err'; }, async json() { return {}; } };
+            }
+            if (String(url).includes('dist/version.json')) {
+                const payload = JSON.stringify({ ...built.versionManifestObj, sha256: '' });
+                return {
+                    ok: true,
+                    status: 200,
+                    async text() { return payload; },
+                    async json() { return JSON.parse(payload); },
+                };
+            }
+            if (String(url).includes(`@v${SCRIPT_VERSION}/dist/acu-visualizer.js`)) {
+                const fakeBundle = `/* __ACU_VISUALIZER_FRONTEND_INSTANCE__ ${'a'.repeat(21000)} */\nwindow.__mockExecuted();`;
+                return {
+                    ok: true,
+                    status: 200,
+                    async text() { return fakeBundle; },
+                };
+            }
+            return { ok: false, status: 404, async text() { return ''; }, async json() { return {}; } };
+        },
+    };
+    loaderSandbox.window = loaderSandbox;
+    loaderSandbox.globalThis = loaderSandbox;
+    loaderSandbox.document = {};
+    loaderSandbox.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+
+    vm.runInNewContext(built.loaderJsonObj.content, loaderSandbox, { filename: 'acu-loader.test.js' });
+    // 等待异步引导拉取完成
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(executedBundleRuns, 1, '自动更新引导脚本应在镜像1失败后自动切换备用镜像并执行最新主体');
+    assert.ok(
+        fetchedUrls.some(u => u.includes(`@v${SCRIPT_VERSION}/dist/acu-visualizer.js`)),
+        '下载主体应优先使用不可变版本 Tag URL 以避开 @main 缓存延迟'
+    );
+    assert.ok(loaderSandbox.__ACU_VISUALIZER_UPDATER__, '引导脚本必须注册全局 __ACU_VISUALIZER_UPDATER__ 运行时桥接');
+    assert.equal(loaderSandbox.__ACU_VISUALIZER_UPDATER__.mode, 'auto-loader');
+
+    // 3. 刷新首帧零白边：预设本机持久化选择器缓存后，即使此时 document.head 尚未插入任何数据库 <style>，首帧注入也应精准命中真实气泡选择器
+    const prevWin = globalThis.window;
+    const lsStore = new Map();
+    lsStore.set(STORAGE_KEYS.DB_BUBBLE_SELECTORS, JSON.stringify({
+        outer: ['.acu-toast-card'],
+        dot: ['.acu-toast-card__dot'],
+        pseudo: ['.acu-toast-card::before'],
+    }));
+    const injectedStyles = new Map();
+    const mockDoc = {
+        head: {
+            querySelectorAll() { return []; },
+            appendChild(el) { if (el?.id) injectedStyles.set(el.id, el); },
+            lastElementChild: null,
+        },
+        body: { getAttribute() { return ''; } },
+        getElementById(id) {
+            return injectedStyles.get(id) || null;
+        },
+        createElement() {
+            const el = {
+                id: '',
+                textContent: '',
+                remove() { if (el.id) injectedStyles.delete(el.id); },
+            };
+            return el;
+        },
+        querySelectorAll() { return []; },
+    };
+    const mockWin = {
+        document: mockDoc,
+        localStorage: {
+            getItem: k => (lsStore.has(k) ? lsStore.get(k) : null),
+            setItem: (k, v) => lsStore.set(k, String(v)),
+            removeItem: k => lsStore.delete(k),
+        },
+        getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    };
+    globalThis.window = mockWin;
+    resetHostCacheForTests();
+    resetKvStoreForTests();
+    try {
+        injectDatabaseStyles({ ...DEFAULT_CONFIG, beautifyDb: true, theme: 'deep_space' });
+        const dbCss = injectedStyles.get(STYLE_IDS.DB_BEAUTIFY)?.textContent || '';
+        assert.ok(dbCss.includes('.acu-toast-card'), '刷新首帧必须预注入本机缓存的数据库气泡外框去白边选择器');
+        assert.ok(dbCss.includes('.acu-toast-card__dot'), '刷新首帧必须预注入本机缓存的数据库圆点去光晕选择器');
+        assert.ok(dbCss.includes('.acu-toast-card::before'), '刷新首帧必须预注入本机缓存的顶部高光伪元素隐藏选择器');
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        invalidateAllCaches({ keepSnapshots: false });
+        resetKvStoreForTests();
+    }
+
+    // 4. 卡片更新高亮重做：胶囊自身高优先级变色发光、纯文本用 .acu-hl-inline 紧贴不吞左侧标签、标题用 .acu-title-inner 居中紧贴
+    const mainCss = buildMainStylesText();
+    const neutralBadgeIdx = mainCss.indexOf('.acu-badge-neutral {');
+    const hlBadgeOverrideIdx = mainCss.indexOf('.acu-highlight-changed .acu-badge-neutral');
+    assert.ok(neutralBadgeIdx > 0 && hlBadgeOverrideIdx > neutralBadgeIdx, '高亮胶囊规则必须排在 .acu-badge-neutral 之后以胜出级联');
+    assert.ok(
+        mainCss.includes('.acu-card-value.acu-highlight-changed') && mainCss.includes('background-color: transparent !important;'),
+        '卡片值容器不应铺满大块青色矩形底色'
+    );
+    assert.ok(
+        mainCss.includes('.acu-hl-inline') && mainCss.includes('box-decoration-break: clone;'),
+        '纯文本值应通过 .acu-hl-inline 紧贴文字高亮且支持多行断行'
+    );
+
+    const { tablesByName: statusTables } = processJsonData({
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_status: {
+            uid: 'sheet_status',
+            name: '全局状态表',
+            orderNo: 0,
+            content: [
+                ['row_id', '标识', '当前详细地点', '上轮场景时间', '经过的时间'],
+                ['1', '全局状态', '偏院客房', '纪元127年10月12日 19:20', '25分'],
+            ],
+        },
+    });
+    const statusTbl = statusTables['全局状态表'];
+    const hlDiffMap = new Set([
+        `${statusTbl.key}::cell::1::1`,
+        `${statusTbl.key}::cell::1::2`,
+        `${statusTbl.key}::cell::1::3`,
+        `${statusTbl.key}::cell::1::4`,
+    ]);
+    const hlHtml = renderTablePanelHtml(
+        statusTbl,
+        {
+            regularTables: statusTables,
+            searchTerm: '',
+            currentPage: 1,
+            diffMap: hlDiffMap,
+            pendingDeletes: new Set(),
+            multiSelectMode: false,
+        },
+        { ...DEFAULT_CONFIG, highlightNew: true, diceDisplayCompat: true }
+    );
+    assert.ok(hlHtml.includes('<span class="acu-title-inner">全局状态</span>'), '卡片标题应使用 .acu-title-inner 包裹以实现紧贴高亮');
+    assert.ok(
+        hlHtml.includes('<div class="acu-card-value acu-highlight-changed"><span class="acu-badge acu-badge-neutral">偏院客房</span></div>'),
+        '气泡值应保留为 .acu-card-value 直接子元素以保持 1px Flex 对齐与胶囊自身高亮'
+    );
+    assert.ok(
+        hlHtml.includes('<div class="acu-card-value acu-highlight-changed"><span class="acu-hl-inline">纪元127年10月12日 19:20</span></div>'),
+        '纯文本值应使用 .acu-hl-inline 包裹，绝不吞没左侧标签'
+    );
+
+    // 5. 同列统一「短文本气泡徽章」与三档兼容子选项（unified / short / off）
+    assert.equal(getDiceShortTextBadgeMode(DEFAULT_CONFIG), 'unified', '默认应启用同列统一短文本气泡模式');
+    assert.equal(isConciseShortBadgeCandidate('已焚毁'), true);
+    assert.equal(isConciseShortBadgeCandidate('脱落在床榻边地板'), true);
+    assert.equal(isConciseShortBadgeCandidate('洗得发硬的粗麻套衫，领口磨毛'), false);
+    assert.equal(isConciseShortBadgeCandidate('纪元127年10月12日 19:20'), false);
+
+    const { tablesByName: outfitTables } = processJsonData({
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_outfit: {
+            uid: 'sheet_outfit',
+            name: '装扮表',
+            orderNo: 0,
+            content: [
+                ['row_id', '名称', '类型', '当前状态', '外观描述'],
+                ['1', '粗麻奴隶套衫', '特殊装扮', '已焚毁', '洗得发硬的粗麻套衫，领口磨毛，沾满灰土麦屑'],
+                ['2', '浅米色棉布睡裙', '居家服', '脱落在床榻边地板', '简朴'],
+            ],
+        },
+    });
+    const outfitTbl = outfitTables['装扮表'];
+    const outfitState = {
+        regularTables: outfitTables,
+        searchTerm: '',
+        currentPage: 1,
+        diffMap: new Set(),
+        pendingDeletes: new Set(),
+        multiSelectMode: false,
+    };
+
+    const eligibleMap = computeTableBadgeEligibleCols(outfitTbl, { ...DEFAULT_CONFIG, diceShortTextBadge: 'unified' });
+    assert.equal(eligibleMap.get(2), true, '类型列全部为简洁短语，整列应统一套气泡');
+    assert.equal(eligibleMap.get(3), true, '当前状态列（已焚毁 / 脱落在床榻边地板）均为简洁短语，整列应统一套气泡');
+    assert.equal(eligibleMap.get(4), false, '外观描述列含长叙述句，整列（含“简朴”）应统一为纯文本');
+
+    const unifiedHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceShortTextBadge: 'unified' });
+    assert.ok(unifiedHtml.includes('<span class="acu-badge acu-badge-neutral">已焚毁</span>'));
+    assert.ok(
+        unifiedHtml.includes('<span class="acu-badge acu-badge-neutral">脱落在床榻边地板</span>'),
+        '统一模式下，同列“脱落在床榻边地板”必须与“已焚毁”一致套气泡，不再割裂'
+    );
+    assert.equal(
+        unifiedHtml.includes('<span class="acu-badge acu-badge-neutral">简朴</span>'),
+        false,
+        '统一模式下，长文描述列里的短词“简朴”应与同列长文保持一致纯文本'
+    );
+
+    const shortHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceShortTextBadge: 'short' });
+    assert.ok(shortHtml.includes('<span class="acu-badge acu-badge-neutral">已焚毁</span>'));
+    assert.equal(shortHtml.includes('<span class="acu-badge acu-badge-neutral">脱落在床榻边地板</span>'), false, '紧凑模式仅对 ≤6 字套气泡');
+    assert.ok(shortHtml.includes('<span class="acu-badge acu-badge-neutral">简朴</span>'));
+
+    const offHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceShortTextBadge: 'off' });
+    assert.equal(offHtml.includes('acu-badge-neutral'), false, '关闭模式下普通短文本全部保持纯文本，不套气泡');
+    assert.ok(offHtml.includes('>已焚毁<') && offHtml.includes('>脱落在床榻边地板<'));
+
+    // 6. 设置弹窗必须包含「检查与自动更新」入口以及兼容子选项「短文本气泡徽章」(#cfg-dice-short-badge)
+    const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
+    assert.ok(modalSrc.includes('id="cfg-open-auto-update"'), '设置→工具维护必须内置「检查与自动更新」入口');
+    assert.ok(modalSrc.includes('id="row-dice-short-badge"') && modalSrc.includes("'cfg-dice-short-badge'"), '设置→兼容选项必须内置「短文本气泡徽章」子选项');
 });

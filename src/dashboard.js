@@ -10,6 +10,7 @@
 import { ROOT_CLASS, TAB_DASHBOARD } from './constants.js';
 import {
     buildCharacterRefIndex,
+    computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
@@ -282,6 +283,7 @@ function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRe
         : visibleCols;
     const isRowNew = Boolean(config?.highlightNew && diffMap?.has(`${table.key}::row::${targetRow.rowId}`));
     const selfContext = { tableName: table.name, dataRowIdx: targetRow.dataRowIdx };
+    const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
 
     const rawCells = [];
     for (const cIdx of explicitCols) {
@@ -296,6 +298,7 @@ function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRe
             selfContext,
             allowHideLabel: false,
             hideInvalid: true,
+            shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
         });
         if (!rendered.shouldRender) continue;
         if (searchTerm && !rendered.headerName.toLowerCase().includes(searchTerm) && !val.toLowerCase().includes(searchTerm)) {

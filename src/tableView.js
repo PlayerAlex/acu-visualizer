@@ -10,6 +10,7 @@
 import { isCellLocked, isRowLocked } from './data.js';
 import {
     buildCharacterRefIndex,
+    computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
@@ -354,6 +355,7 @@ export function renderTablePanelHtml(table, state, config) {
         html += '<div class="acu-card-grid">';
 
         const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
+        const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
 
         if (slicedRows.length === 0) {
             html += `<div class="acu-empty-state"><i class="fa-solid fa-magnifying-glass"></i><span>未找到匹配 “${escapeHtml(state.searchTerm)}” 的记录</span></div>`;
@@ -389,6 +391,7 @@ export function renderTablePanelHtml(table, state, config) {
                     selfContext,
                     allowHideLabel: true,
                     hideInvalid: true,
+                    shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
                 });
                 if (!rendered.shouldRender) continue;
                 const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
@@ -430,10 +433,17 @@ export function renderTablePanelHtml(table, state, config) {
 
                 const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
                 const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
+                const hasRichChild = rendered.isRichBlock
+                    || rendered.contentHtml.includes('acu-badge')
+                    || rendered.contentHtml.includes('acu-tag-container')
+                    || rendered.contentHtml.includes('acu-num-compound');
+                const displayValueHtml = (isCellChanged && !hasRichChild)
+                    ? `<span class="acu-hl-inline">${rendered.contentHtml}</span>`
+                    : rendered.contentHtml;
                 bodyRowsHtml += `
                     <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${attrs}>
                         <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
-                        <div class="acu-card-value ${highlightCls}">${rendered.contentHtml}</div>
+                        <div class="acu-card-value ${highlightCls}">${displayValueHtml}</div>
                     </div>
                 `;
             }
@@ -450,7 +460,7 @@ export function renderTablePanelHtml(table, state, config) {
                               data-row="${realIndex}"
                               data-rowid="${escapeAttr(row.rowId)}"
                               data-col="${titleColIndex}"
-                              title="点击操作：${escapeAttr(rawTitle)}">${escapeHtml(displayTitle)}</span>
+                              title="点击操作：${escapeAttr(rawTitle)}"><span class="acu-title-inner">${escapeHtml(displayTitle)}</span></span>
                         <button type="button" class="acu-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}"
                                 data-sheet-key="${escapeAttr(table.key)}"
                                 data-tname="${attrTableName}"

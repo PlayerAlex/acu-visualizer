@@ -3,9 +3,18 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.94';
+export const SCRIPT_VERSION = '14.95';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
+export const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
+export const AUTO_UPDATE_REPO = 'PlayerAlex/acu-visualizer';
+export const AUTO_UPDATE_BRANCH = 'main';
+export const AUTO_UPDATE_MIRRORS = [
+    { name: 'jsDelivr', baseTemplate: 'https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@{ref}/' },
+    { name: 'Fastly jsDelivr', baseTemplate: 'https://fastly.jsdelivr.net/gh/PlayerAlex/acu-visualizer@{ref}/' },
+    { name: 'CF jsDelivr', baseTemplate: 'https://testingcf.jsdelivr.net/gh/PlayerAlex/acu-visualizer@{ref}/' },
+    { name: 'GitHub Raw', baseTemplate: 'https://raw.githubusercontent.com/PlayerAlex/acu-visualizer/{ref}/' },
+];
 export const EVENT_NS = '.acu_fe';
 export const ROOT_CLASS = 'acu-fe-root';
 
@@ -32,6 +41,7 @@ export const STORAGE_KEYS = {
     SETTINGS_GROUPS: 'acu_fe_settings_groups_v1',
     SETTINGS_TAB: 'acu_fe_settings_tab_v1',
     DB_BUBBLE_SYNCED: 'acu_fe_db_bubble_synced_v1',
+    DB_BUBBLE_SELECTORS: 'acu_fe_db_bubble_selectors_v1',
     ICON_PRESETS: 'acu_fe_icon_presets_v1',
     REGEX_PRESETS: 'acu_fe_regex_presets_v1',
     FAVORITES: 'acu_fe_favorites_v1',
@@ -135,6 +145,7 @@ export const DEFAULT_CONFIG = {
     diceDisplayCompat: true,
     diceCharPreview: false,
     diceNumericBadge: false,
+    diceShortTextBadge: 'unified',
     dbToastEnabled: true,
     dbTheme: 'sync',
     syncDbPopup: true,
