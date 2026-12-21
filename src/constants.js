@@ -3,7 +3,7 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '14.95';
+export const SCRIPT_VERSION = '14.96';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -145,7 +145,7 @@ export const DEFAULT_CONFIG = {
     diceDisplayCompat: true,
     diceCharPreview: false,
     diceNumericBadge: false,
-    diceShortTextBadge: 'unified',
+    diceUnifiedBadge: true,
     dbToastEnabled: true,
     dbTheme: 'sync',
     syncDbPopup: true,

@@ -1,10 +1,10 @@
 {
-  "version": "14.95",
-  "tag": "v14.95",
+  "version": "14.96",
+  "tag": "v14.96",
   "repo": "PlayerAlex/acu-visualizer",
   "branch": "main",
   "bundleFile": "dist/acu-visualizer.js",
-  "sha256": "4efad7f052cf39f5439ee5025569f8ad1ec7c02d87778a3b88904284ee7237e2",
-  "size": 1236060,
-  "changelog": "新增 GitHub+多CDN 自动更新体系（引导包一次导入永久自动热更新+断网兜底）+ 根治刷新首帧弹窗闪白边 + 修复卡片更新高亮紧贴气泡与正文 + 新增短文本气泡徽章同列统一与兼容三档子选项"
+  "sha256": "817e8deb190d412ac6a24cde54cb5b65e02566a9c2b80b74ff72142eef5d279a",
+  "size": 1235830,
+  "changelog": "精简兼容子选项为「同列气泡统一优化（启用/禁用）」并同步修复纯数字与文字混排时的同列气泡割裂问题 + 完整保留 GitHub+多CDN 自动更新与零白边刷新"
 }

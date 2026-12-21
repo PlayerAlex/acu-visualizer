@@ -153,8 +153,8 @@ import {
     formatCardTitleDisplay,
     formatDisplayHeader,
     getDiceBadgeStyle,
-    getDiceShortTextBadgeMode,
     isConciseShortBadgeCandidate,
+    isDiceUnifiedBadgeEnabled,
     parseAttributeString,
     parseCharacterName,
     parseNumericCompoundValue,
@@ -4175,8 +4175,9 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
         '纯文本值应使用 .acu-hl-inline 包裹，绝不吞没左侧标签'
     );
 
-    // 5. 同列统一「短文本气泡徽章」与三档兼容子选项（unified / short / off）
-    assert.equal(getDiceShortTextBadgeMode(DEFAULT_CONFIG), 'unified', '默认应启用同列统一短文本气泡模式');
+    // 5. 「同列气泡统一优化」开关（启用 / 禁用）：彻底消除同列一边有气泡一边没有气泡
+    assert.equal(isDiceUnifiedBadgeEnabled(DEFAULT_CONFIG), true, '默认应启用同列气泡统一优化');
+    assert.equal(isDiceUnifiedBadgeEnabled({ ...DEFAULT_CONFIG, diceUnifiedBadge: false }), false);
     assert.equal(isConciseShortBadgeCandidate('已焚毁'), true);
     assert.equal(isConciseShortBadgeCandidate('脱落在床榻边地板'), true);
     assert.equal(isConciseShortBadgeCandidate('洗得发硬的粗麻套衫，领口磨毛'), false);
@@ -4189,9 +4190,9 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
             name: '装扮表',
             orderNo: 0,
             content: [
-                ['row_id', '名称', '类型', '当前状态', '外观描述'],
-                ['1', '粗麻奴隶套衫', '特殊装扮', '已焚毁', '洗得发硬的粗麻套衫，领口磨毛，沾满灰土麦屑'],
-                ['2', '浅米色棉布睡裙', '居家服', '脱落在床榻边地板', '简朴'],
+                ['row_id', '名称', '类型', '当前状态', '外观描述', '年龄'],
+                ['1', '粗麻奴隶套衫', '特殊装扮', '已焚毁', '洗得发硬的粗麻套衫，领口磨毛，沾满灰土麦屑', '约55岁'],
+                ['2', '浅米色棉布睡裙', '居家服', '脱落在床榻边地板', '简朴', '26'],
             ],
         },
     });
@@ -4205,34 +4206,46 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
         multiSelectMode: false,
     };
 
-    const eligibleMap = computeTableBadgeEligibleCols(outfitTbl, { ...DEFAULT_CONFIG, diceShortTextBadge: 'unified' });
+    const eligibleMap = computeTableBadgeEligibleCols(outfitTbl, { ...DEFAULT_CONFIG, diceUnifiedBadge: true, diceNumericBadge: false });
     assert.equal(eligibleMap.get(2), true, '类型列全部为简洁短语，整列应统一套气泡');
     assert.equal(eligibleMap.get(3), true, '当前状态列（已焚毁 / 脱落在床榻边地板）均为简洁短语，整列应统一套气泡');
     assert.equal(eligibleMap.get(4), false, '外观描述列含长叙述句，整列（含“简朴”）应统一为纯文本');
+    assert.equal(eligibleMap.get(5), false, '关闭数值气泡时，纯数字(26)与文字(约55岁)混排的列应统一纯文本，绝不一侧有气泡一侧无气泡');
 
-    const unifiedHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceShortTextBadge: 'unified' });
+    const unifiedHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceUnifiedBadge: true, diceNumericBadge: false });
     assert.ok(unifiedHtml.includes('<span class="acu-badge acu-badge-neutral">已焚毁</span>'));
     assert.ok(
         unifiedHtml.includes('<span class="acu-badge acu-badge-neutral">脱落在床榻边地板</span>'),
-        '统一模式下，同列“脱落在床榻边地板”必须与“已焚毁”一致套气泡，不再割裂'
+        '启用同列气泡统一优化后，同列“脱落在床榻边地板”必须与“已焚毁”一致套气泡，不再割裂'
     );
     assert.equal(
         unifiedHtml.includes('<span class="acu-badge acu-badge-neutral">简朴</span>'),
         false,
-        '统一模式下，长文描述列里的短词“简朴”应与同列长文保持一致纯文本'
+        '启用同列气泡统一优化后，长文描述列里的短词“简朴”应与同列长文保持一致纯文本'
+    );
+    assert.equal(
+        unifiedHtml.includes('<span class="acu-badge acu-badge-neutral">约55岁</span>'),
+        false,
+        '关闭数值气泡时，年龄列“约55岁”不应在“26”无气泡的情况下单独挂气泡'
     );
 
-    const shortHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceShortTextBadge: 'short' });
-    assert.ok(shortHtml.includes('<span class="acu-badge acu-badge-neutral">已焚毁</span>'));
-    assert.equal(shortHtml.includes('<span class="acu-badge acu-badge-neutral">脱落在床榻边地板</span>'), false, '紧凑模式仅对 ≤6 字套气泡');
-    assert.ok(shortHtml.includes('<span class="acu-badge acu-badge-neutral">简朴</span>'));
+    const unifiedWithNumericHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceUnifiedBadge: true, diceNumericBadge: true });
+    assert.ok(
+        unifiedWithNumericHtml.includes('<span class="acu-badge acu-badge-neutral">约55岁</span>')
+        && unifiedWithNumericHtml.includes('<span class="acu-badge acu-badge-neutral">26</span>'),
+        '同时开启数值气泡徽章与同列气泡统一优化后，年龄列“约55岁”与“26”应统一套气泡'
+    );
 
-    const offHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceShortTextBadge: 'off' });
-    assert.equal(offHtml.includes('acu-badge-neutral'), false, '关闭模式下普通短文本全部保持纯文本，不套气泡');
-    assert.ok(offHtml.includes('>已焚毁<') && offHtml.includes('>脱落在床榻边地板<'));
+    const disabledUnifiedHtml = renderTablePanelHtml(outfitTbl, outfitState, { ...DEFAULT_CONFIG, diceUnifiedBadge: false });
+    assert.ok(disabledUnifiedHtml.includes('<span class="acu-badge acu-badge-neutral">已焚毁</span>'));
+    assert.equal(disabledUnifiedHtml.includes('<span class="acu-badge acu-badge-neutral">脱落在床榻边地板</span>'), false, '禁用同列气泡统一优化后回退原版 ≤6 字规则');
+    assert.ok(disabledUnifiedHtml.includes('<span class="acu-badge acu-badge-neutral">简朴</span>'));
 
-    // 6. 设置弹窗必须包含「检查与自动更新」入口以及兼容子选项「短文本气泡徽章」(#cfg-dice-short-badge)
+    // 6. 设置弹窗必须包含「检查与自动更新」入口以及简洁的「同列气泡统一优化（启用/禁用）」子选项
     const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
     assert.ok(modalSrc.includes('id="cfg-open-auto-update"'), '设置→工具维护必须内置「检查与自动更新」入口');
-    assert.ok(modalSrc.includes('id="row-dice-short-badge"') && modalSrc.includes("'cfg-dice-short-badge'"), '设置→兼容选项必须内置「短文本气泡徽章」子选项');
+    assert.ok(
+        modalSrc.includes('id="row-dice-unified-badge"') && modalSrc.includes("'cfg-dice-unified-badge'"),
+        '设置→兼容选项必须内置简洁的「同列气泡统一优化」启用/禁用子选项'
+    );
 });

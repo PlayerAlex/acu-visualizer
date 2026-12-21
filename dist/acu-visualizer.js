@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V14.95 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V14.96 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '14.95';
+    const SCRIPT_VERSION = '14.96';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -150,7 +150,7 @@
         diceDisplayCompat: true,
         diceCharPreview: false,
         diceNumericBadge: false,
-        diceShortTextBadge: 'unified',
+        diceUnifiedBadge: true,
         dbToastEnabled: true,
         dbTheme: 'sync',
         syncDbPopup: true,
@@ -3183,6 +3183,14 @@
         if (typeof merged.syncDbPopup !== 'boolean') {
             merged.syncDbPopup = true;
         }
+        if (typeof merged.diceUnifiedBadge !== 'boolean') {
+            if (saved.diceShortTextBadge === 'short' || saved.diceShortTextBadge === 'off') {
+                merged.diceUnifiedBadge = false;
+            } else {
+                merged.diceUnifiedBadge = true;
+            }
+        }
+        delete merged.diceShortTextBadge;
         if (!['bottom', 'message', 'viewport'].includes(merged.optionPanelPosition)) {
             merged.optionPanelPosition = DEFAULT_CONFIG.optionPanelPosition;
         }
@@ -4218,11 +4226,8 @@
         return isDiceDisplayCompatEnabled(config) && Boolean(config?.diceNumericBadge);
     }
 
-    function getDiceShortTextBadgeMode(config) {
-        if (!isDiceDisplayCompatEnabled(config)) return 'off';
-        const mode = config?.diceShortTextBadge;
-        if (mode === 'short' || mode === 'off') return mode;
-        return 'unified';
+    function isDiceUnifiedBadgeEnabled(config) {
+        return isDiceDisplayCompatEnabled(config) && config?.diceUnifiedBadge !== false;
     }
 
     function isConciseShortBadgeCandidate(text) {
@@ -4236,37 +4241,46 @@
     }
 
     /**
-     * 统计整张表各列是否适合统一渲染为「短文本气泡徽章」（仅在 diceShortTextBadge === 'unified' 时分析）：
+     * 统计整张表各列是否适合统一渲染为气泡（开启「同列气泡统一优化」时生效）：
      * - 扫描该列所有有效非空值（跳过空值、auto_merged 与无效占位符）
-     * - 仅当同列全部有效值均为简洁短语（≤ 12 字、不含句中标点/换行/时间日期/URL）时，整列统一开启气泡
-     * - 只要同列出现长文本或叙述句，整列统一降级为纯文本，彻底消除同列「有的有气泡、有的没气泡」的割裂感
+     * - 仅当同列全部有效值都能作为简洁气泡展示（≤ 12 字、不含句中标点/换行/时间日期/URL，且不会因纯数字关闭而一边有气泡一边无气泡）时，整列统一开启气泡
+     * - 只要同列出现长文本叙述句或无法套气泡的项，整列统一降级为纯文本，彻底消除同列「一边有气泡一边没有」的割裂感
      * @returns {Map<number, boolean>}
      */
     function computeTableBadgeEligibleCols(table, config, playerName) {
         const map = new Map();
         if (!table || !Array.isArray(table.rows) || table.rows.length === 0) return map;
-        if (getDiceShortTextBadgeMode(config) !== 'unified') return map;
+        if (!isDiceUnifiedBadgeEnabled(config)) return map;
 
+        const numericBadgeOn = isDiceNumericBadgeEnabled(config);
         const visibleCols = Array.isArray(table.visibleColIndices) && table.visibleColIndices.length > 0
             ? table.visibleColIndices
             : (Array.isArray(table.headers) ? table.headers.map((_, i) => i).filter(i => i > 0) : []);
 
         for (const cIdx of visibleCols) {
             let validCount = 0;
-            let allConcise = true;
+            let allCanBeBadged = true;
             for (const row of table.rows) {
                 const raw = normalizeDisplayNewlines(normalizeCellValue(row?.cells?.[cIdx])).trim();
                 if (!raw || raw === 'auto_merged') continue;
                 const displayStr = replaceUserPlaceholders(raw, playerName);
                 if (!displayStr || isDiceInvalidValue(displayStr)) continue;
                 validCount++;
+                const isNumericToken = NUMERIC_VALUE_TOKEN_RE.test(displayStr) || NUMERIC_LEVEL_RE.test(displayStr);
+                if (isNumericToken) {
+                    if (!numericBadgeOn) {
+                        allCanBeBadged = false;
+                        break;
+                    }
+                    continue;
+                }
                 if (!isConciseShortBadgeCandidate(displayStr)) {
-                    allConcise = false;
+                    allCanBeBadged = false;
                     break;
                 }
             }
             if (validCount > 0) {
-                map.set(cIdx, allConcise);
+                map.set(cIdx, allCanBeBadged);
             }
         }
         return map;
@@ -4436,15 +4450,8 @@
         if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
             return numericBadgeEnabled ? 'acu-badge-neutral' : '';
         }
-        const mode = options && typeof options === 'object' && options.shortBadgeMode
-            ? options.shortBadgeMode
-            : 'short';
-        if (mode === 'off') return '';
-        if (mode === 'unified') {
-            const eligible = options && typeof options.shortBadgeEligible === 'boolean'
-                ? options.shortBadgeEligible
-                : null;
-            if (eligible === false) return '';
+        if (options && typeof options === 'object' && options.unified) {
+            if (options.shortBadgeEligible === false) return '';
             return isConciseShortBadgeCandidate(str) ? 'acu-badge-neutral' : '';
         }
         if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
@@ -4672,8 +4679,8 @@
         const diceCompat = isDiceDisplayCompatEnabled(config);
         const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
         const numericBadgeOn = isDiceNumericBadgeEnabled(config);
-        const shortBadgeMode = getDiceShortTextBadgeMode(config);
-        const badgeOpts = { shortBadgeMode, shortBadgeEligible };
+        const unifiedBadgeOn = isDiceUnifiedBadgeEnabled(config);
+        const badgeOpts = { unified: unifiedBadgeOn, shortBadgeEligible };
         const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
         const headerName = formatDisplayHeader(rawHeader, diceCompat);
         const rawText = normalizeDisplayNewlines(normalizeCellValue(cell)).trim();
@@ -4806,7 +4813,7 @@
                 .split(/[;；]/)
                 .map(s => s.trim())
                 .filter(s => s && !isDiceInvalidValue(s));
-            if (shortBadgeMode !== 'off' && parts.length > 1 && parts.every(p => p.length <= 6)) {
+            if (parts.length > 1 && parts.every(p => p.length <= 6)) {
                 const tagsHtml = parts.map(part => {
                     const subStyle = getDiceBadgeStyle(part, numericBadgeOn, badgeOpts) || 'acu-badge-neutral';
                     return `<span class="acu-badge ${subStyle}">${escapeHtml(part)}</span>`;
@@ -4851,7 +4858,7 @@
             }
         }
 
-        // 6. 普通短文本 / 状态小徽章（支持 同列统一 / 紧凑≤6字 / 关闭 三档调节）
+        // 6. 普通短文本 / 状态小徽章（支持开启「同列气泡统一优化」消除同列一边有气泡一边无气泡）
         const badgeStyle = getDiceBadgeStyle(displayStr, numericBadgeOn, badgeOpts);
         const safeText = escapeHtmlWithLineBreaks(displayStr);
         return {
@@ -4863,7 +4870,7 @@
         };
     }
 
-    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, getDiceShortTextBadgeMode, isConciseShortBadgeCandidate, computeTableBadgeEligibleCols, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, renderDiceCellContent });
+    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, isDiceUnifiedBadgeEnabled, isConciseShortBadgeCandidate, computeTableBadgeEligibleCols, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, renderDiceCellContent });
   },
   './iconPresets.js': function (exports, __require) {
     /**
@@ -20915,13 +20922,9 @@
                                                     <div class="acu-setting-info"><span class="acu-setting-label">数值气泡徽章</span></div>
                                                     ${renderSegmented('cfg-dice-numeric-badge', '数值气泡徽章', enableDisableOpts, config.diceNumericBadge ? 'enabled' : 'disabled')}
                                                 </div>
-                                                <div class="acu-setting-row" id="row-dice-short-badge">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">短文本气泡徽章</span></div>
-                                                    ${renderSegmented('cfg-dice-short-badge', '短文本气泡徽章', [
-                                                        { value: 'unified', label: '统一', title: '同列均为简洁短语(≤12字)时整列统一气泡，含长文/句读时整列纯文本' },
-                                                        { value: 'short', label: '紧凑', title: '原版骰子规则：仅 ≤6 字极短词套气泡' },
-                                                        { value: 'off', label: '关闭', title: '普通短文本不套气泡，全部以纯文本显示' },
-                                                    ], config.diceShortTextBadge === 'short' || config.diceShortTextBadge === 'off' ? config.diceShortTextBadge : 'unified')}
+                                                <div class="acu-setting-row" id="row-dice-unified-badge">
+                                                    <div class="acu-setting-info"><span class="acu-setting-label">同列气泡统一优化</span></div>
+                                                    ${renderSegmented('cfg-dice-unified-badge', '同列气泡统一优化', enableDisableOpts, config.diceUnifiedBadge !== false ? 'enabled' : 'disabled')}
                                                 </div>
                                             </div>
                                         </div>
@@ -21982,9 +21985,7 @@
         });
         bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
         bindSegmented('cfg-dice-numeric-badge', val => updateCfg({ diceNumericBadge: val === 'enabled' }, true));
-        bindSegmented('cfg-dice-short-badge', val => updateCfg({
-            diceShortTextBadge: (val === 'short' || val === 'off') ? val : 'unified',
-        }, true));
+        bindSegmented('cfg-dice-unified-badge', val => updateCfg({ diceUnifiedBadge: val === 'enabled' }, true));
         bindSegmented('cfg-actions-bottom-right', val => {
             const enabled = val === 'enabled';
             $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);

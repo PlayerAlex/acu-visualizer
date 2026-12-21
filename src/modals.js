@@ -2547,13 +2547,9 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                                 <div class="acu-setting-info"><span class="acu-setting-label">数值气泡徽章</span></div>
                                                 ${renderSegmented('cfg-dice-numeric-badge', '数值气泡徽章', enableDisableOpts, config.diceNumericBadge ? 'enabled' : 'disabled')}
                                             </div>
-                                            <div class="acu-setting-row" id="row-dice-short-badge">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">短文本气泡徽章</span></div>
-                                                ${renderSegmented('cfg-dice-short-badge', '短文本气泡徽章', [
-                                                    { value: 'unified', label: '统一', title: '同列均为简洁短语(≤12字)时整列统一气泡，含长文/句读时整列纯文本' },
-                                                    { value: 'short', label: '紧凑', title: '原版骰子规则：仅 ≤6 字极短词套气泡' },
-                                                    { value: 'off', label: '关闭', title: '普通短文本不套气泡，全部以纯文本显示' },
-                                                ], config.diceShortTextBadge === 'short' || config.diceShortTextBadge === 'off' ? config.diceShortTextBadge : 'unified')}
+                                            <div class="acu-setting-row" id="row-dice-unified-badge">
+                                                <div class="acu-setting-info"><span class="acu-setting-label">同列气泡统一优化</span></div>
+                                                ${renderSegmented('cfg-dice-unified-badge', '同列气泡统一优化', enableDisableOpts, config.diceUnifiedBadge !== false ? 'enabled' : 'disabled')}
                                             </div>
                                         </div>
                                     </div>
@@ -3614,9 +3610,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
     bindSegmented('cfg-dice-char-preview', val => updateCfg({ diceCharPreview: val === 'enabled' }, true));
     bindSegmented('cfg-dice-numeric-badge', val => updateCfg({ diceNumericBadge: val === 'enabled' }, true));
-    bindSegmented('cfg-dice-short-badge', val => updateCfg({
-        diceShortTextBadge: (val === 'short' || val === 'off') ? val : 'unified',
-    }, true));
+    bindSegmented('cfg-dice-unified-badge', val => updateCfg({ diceUnifiedBadge: val === 'enabled' }, true));
     bindSegmented('cfg-actions-bottom-right', val => {
         const enabled = val === 'enabled';
         $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);

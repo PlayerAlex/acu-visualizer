@@ -1,4 +1,4 @@
-# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.95）
+# 龙血玄黄·数据库 可视化前端（acu-visualizer V14.96）
 
 面向 SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）与 **龙血玄黄·数据库（AlbusKen/shujuku 2.2+ / SP·数据库 VII）** 的现代化模块化可视化前端脚本。
 
@@ -9,11 +9,11 @@
    - 远程直链：`https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@main/dist/%E5%8F%AF%E8%A7%86%E5%8C%96%E5%89%8D%E7%AB%AF-%E8%87%AA%E5%8A%A8%E6%9B%B4%E6%96%B0%E7%89%88.json`
    - 特性：GitHub + 多 CDN 镜像（`cdn.jsdelivr.net` / `fastly.jsdelivr.net` / `testingcf.jsdelivr.net` / `raw.githubusercontent.com`）自动容灾 + IndexedDB 本地秒启与断网兜底 + 发现新版后台拉取并无缝热更新 + 设置页「工具维护 → 检查与自动更新」随时一键手动拉新。
 2. **离线完整版**（纯离线单文件，无需访问外网）：
-   - 本地产物：[dist/可视化前端-V14.95.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.95.json)
+   - 本地产物：[dist/可视化前端-V14.96.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V14.96.json)
 
 > 构建产物保留原脚本 `id`（`a718d1f6-9abe-455e-9490-bf448b8308ac`）与全部用户配置键名，从 V13.50 / V14.x 覆盖导入升级自动无缝迁移。
 
-## V14.95 核心升级
+## V14.95 ~ V14.96 核心升级
 
 1. **骰子前端同款 GitHub + 多 CDN 自动更新体系（`autoUpdate.js` + `modals.js` + `build.mjs` + `ci.yml`）**：
    - 自动构建 4 项确定性产物：`dist/acu-visualizer.js`、`dist/version.json`（含版本、Tag 与 SHA-256）、`dist/可视化前端-自动更新版.json`（仅约 10KB 的智能容灾引导包）与 `dist/可视化前端-V14.95.json`（离线完整包）。
@@ -24,9 +24,9 @@
    - 将 `headObserver` / `bodyStyleObserver` 的样式压底与补扫从延迟到下一帧的 `rafThrottle` 升级为 `MutationObserver` 微任务同步执行，赶在浏览器首次绘制前完成级联压覆，消除刷新瞬间的白边闪烁。
 3. **重做表格卡片更新高亮样式（`tableView.js` + `styles.js`）**：
    - 去除 `.acu-card-value.acu-highlight-changed` 与 `.acu-editable-title.acu-highlight-changed` 铺满整行的青色大矩形底块，改为让胶囊气泡（`.acu-badge`）自身高优先级变色发光、纯文本值通过 `.acu-hl-inline` 紧贴文字高亮且绝不吞没左侧字段名、卡片标题通过 `.acu-title-inner` 居中紧贴高亮。
-4. **同列统一「短文本气泡徽章」与兼容子选项（`diceCompat.js` + `modals.js` + 全视图同步）**：
-   - 在「设置 → 兼容选项 → 兼容骰子前端显示」下与「数值气泡徽章」并列新增子选项「短文本气泡徽章」（`统一` / `紧凑` / `关闭`）。
-   - 默认「统一」模式按列统计所有有效值：同列全部为简洁短语（≤ 12 字且无句中标点/换行/时间日期）时整列统一套气泡（如 `已焚毁` 与 `脱落在床榻边地板` 均统一套气泡），同列含长文叙述句时整列统一纯文本，彻底消除同列「有的有气泡、有的没气泡」的割裂感。
+4. **同列气泡统一优化开关（`diceCompat.js` + `modals.js` + 全视图同步）**：
+   - 在「设置 → 兼容选项 → 兼容骰子前端显示」下与「数值气泡徽章」并列新增简洁的「同列气泡统一优化（启用 / 禁用）」子选项。
+   - 开启时按列分析所有有效值：同列均为简洁短语（≤ 12 字且无句中标点/换行/时间日期）时整列统一套气泡（如 `已焚毁` 与 `脱落在床榻边地板` 均统一套气泡），同列含长文叙述句或因关闭数值气泡导致纯数字无法套气泡时整列统一纯文本，彻底消除同列「一边有气泡、一边没气泡」的割裂感；关闭后回退原版骰子前端 `≤6` 字规则。
 
 ## 工程命令
 

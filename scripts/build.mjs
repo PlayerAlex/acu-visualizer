@@ -54,7 +54,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '新增 GitHub+多CDN 自动更新体系（引导包一次导入永久自动热更新+断网兜底）+ 根治刷新首帧弹窗闪白边 + 修复卡片更新高亮紧贴气泡与正文 + 新增短文本气泡徽章同列统一与兼容三档子选项';
+const LATEST_CHANGELOG = '精简兼容子选项为「同列气泡统一优化（启用/禁用）」并同步修复纯数字与文字混排时的同列气泡割裂问题 + 完整保留 GitHub+多CDN 自动更新与零白边刷新';
 
 const SCRIPT_META = {
     type: 'script',

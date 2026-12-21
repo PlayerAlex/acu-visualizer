@@ -163,6 +163,14 @@ export function getConfig() {
     if (typeof merged.syncDbPopup !== 'boolean') {
         merged.syncDbPopup = true;
     }
+    if (typeof merged.diceUnifiedBadge !== 'boolean') {
+        if (saved.diceShortTextBadge === 'short' || saved.diceShortTextBadge === 'off') {
+            merged.diceUnifiedBadge = false;
+        } else {
+            merged.diceUnifiedBadge = true;
+        }
+    }
+    delete merged.diceShortTextBadge;
     if (!['bottom', 'message', 'viewport'].includes(merged.optionPanelPosition)) {
         merged.optionPanelPosition = DEFAULT_CONFIG.optionPanelPosition;
     }
