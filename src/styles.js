@@ -1258,6 +1258,12 @@ function ensureWebFontLoaded(fontObj) {
     doc.head.appendChild(link);
 }
 
+/** 根元素上随配置变化的类名：主题 + 更新高亮样式 */
+export function getRootThemeClass(config) {
+    const base = `acu-theme-${config.theme}`;
+    return config.highlightStyle === 'text' ? base : `${base} acu-hl-row`;
+}
+
 export function applyConfigStyles(config) {
     const doc = getHostDocument();
     const $ = getJQ();
@@ -1308,12 +1314,12 @@ export function applyConfigStyles(config) {
         const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
         const navTabCount = $wrapper.length ? $wrapper.find('.acu-nav-tabs-area .acu-nav-btn').length : 0;
         const cssProps = buildCssVarsObject(config, {}, navTabCount > 0 ? { navTabCount } : {});
-        const themeClass = `acu-theme-${config.theme}`;
+        const themeClass = getRootThemeClass(config);
 
         $(`.${ROOT_CLASS}`).each(function () {
             const $el = $(this);
             const currCls = String($el.attr('class') || '');
-            const stripped = currCls.replace(/\bacu-theme-[a-z0-9_-]+\b/gi, '').replace(/\s+/g, ' ').trim();
+            const stripped = currCls.replace(/\bacu-(?:theme-[a-z0-9_-]+|hl-row)\b/gi, '').replace(/\s+/g, ' ').trim();
             $el.attr('class', stripped ? `${stripped} ${themeClass}` : themeClass).css(cssProps);
         });
 
@@ -2241,7 +2247,7 @@ export function buildMainStylesText() {
         .acu-wrapper${R} .acu-panel-content.acu-panel-scroll-y,
         .acu-wrapper${R} .acu-panel-content.acu-option-table-content,
         .acu-wrapper${R} .acu-panel-content:has(> .acu-changes-list),
-        .acu-wrapper${R} .acu-panel-content:has(> .acu-spec-timeline-list) {
+        .acu-wrapper${R} .acu-panel-content:has(> .acu-spec-list) {
             overflow-x: hidden !important;
             overflow-y: auto !important;
         }
@@ -2588,7 +2594,7 @@ export function buildMainStylesText() {
             50% { opacity: 1; }
             100% { opacity: 0.72; }
         }
-        .acu-highlight-changed {
+        :where(${R}:not(.acu-hl-row)) .acu-highlight-changed {
             color: var(--acu-highlight, var(--acu-hl-diff)) !important;
             background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
             border-radius: 4px;
@@ -2598,23 +2604,23 @@ export function buildMainStylesText() {
             animation: acuPulseHighlight 2s infinite;
         }
         /* 卡片内容值与标题高亮：绝不把整行容器或左侧 float 标签涂成大块矩形，而是紧贴文本/气泡胶囊本身高亮 */
-        .acu-wrapper${R} .acu-card-body .acu-card-value.acu-highlight-changed,
-        .acu-preview-overlay${R} .acu-card-body .acu-card-value.acu-highlight-changed {
+        .acu-wrapper${R}:not(.acu-hl-row) .acu-card-body .acu-card-value.acu-highlight-changed,
+        .acu-preview-overlay${R}:not(.acu-hl-row) .acu-card-body .acu-card-value.acu-highlight-changed {
             background-color: transparent !important;
             padding: 0 !important;
             border-radius: 0 !important;
             animation: none !important;
             color: var(--acu-highlight, var(--acu-hl-diff)) !important;
         }
-        .acu-wrapper${R} .acu-editable-title.acu-highlight-changed,
-        .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed {
+        .acu-wrapper${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed,
+        .acu-preview-overlay${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed {
             background-color: transparent !important;
             padding: 0 !important;
             animation: none !important;
             color: var(--acu-highlight, var(--acu-hl-diff)) !important;
         }
-        .acu-wrapper${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner,
-        .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner {
+        .acu-wrapper${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed > .acu-title-inner,
+        .acu-preview-overlay${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed > .acu-title-inner {
             display: inline-block !important;
             padding: 1px 8px !important;
             border-radius: 5px !important;
@@ -2622,7 +2628,7 @@ export function buildMainStylesText() {
             background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
             animation: acuPulseHighlight 2s infinite;
         }
-        ${R} .acu-hl-inline {
+        ${R}:not(.acu-hl-row) .acu-hl-inline {
             display: inline !important;
             color: var(--acu-highlight, var(--acu-hl-diff)) !important;
             background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
@@ -2776,10 +2782,10 @@ export function buildMainStylesText() {
             color: var(--acu-text-main) !important;
         }
         /* 放在 .acu-badge-neutral / .acu-relation-badge 之后以更高优先级胜出，确保高亮胶囊自身发光而非背后出现大长方形底色 */
-        ${R} .acu-highlight-changed .acu-badge,
-        ${R} .acu-highlight-changed .acu-badge-neutral,
-        ${R} .acu-highlight-changed .acu-badge-green,
-        ${R} .acu-highlight-changed .acu-relation-badge {
+        ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-badge,
+        ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-badge-neutral,
+        ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-badge-green,
+        ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-relation-badge {
             border-color: color-mix(in srgb, var(--acu-highlight, var(--acu-hl-diff)) 68%, transparent) !important;
             color: var(--acu-highlight, var(--acu-hl-diff)) !important;
             background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
@@ -4146,7 +4152,7 @@ export function buildMainStylesText() {
             font-size: 12.5px;
         }
 
-        /* ========== 独立表格特化视图（时间线 / 清单 / 人物档案 / 物品图鉴） ========== */
+        /* ========== 独立表格特化视图（扫读列表与信息卡） ========== */
         .acu-wrapper${R} .acu-spec-badge-tag {
             display: inline-flex;
             align-items: center;
@@ -4211,151 +4217,358 @@ export function buildMainStylesText() {
             border-color: var(--acu-accent);
         }
 
-        /* 1. 纪要时间线 */
-        .acu-wrapper${R} .acu-spec-timeline-list {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
+        /* 扫读列表：一行一条，点击展开。行保留 .acu-data-card 以沿用多选、删除与滚动记录，外观在这里整体改写 */
+        ${R} .acu-spec-list {
+            --acu-spec-row-pad: 8px;
+            display: block;
             width: 100%;
-            padding: 2px 0;
+            container-type: inline-size;
+            text-align: left;
         }
-        .acu-wrapper${R} .acu-spec-tl-item {
+        ${R} .acu-spec-list.acu-spec-density-compact { --acu-spec-row-pad: 4px; }
+        ${R} .acu-spec-list.acu-spec-density-spacious { --acu-spec-row-pad: 13px; }
+        ${R} .acu-spec-group-head {
             display: flex;
-            align-items: stretch;
-            gap: 10px;
-            width: 100%;
-        }
-        .acu-wrapper${R} .acu-spec-tl-rail {
-            position: relative;
-            flex: 0 0 18px;
-            display: flex;
-            justify-content: center;
-            padding-top: 14px;
-        }
-        .acu-wrapper${R} .acu-spec-tl-rail::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            bottom: -10px;
-            left: 50%;
-            width: 2px;
-            transform: translateX(-50%);
-            background: var(--acu-border);
-        }
-        .acu-wrapper${R} .acu-spec-tl-item:last-child .acu-spec-tl-rail::before {
-            bottom: 14px;
-        }
-        .acu-wrapper${R} .acu-spec-tl-dot {
-            position: relative;
-            z-index: 1;
-            width: 10px;
-            height: 10px;
-            border-radius: 50%;
-            background: var(--acu-accent);
-            border: 2px solid var(--acu-bg-panel);
-            box-shadow: 0 0 0 2px var(--acu-border);
-        }
-        .acu-wrapper${R} .acu-spec-tl-dot.is-new {
-            background: var(--acu-highlight);
-            box-shadow: 0 0 0 3px var(--acu-highlight-bg);
-        }
-        .acu-wrapper${R} .acu-spec-tl-card {
-            flex: 1 1 auto !important;
-            width: auto !important;
-            min-width: 0 !important;
-            max-width: 100% !important;
-            padding: 10px 12px !important;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-        }
-        .acu-wrapper${R} .acu-spec-tl-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-        }
-        .acu-wrapper${R} .acu-spec-meta-row {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 5px;
-            min-width: 0;
-        }
-        .acu-wrapper${R} .acu-spec-tl-headline {
-            font-size: calc(var(--acu-font-size, 13px) + 0.5px);
-            font-weight: 700;
-            color: var(--acu-title-color, var(--acu-text-main));
-            cursor: pointer;
-            line-height: 1.4;
-            word-break: break-word;
-        }
-        .acu-wrapper${R} .acu-spec-tl-body {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-        }
-        .acu-wrapper${R} .acu-spec-tl-body-block {
-            font-size: var(--acu-font-size, 13px);
-            line-height: 1.55;
-            color: var(--acu-text-main);
-            cursor: pointer;
-            padding: 2px 4px;
-            border-radius: 5px;
-            word-break: break-word;
-            white-space: pre-wrap;
-        }
-        .acu-wrapper${R} .acu-spec-tl-body-block:hover {
-            background: var(--acu-table-hover);
-        }
-        .acu-wrapper${R} .acu-spec-inline-label {
-            color: var(--acu-text-sub);
-            font-weight: 600;
-            font-size: 12px;
-        }
-        .acu-wrapper${R} .acu-spec-tl-quote {
-            display: flex;
-            align-items: flex-start;
+            align-items: baseline;
             gap: 7px;
-            padding: 6px 9px;
-            border: 1px solid var(--acu-border);
-            border-radius: 6px;
-            background: var(--acu-opt-bg, var(--acu-badge-bg));
+            padding: 16px 8px 5px;
+            font-size: calc(var(--acu-font-size, 13px) - 0.5px);
+            font-weight: 700;
+            color: var(--acu-text-main);
+        }
+        ${R} .acu-spec-group-head:first-child { padding-top: 2px; }
+        ${R} .acu-spec-group-head.is-warn { color: var(--acu-error-text, #ff6b6b); }
+        ${R} .acu-spec-group-count {
+            font-weight: 400;
             color: var(--acu-text-sub);
-            font-size: 12px;
+        }
+        ${R} .acu-spec-list .acu-data-card.acu-spec-row {
+            display: block !important;
+            width: 100% !important;
+            max-width: none !important;
+            max-height: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: visible !important;
+            background: transparent !important;
+            border: 1px solid transparent !important;
+            border-bottom-color: color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+            border-radius: 0 !important;
+        }
+        ${R} .acu-spec-list .acu-data-card.acu-spec-row:hover {
+            transform: none !important;
+            box-shadow: none !important;
+        }
+        ${R} .acu-spec-list .acu-data-card.acu-spec-row.acu-card-selected {
+            border: 1px dashed var(--acu-error-text, #ff6b6b) !important;
+            border-radius: 6px !important;
+        }
+        ${R} .acu-spec-list .acu-spec-row > .acu-badge-pending { display: none !important; }
+        ${R} .acu-spec-row-head {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-height: 26px;
+            padding: var(--acu-spec-row-pad) 7px;
+            border-radius: 6px;
+            font-size: var(--acu-font-size, 13px);
             line-height: 1.5;
             cursor: pointer;
+        }
+        ${R} .acu-spec-row-head:hover { background: var(--acu-table-hover); }
+        ${R} .acu-spec-row-lead,
+        ${R} .acu-spec-row-controls {
+            flex: 0 0 auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        ${R} .acu-spec-row-main {
+            flex: 1 1 auto;
+            min-width: 0;
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+        }
+        ${R} .acu-spec-row-title {
+            flex: 0 1 auto;
+            min-width: 0;
+            max-width: 48%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-weight: 600;
+            color: var(--acu-title-color, var(--acu-text-main));
+        }
+        ${R} .acu-spec-row-title:only-child,
+        ${R} .acu-spec-row.is-open .acu-spec-row-title {
+            max-width: 100%;
+            white-space: pre-wrap;
             word-break: break-word;
         }
-        .acu-wrapper${R} .acu-spec-tl-quote i {
+        ${R} .acu-spec-row.is-done:not(.is-open) .acu-spec-row-title {
+            font-weight: 400;
+            color: var(--acu-text-sub);
+        }
+        ${R} .acu-spec-row-desc {
+            flex: 1 1 0;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: var(--acu-text-sub);
+        }
+        ${R} .acu-spec-row-tags {
+            flex: 0 1 auto;
+            min-width: 0;
+            max-width: 45%;
+            display: flex;
+            justify-content: flex-end;
+            gap: 14px;
+        }
+        ${R} .acu-spec-row-tag {
+            min-width: 0;
+            max-width: 15em;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 0.93em;
+            color: var(--acu-text-sub);
+        }
+        ${R} .acu-spec-row-tag.is-warn { color: var(--acu-error-text, #ff6b6b); }
+        ${R} .acu-spec-row-head .acu-cell { cursor: pointer; }
+        ${R} .acu-spec-row-head .acu-cell:hover {
             color: var(--acu-accent);
-            opacity: 0.75;
-            margin-top: 2px;
-            flex-shrink: 0;
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+        ${R} button.acu-spec-row-toggle {
+            width: 26px !important;
+            height: 26px !important;
+            min-width: 26px !important;
+            min-height: 26px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            border: none !important;
+            border-radius: 5px !important;
+            background: transparent !important;
+            box-shadow: none !important;
+            color: var(--acu-text-sub) !important;
+            font-size: 11px !important;
+            cursor: pointer !important;
+        }
+        ${R} button.acu-spec-row-toggle:focus-visible { box-shadow: var(--acu-focus-ring) !important; }
+        ${R} .acu-spec-row-toggle i { transition: transform var(--acu-motion-fast) var(--acu-ease-standard); }
+        ${R} .acu-spec-row.is-open .acu-spec-row-toggle i { transform: rotate(180deg); }
+        ${R} .acu-spec-row-hint {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 2px 14px;
+            padding: 0 7px var(--acu-spec-row-pad);
+            font-size: calc(var(--acu-font-size, 13px) - 1.5px);
+            line-height: 1.4;
+            color: var(--acu-text-sub);
+        }
+        ${R}:not(.acu-hl-row) .acu-spec-row-hint-item.is-update {
+            color: var(--acu-highlight, var(--acu-hl-diff));
+            font-weight: 600;
         }
 
-        /* 2. 任务备忘清单 */
-        .acu-wrapper${R} .acu-spec-task-card.is-done {
-            opacity: 0.78;
+        /* 展开后的完整字段：短字段多列并排，长文本独占一行且字段名在上 */
+        ${R} .acu-spec-row-body { padding: 2px 7px 12px; }
+        ${R} .acu-spec-list .acu-spec-row-body .acu-spec-progress-group { padding: 4px 0 8px; border-bottom: none; }
+        ${R} .acu-spec-list .acu-spec-row-body .acu-card-body { padding: 0 !important; }
+        ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list {
+            display: grid !important;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)) !important;
+            grid-auto-flow: dense !important;
+            gap: 2px 18px !important;
+            align-items: start !important;
         }
-        .acu-wrapper${R} .acu-spec-task-header {
-            justify-content: flex-start !important;
-            gap: 7px !important;
+        ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list .acu-card-row {
+            border: 1px solid transparent !important;
+            border-radius: 6px !important;
+            margin: 0 -7px !important;
+            padding: 4px 6px !important;
+            cursor: pointer;
         }
-        .acu-wrapper${R} .acu-spec-task-icon {
-            color: var(--acu-accent);
-            font-size: 13px;
-            flex-shrink: 0;
+        ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list .acu-row-wide { grid-column: 1 / -1 !important; }
+        ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list .acu-card-row.acu-row-wide > .acu-card-label {
+            float: none !important;
+            display: block !important;
+            margin: 0 0 1px !important;
         }
-        .acu-wrapper${R} .acu-spec-task-icon.is-done {
-            color: var(--acu-success-text, #4cd964);
+        ${R} .acu-spec-list .acu-spec-row-body .acu-card-label { color: var(--acu-text-sub) !important; }
+        ${R} .acu-spec-list .acu-spec-row-body .acu-card-value { color: var(--acu-text-main); white-space: pre-wrap; word-break: break-word; }
+
+        /* 时间线：左侧时间与编码，中间一条轨道，右侧概览与两行正文 */
+        ${R} .acu-spec-list-timeline {
+            --acu-spec-tl-side: 128px;
+            --acu-spec-tl-indent: calc(var(--acu-spec-tl-side) + 41px);
+        }
+        ${R} .acu-spec-list .acu-spec-row.acu-spec-row { position: relative !important; }
+        ${R} .acu-spec-list-timeline .acu-spec-row-head { align-items: flex-start; }
+        ${R} .acu-spec-row-side {
+            flex: 0 0 var(--acu-spec-tl-side);
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            text-align: right;
+        }
+        ${R} .acu-spec-row-side-item {
+            font-size: 0.93em;
+            color: var(--acu-text-sub);
+            word-break: break-word;
+        }
+        ${R} .acu-spec-list-timeline .acu-data-card.acu-spec-row.acu-spec-row { border-bottom-color: transparent !important; }
+        ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::before {
+            content: '';
+            position: absolute;
+            top: -1px;
+            bottom: -1px;
+            left: calc(var(--acu-spec-tl-side) + 23px);
+            width: 1px;
+            background: var(--acu-border);
+        }
+        ${R} .acu-spec-list-timeline .acu-spec-row-side + * { margin-left: 22px; }
+        ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::after {
+            content: '';
+            position: absolute;
+            top: calc(var(--acu-spec-row-pad) + 6px);
+            left: calc(var(--acu-spec-tl-side) + 20px);
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--acu-accent);
+        }
+        ${R} .acu-spec-list-timeline .acu-spec-row-main {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 2px;
+        }
+        ${R} .acu-spec-list-timeline .acu-spec-row-title {
+            max-width: 100%;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        ${R} .acu-spec-list-timeline .acu-spec-row-desc {
+            flex: 0 0 auto;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            white-space: normal;
+            word-break: break-word;
+        }
+        ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side) > :is(.acu-spec-row-hint, .acu-spec-row-body) {
+            margin-left: var(--acu-spec-tl-indent);
+            padding-left: 0;
         }
 
-        /* 3. 人物档案卡 */
-        .acu-wrapper${R} .acu-spec-char-header {
-            justify-content: flex-start !important;
-            gap: 8px !important;
+        /* 面板较窄（手机、窄聊天栏）：标题一行，说明与短信息换到下一行 */
+        @container (max-width: 560px) {
+            ${R} .acu-spec-row-head {
+                display: grid;
+                grid-template-columns: auto minmax(0, 1fr) auto;
+                gap: 0;
+                align-items: start;
+            }
+            ${R} .acu-spec-row-lead { grid-area: 1 / 1; margin-right: 8px; }
+            ${R} .acu-spec-row-main {
+                grid-area: 1 / 2;
+                flex-direction: column;
+                align-items: stretch;
+                gap: 1px;
+            }
+            ${R} .acu-spec-row-controls { grid-area: 1 / 3; margin-left: 8px; }
+            ${R} .acu-spec-row-title,
+            ${R} .acu-spec-row-title:only-child {
+                max-width: 100%;
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            ${R} .acu-spec-row-desc { flex: 0 0 auto; }
+            ${R} .acu-spec-row-tags {
+                grid-area: 2 / 2 / auto / 4;
+                max-width: 100%;
+                flex-wrap: wrap;
+                justify-content: flex-start;
+                gap: 0 14px;
+            }
+            ${R} .acu-spec-row-tag { max-width: 100%; }
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)) !important; }
+            ${R} .acu-spec-list-timeline .acu-spec-row-head { grid-template-columns: auto minmax(0, 1fr) auto; padding-left: 22px; }
+            ${R} .acu-spec-row-side {
+                grid-area: 1 / 1 / auto / 3;
+                flex-direction: row;
+                flex-wrap: wrap;
+                gap: 0 12px;
+                align-self: center;
+                text-align: left;
+            }
+            ${R} .acu-spec-list-timeline .acu-spec-row-side ~ .acu-spec-row-lead { grid-area: 2 / 1; }
+            ${R} .acu-spec-list-timeline .acu-spec-row-side ~ .acu-spec-row-main { grid-area: 2 / 2 / auto / 4; }
+            ${R} .acu-spec-list-timeline .acu-spec-row-side ~ .acu-spec-row-tags { grid-area: 3 / 2 / auto / 4; }
+            ${R} .acu-spec-list-timeline .acu-spec-row-side + * { margin-left: 0; }
+            ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::before { left: 8px; }
+            ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::after { left: 5px; top: calc(var(--acu-spec-row-pad) + 10px); }
+            ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side) > :is(.acu-spec-row-hint, .acu-spec-row-body) { margin-left: 22px; }
         }
+
+        /* ========== 更新高亮「整行」样式：更新的字段整行描边加底色；整行新增时只框整张卡片，不逐格描边 ========== */
+        .acu-wrapper${R}.acu-hl-row button.acu-opt-btn.acu-option-table-row.acu-cell-changed {
+            border-color: var(--acu-highlight) !important;
+            background: var(--acu-highlight-bg) !important;
+            color: var(--acu-text-main) !important;
+            font-weight: 500 !important;
+        }
+        ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-card-body .acu-card-row.acu-cell-changed.acu-cell-changed {
+            border: 1px solid var(--acu-highlight) !important;
+            border-radius: 6px !important;
+            background: var(--acu-highlight-bg) !important;
+        }
+        ${R}.acu-hl-row .acu-data-card:not(.acu-card-new, .acu-spec-row) .acu-card-body.view-list .acu-card-row.acu-cell-changed {
+            margin: 3px -7px !important;
+            padding: 6px 8px !important;
+        }
+        ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-cell-changed .acu-card-value { font-weight: 500; }
+        ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) :is(.acu-spec-pill, .acu-spec-pill-accent, .acu-spec-pill-done, .acu-spec-char-intro, .acu-spec-progress-row).acu-highlight-changed,
+        ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-spec-chip-item.acu-cell-changed,
+        ${R}.acu-hl-row .acu-dash-kv-grid:not(.acu-dash-row-new) .acu-dash-kv-cell.acu-highlight-changed,
+        ${R}.acu-hl-row .acu-dash-kv-grid.acu-dash-row-new,
+        ${R}.acu-hl-row .acu-dash-capsule-item.acu-dash-item-changed {
+            border: 1px solid var(--acu-highlight) !important;
+            background: var(--acu-highlight-bg) !important;
+            color: var(--acu-text-main) !important;
+            font-weight: 500 !important;
+        }
+        ${R}.acu-hl-row .acu-spec-progress-row.acu-highlight-changed { padding: 4px 6px; border-radius: 6px; }
+        ${R}.acu-hl-row .acu-dash-kv-grid.acu-dash-row-new { padding: 6px !important; border-radius: 8px !important; }
+        ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-card-header.acu-cell-changed {
+            background: linear-gradient(var(--acu-highlight-bg), var(--acu-highlight-bg)), var(--acu-table-head) !important;
+            box-shadow: inset 0 0 0 1px var(--acu-highlight) !important;
+            border-radius: 7px 7px 0 0 !important;
+        }
+        .acu-wrapper${R}.acu-hl-row .acu-data-card.acu-card-new:not(.acu-card-selected) {
+            border-color: var(--acu-highlight) !important;
+            background: linear-gradient(var(--acu-highlight-bg), var(--acu-highlight-bg)), var(--acu-card-bg) !important;
+        }
+        .acu-wrapper${R}.acu-hl-row .acu-data-card.acu-card-new > .acu-card-header { background: transparent !important; }
+        ${R}.acu-hl-row .acu-spec-list .acu-data-card.acu-spec-row.acu-spec-row:is(.acu-card-new, .acu-card-changed):not(.acu-card-selected) {
+            margin: 3px 0 !important;
+            border-color: var(--acu-highlight) !important;
+            border-radius: 6px !important;
+            background: var(--acu-highlight-bg) !important;
+        }
+        ${R}.acu-hl-row .acu-spec-row-head.acu-cell-changed {
+            background: var(--acu-highlight-bg);
+            box-shadow: inset 0 0 0 1px var(--acu-highlight);
+        }
+
+        /* 信息卡 */
         .acu-wrapper${R} .acu-spec-avatar {
             flex: 0 0 24px;
             width: 24px;
@@ -4384,7 +4597,6 @@ export function buildMainStylesText() {
             background: var(--acu-table-hover);
         }
 
-        /* 4. 物品图鉴格 */
         .acu-wrapper${R} .acu-spec-catalog-header {
             justify-content: flex-start !important;
             gap: 7px !important;
@@ -6348,8 +6560,8 @@ export function buildMainStylesText() {
         }
         /* ========== 前端设置页：单顶栏（标题 / 搜索 / 关闭）+ 横向分类 + 平铺表单，桌面与手机同一套结构 ========== */
         .acu-edit-overlay${R} .acu-edit-dialog.acu-prefs-dialog {
-            width: min(94vw, 860px) !important;
-            max-width: min(94vw, 860px) !important;
+            width: min(94vw, 680px) !important;
+            max-width: min(94vw, 680px) !important;
             height: min(88dvh, 760px) !important;
             max-height: min(88dvh, 760px) !important;
             border-radius: 12px !important;
@@ -6488,21 +6700,17 @@ export function buildMainStylesText() {
             display: none !important;
         }
 
-        /* 分组：左列组名，右列设置行；组与组之间只用一条细线分隔，不再套卡片 */
+        /* 分组：组名在上并带一条细线，设置行在下；组名加粗、设置名常规字重，层级一眼可分 */
         .acu-edit-overlay${R} .acu-set-section {
-            display: grid !important;
-            grid-template-columns: 124px minmax(0, 1fr) !important;
-            column-gap: 28px !important;
-            padding: 16px 0 !important;
-        }
-        .acu-edit-overlay${R} .acu-set-section + .acu-set-section {
-            border-top: 1px solid color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+            padding-top: 22px !important;
         }
         .acu-edit-overlay${R} .acu-set-section-title {
-            padding-top: 11px !important;
-            font-size: 13px !important;
+            margin-bottom: 4px !important;
+            padding-bottom: 8px !important;
+            border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+            font-size: 14px !important;
             font-weight: 700 !important;
-            line-height: 1.5 !important;
+            line-height: 1.4 !important;
             color: var(--acu-text-main) !important;
         }
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-set-rows { min-width: 0 !important; }
@@ -6518,7 +6726,7 @@ export function buildMainStylesText() {
             align-items: flex-start !important;
             gap: 1px !important;
         }
-        .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-label { font-size: 13.5px !important; line-height: 1.45 !important; }
+        .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-label { font-size: 13.5px !important; font-weight: 400 !important; line-height: 1.45 !important; }
         /* 从属设置：缩进并降低一级，紧跟在上级开关后面 */
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row.is-sub { padding-left: 18px !important; }
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row.is-sub .acu-setting-label { color: var(--acu-text-sub) !important; }
@@ -6599,7 +6807,7 @@ export function buildMainStylesText() {
         }
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-item-name,
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-name,
-        .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title { font-size: 13.5px !important; font-weight: 500 !important; }
+        .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title { font-size: 13.5px !important; font-weight: 400 !important; }
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-item-icon,
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-name i,
         .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title i { width: 18px !important; text-align: center !important; color: var(--acu-text-sub) !important; background: transparent !important; }
@@ -6642,7 +6850,7 @@ export function buildMainStylesText() {
             box-shadow: none !important;
             color: var(--acu-text-main) !important;
             font-size: 13.5px !important;
-            font-weight: 500 !important;
+            font-weight: 400 !important;
             text-align: left !important;
             cursor: pointer !important;
         }
@@ -6662,7 +6870,7 @@ export function buildMainStylesText() {
             color: var(--acu-text-sub) !important;
         }
         /* 搜索时跨分类显示结果，每个分类前标出所属分类名 */
-        .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-set-section { border-top: none !important; padding: 4px 0 !important; }
+        .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-set-section { padding-top: 10px !important; }
         .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-prefs-panel::before {
             content: attr(data-label);
             display: block;
@@ -6694,8 +6902,6 @@ export function buildMainStylesText() {
             .acu-edit-overlay${R} .acu-prefs-tabs { gap: 20px !important; padding: 0 16px !important; }
             .acu-edit-overlay${R} button.acu-prefs-tab { min-height: 44px !important; font-size: 14px !important; }
             .acu-edit-overlay${R} .acu-settings-pane { padding: 0 16px max(24px, env(safe-area-inset-bottom)) !important; }
-            .acu-edit-overlay${R} .acu-set-section { grid-template-columns: minmax(0, 1fr) !important; padding: 14px 0 !important; }
-            .acu-edit-overlay${R} .acu-set-section-title { padding: 0 0 4px !important; }
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row { min-height: 48px !important; }
             /* 三项以上的分段选择与主题行在窄屏放到标题下一行，铺满宽度 */
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row:has(.acu-setting-segmented-option:nth-child(3)),
@@ -7455,9 +7661,6 @@ export function buildMainStylesText() {
             .acu-wrapper${R} .acu-spec-arrange-grid,
             .acu-wrapper${R} .acu-spec-catalog-grid {
                 grid-template-columns: minmax(0, 1fr) !important;
-            }
-            .acu-wrapper${R} .acu-spec-timeline-list {
-                padding-left: 14px !important;
             }
             .acu-wrapper${R} .acu-changes-horizontal .acu-changes-group {
                 flex: 0 0 min(86vw, 310px) !important;

@@ -31,6 +31,7 @@ import {
     buildCssVarsObject,
     buildDatabaseThemeCss,
     buildMainStylesText,
+    getRootThemeClass,
     buildNoticeBubbleAppearance,
     computeSmartMobileGridCols,
     discoverNoticeBubbleDotSelectors,
@@ -553,18 +554,19 @@ test('独立表格特化系统: 内置关键词匹配、优先级、按表指定
     };
 
     const tlHtml = renderTablePanelHtml(tablesByName['纪要表'], state, allOnCfg);
-    assert.ok(tlHtml.includes('acu-spec-timeline-list') && tlHtml.includes('acu-spec-tl-quote') && tlHtml.includes('AM001'));
-    assert.ok(tlHtml.includes('acu-spec-tl-card acu-data-card') && tlHtml.includes('data-row-id="1"'), '时间线卡片应承载完整多选删除 data-* 属性');
+    assert.ok(tlHtml.includes('acu-spec-list-timeline') && tlHtml.includes('AM001') && tlHtml.includes('准备登船'), '单条记录的表默认展开');
+    assert.ok(tlHtml.includes('acu-data-card acu-spec-row') && tlHtml.includes('data-row-id="1"'), '时间线卡片应承载完整多选删除 data-* 属性');
     assert.equal(tlHtml.includes('<img src=x'), false, '时间线视图必须完整转义 XSS');
 
     const taskHtml = renderTablePanelHtml(tablesByName['备忘录'], state, allOnCfg);
-    assert.ok(taskHtml.includes('acu-spec-task-card is-done') && taskHtml.includes('修复引擎') && taskHtml.includes('acu-spec-pill-done'));
+    assert.ok(/acu-spec-row [^"]*is-done/.test(taskHtml) && taskHtml.includes('修复引擎') && taskHtml.includes('<span>已完成</span>'));
 
     const catHtml = renderTablePanelHtml(tablesByName['物品表'], state, allOnCfg);
-    assert.ok(catHtml.includes('acu-spec-catalog-card') && catHtml.includes('脉冲扳手') && catHtml.includes('工具'));
+    assert.ok(catHtml.includes('acu-spec-list-catalog') && catHtml.includes('脉冲扳手') && catHtml.includes('工具'));
 
     const charHtml = renderTablePanelHtml(tablesByName['核心人物表'], state, allOnCfg);
-    assert.ok(charHtml.includes('acu-spec-char-card') && charHtml.includes('acu-spec-avatar') && charHtml.includes('>林<') && charHtml.includes('冷静的舰长'));
+    assert.ok(charHtml.includes('acu-spec-list-character') && charHtml.includes('林越') && charHtml.includes('冷静的舰长'));
+    assert.equal(charHtml.includes('acu-spec-avatar'), false, '人物名册默认不显示头像');
 });
 
 test('兼容骰子前端显示: 关联角色胶囊与直览引用、人际关系拆分、属性网格、别名主名与开关切换', () => {
@@ -1169,7 +1171,7 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.ok(mainCss.includes('.acu-settings-dialog'));
     assert.ok(mainCss.includes('.acu-dash-grid'));
     assert.ok(mainCss.includes('.acu-option-table-row'), '应包含选项表特化样式');
-    assert.ok(mainCss.includes('.acu-spec-timeline-list') && mainCss.includes('.acu-spec-char-header') && mainCss.includes('.acu-spec-avatar'), '应包含独立表格特化视图样式');
+    assert.ok(mainCss.includes('.acu-spec-list-timeline') && mainCss.includes('.acu-spec-row-head') && mainCss.includes('.acu-spec-avatar'), '应包含独立表格特化视图样式');
     assert.equal(mainCss.includes('.acu-nav-dash-btn i'), false, '仪表盘导航按钮图标应与其他表格按钮保持完全一致的美化样式');
     assert.ok(mainCss.includes('.acu-nav-container.acu-actions-bottom-right:not(.collapsed)'), '应包含骰子前端式导航布局样式');
     assert.ok(mainCss.includes('flex-wrap: wrap !important') && mainCss.includes('width: fit-content !important'), '兼容骰子前端导航默认应采用骰子前端原版紧凑流式换行与 fit-content 按钮宽度');
@@ -4860,7 +4862,7 @@ test('V15.06: 书签按聊天隔离、以名称识别行，旧版书签只归入
     }
 });
 
-test('V15.06: 选项表更新高亮与其他表一致，只紧贴更新的文字', () => {
+test('选项表更新高亮：「文字」样式只紧贴更新的文字', () => {
     const raw = { sheet_o: { uid: 'sheet_o', name: '行动选项', orderNo: 0, content: [['row_id', '选项一', '选项二'], ['1', '推门', '离开']] } };
     const { tablesByName } = processJsonData(raw, null);
     const html = renderTablePanelHtml(tablesByName['行动选项'], {
@@ -4949,4 +4951,75 @@ test('V15.07: 收藏夹保存完整内容、按聊天归属、跟随原行更新
         clearStorageCacheForTests();
         clearFavoritesCacheForTests();
     }
+});
+
+test('更新高亮样式：默认整行，可切换为文字；整行新增框整张卡片；单独改标题也高亮', () => {
+    assert.equal(DEFAULT_CONFIG.highlightStyle, 'row');
+    assert.equal(getRootThemeClass({ theme: 'dark', highlightStyle: 'row' }), 'acu-theme-dark acu-hl-row');
+    assert.equal(getRootThemeClass({ theme: 'dark', highlightStyle: 'text' }), 'acu-theme-dark');
+
+    const { tablesByName } = processJsonData({
+        sheet_i: { uid: 'sheet_i', name: '随身清单', orderNo: 0, content: [['row_id', '名称', '说明'], ['1', '怀表', '停在三点'], ['2', '钥匙', '生锈'], ['3', '车票', '已过期']] },
+    }, null);
+    const html = renderTablePanelHtml(tablesByName['随身清单'], {
+        currentPage: 1, searchTerm: '', pendingDeletes: new Map(), isMultiSelectMode: false, regularTables: tablesByName,
+        diffMap: new Set(['sheet_i::cell::1::1', 'sheet_i::cell::2::2', 'sheet_i::row::3']),
+    }, DEFAULT_CONFIG);
+    const cards = html.split('<div class="acu-data-card').slice(1);
+    assert.match(cards[0], /acu-card-header acu-cell-changed/);
+    assert.match(cards[0], /acu-editable-title acu-highlight-changed/);
+    assert.equal(cards[0].includes('acu-card-new'), false);
+    assert.match(cards[1], /acu-card-row acu-cell [^"]*acu-cell-changed/);
+    assert.equal(/acu-card-header acu-cell-changed/.test(cards[1]), false);
+    assert.ok(cards[2].startsWith(' acu-card-new'));
+});
+
+test('表格特化列表：先分组再分页、收起时提示更新与搜索命中的字段、展开后显示全文', () => {
+    const memo = [['row_id', '备忘标题', '类型', '详细内容', '当前状态', '相关时间', '重要程度', '后续结果']];
+    ['已收束', '进行中', '待处理', '已逾期', '进行中（等回信）', '未完成'].forEach((st, i) => {
+        memo.push([String(i + 1), `事项${i + 1}`, '杂事', `正文${i + 1}`, st, '第1日', '高', `结果${i + 1}`]);
+    });
+    const { tablesByName } = processJsonData({ sheet_m: { uid: 'sheet_m', name: '备忘录', orderNo: 0, content: memo } }, null);
+    const cfg = { ...DEFAULT_CONFIG, itemsPerPage: 3, specializations: { rules: { checklist: { enabled: true } } } };
+    const render = extra => renderTablePanelHtml(tablesByName['备忘录'], {
+        currentPage: 1, searchTerm: '', pendingDeletes: new Map(), isMultiSelectMode: false,
+        regularTables: tablesByName, diffMap: new Set(), specRowOpen: new Map(), ...extra,
+    }, cfg);
+    const titles = html => [...html.matchAll(/acu-spec-row-title">(?:<span class="acu-hl-inline">)?([^<]+)/g)].map(m => m[1]);
+
+    assert.deepEqual(titles(render()), ['事项4', '事项2', '事项5'], '同组条目不应被拆散到不同页');
+    assert.deepEqual(titles(render({ currentPage: 2 })), ['事项3', '事项6', '事项1'], '「未完成」不算已完成，已收束排最后');
+    assert.ok(render().includes('进行中（等回信）'), '状态原文比组名详细时应显示原文');
+
+    const diffMap = new Set(['sheet_m::cell::4::7']);
+    const closed = render({ diffMap });
+    assert.ok(closed.includes('acu-card-changed') && closed.includes('更新：后续结果'));
+    assert.equal(closed.includes('结果4'), false, '收起时不渲染完整字段');
+    assert.ok(render({ searchTerm: '结果4' }).includes('匹配：后续结果'));
+
+    const opened = render({ diffMap, specRowOpen: new Map([['sheet_m::4', true]]) });
+    assert.ok(opened.includes('结果4') && opened.includes('正文4') && opened.includes('aria-expanded="true"'));
+    assert.equal(opened.includes('更新：后续结果'), false, '展开后直接高亮字段，不再提示');
+});
+
+test('表格特化列表：排列方式选网格时仍为卡片；沿用旧默认关键词的配置自动补上新关键词', () => {
+    const table = {
+        key: 's', name: '物品表', headers: ['row_id', '物品名称', '类型', '说明'], visibleColIndices: [1, 2, 3],
+        rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '扳手', '工具', '维修'] }],
+        locks: { rows: new Set(), cols: new Set(), cells: new Set() },
+    };
+    const res = upsertSpecializationConfig(DEFAULT_CONFIG, { name: '图鉴', baseLayout: 'catalog', style: { arrangement: 'grid' } });
+    const html = renderSpecializedRowsHtml(
+        res.id, table, [{ row: table.rows[0] }],
+        { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {} },
+        { ...DEFAULT_CONFIG, specializations: res.specializations }
+    );
+    assert.ok(html.includes('acu-spec-catalog-card') && !html.includes('acu-spec-list'));
+
+    const oldDefaults = ['物品', '背包', '道具', '装备', '装扮', '藏品', 'inventory', 'item', 'outfit'];
+    const match = keywords => matchSpecializationByKeywords('世界地图点', {
+        ...DEFAULT_CONFIG, specializations: { rules: { catalog: { enabled: true, keywords } } },
+    });
+    assert.equal(match(oldDefaults), 'catalog');
+    assert.equal(match(['物品']), 'default', '用户改过的关键词保持不变');
 });

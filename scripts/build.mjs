@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '收藏夹保存完整内容，跨聊天可用，可编辑并发送到表格；设置页重做并支持搜索；修复删除的行又回来；书签按聊天分开保存；手机横滑面板不再误触酒馆的切换/重新生成；刷新后保持页码与滚动位置；后台刷新大幅提速';
+const LATEST_CHANGELOG = '表格特化模板重做：时间线、备忘清单、人物名册、分类目录改为一行一条、分组显示、点击展开全文；更新高亮新增「整行 / 文字」两种样式，默认整行；设置页分组标题移到设置行上方，窗口收窄';
 
 const SCRIPT_META = {
     type: 'script',

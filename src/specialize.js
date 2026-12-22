@@ -1,6 +1,7 @@
 /**
  * 独立表格特化系统（通用、零模板写死、全量可视化自由定制）：
- * 1. 内置 5 套通用特化页面（选项列表 / 纪要时间线 / 任务备忘清单 / 物品图鉴格 / 人物档案卡）及内置匹配关键词
+ * 1. 内置 5 套通用特化页面（选项列表 / 纪要时间线 / 任务备忘清单 / 分类目录 / 人物名册）及内置匹配关键词
+ *    除选项列表外都是「先扫一眼，点开看全文」的列表：一行一条，按状态 / 在场 / 类型分组，点击展开完整字段
  * 2. 支持自由新建/编辑/删除/导入/导出多套自定义特化模板，且支持对每套特化深度自由定制：
  *    - 排列方式（跟随全局 / 横向多卡 / 单列通栏 / 自适应网格 / 时间线 / 选项条）
  *    - 外观风格（独立卡片宽度、专属强调色、圆角、排布密度、顶栏装饰、正文单列/双列/胶囊流、字段名显隐）
@@ -15,10 +16,11 @@ import {
     buildCharacterRefIndex,
     computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
-    isDialogueAlignEnabled,
     isDiceCharPreviewEnabled,
-    renderDialogueHtml,
+    isDiceDisplayCompatEnabled,
+    isDiceInvalidValue,
     renderDiceCellContent,
+    replaceUserPlaceholders,
 } from './diceCompat.js';
 import { isRowBookmarked } from './favorites.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
@@ -39,7 +41,8 @@ export const SPEC_BASE_LAYOUTS = [
     { id: 'card', name: '自由信息卡' },
     { id: 'timeline', name: '纪要时间线' },
     { id: 'checklist', name: '任务备忘清单' },
-    { id: 'catalog', name: '物品图鉴格' },
+    { id: 'character', name: '人物名册' },
+    { id: 'catalog', name: '分类目录' },
     { id: 'option', name: '选项列表' },
 ];
 
@@ -342,7 +345,9 @@ export function getNormalizedSpecializations(config) {
         const enabled = savedRule && typeof savedRule.enabled === 'boolean'
             ? savedRule.enabled
             : def.defaultEnabled;
-        const keywords = savedRule && Array.isArray(savedRule.keywords)
+        const isLegacyDefault = Boolean(def.legacyKeywords && Array.isArray(savedRule?.keywords)
+            && savedRule.keywords.join() === def.legacyKeywords.join());
+        const keywords = savedRule && Array.isArray(savedRule.keywords) && !isLegacyDefault
             ? parseKeywordInput(savedRule.keywords)
             : [...def.defaultKeywords];
         const customName = savedRule && typeof savedRule.name === 'string' && savedRule.name.trim()
@@ -726,6 +731,16 @@ function isCellHighlighted(table, row, cIdx, state, config, isRowNew) {
     );
 }
 
+/** 「文字」高亮样式：纯文本紧贴文字上色；气泡、标签、关系列表自身已有高亮规则，不再包一层 */
+export function wrapChangedText(rendered) {
+    const html = rendered.contentHtml;
+    const hasRichChild = rendered.isRichBlock
+        || html.includes('acu-badge')
+        || html.includes('acu-tag-container')
+        || html.includes('acu-num-compound');
+    return hasRichChild ? html : `<span class="acu-hl-inline">${html}</span>`;
+}
+
 function renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew) {
     if (!progressCols || progressCols.length === 0) return '';
     const headers = table.headers || [];
@@ -763,14 +778,13 @@ function renderProgressRowsHtml(table, row, progressCols, state, config, isRowNe
     return `<div class="acu-spec-progress-group">${blocks.join('')}</div>`;
 }
 
-function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet) {
+function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet, badgeEligibleCols) {
     const headers = table.headers || [];
     const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
     const bodyLayout = style?.bodyLayout || 'list';
     const isGridMode = bodyLayout === 'grid';
     const isChipsMode = bodyLayout === 'chips';
     const showLabels = style?.showLabels !== false;
-    const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
     const prepared = [];
 
     for (const cIdx of colIndices) {
@@ -792,15 +806,19 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
         const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
         const isHighlightedCol = Boolean(highlightColSet && highlightColSet.has(cIdx));
         const isFullWidth = isHighlightedCol || rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || hasBreak;
-        prepared.push({ cIdx, rendered, isFullWidth, isHighlightedCol });
+        const isWide = isFullWidth || trimmed.length > 12;
+        prepared.push({ cIdx, rendered, isFullWidth, isHighlightedCol, isWide });
     }
 
     const rows = [];
     let gridColCount = 0;
     for (let i = 0; i < prepared.length; i++) {
-        const { cIdx, rendered, isFullWidth, isHighlightedCol } = prepared[i];
+        const { cIdx, rendered, isFullWidth, isHighlightedCol, isWide } = prepared[i];
         const cellLocked = isCellLocked(table, row.dataRowIdx, cIdx);
-        const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
+        const isChanged = isCellHighlighted(table, row, cIdx, state, config, isRowNew);
+        const hlCls = isChanged ? 'acu-highlight-changed' : '';
+        const changedCls = isChanged ? 'acu-cell-changed' : '';
+        const valueHtml = isChanged ? wrapChangedText(rendered) : rendered.contentHtml;
         const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
         const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
         const hideLabelCls = (!showLabels || rendered.hideLabel) ? 'acu-hide-label' : '';
@@ -808,9 +826,9 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
 
         if (isChipsMode && !isFullWidth) {
             rows.push(`
-                <div class="acu-cell acu-spec-chip-item ${emphCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
+                <div class="acu-cell acu-spec-chip-item ${emphCls} ${lockedCls} ${changedCls}" ${buildCellAttrs(table, row, cIdx)}>
                     ${showLabels ? `<span class="acu-spec-chip-key">${escapeHtml(rendered.headerName)}${lockTag}</span>` : ''}
-                    <span class="acu-spec-chip-val ${hlCls}">${rendered.contentHtml}</span>
+                    <span class="acu-spec-chip-val ${hlCls}">${valueHtml}</span>
                 </div>
             `);
             continue;
@@ -831,9 +849,9 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
             }
         }
         rows.push(`
-            <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${emphCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
+            <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${isWide ? 'acu-row-wide' : ''} ${hideLabelCls} ${emphCls} ${lockedCls} ${changedCls}" ${buildCellAttrs(table, row, cIdx)}>
                 <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
-                <div class="acu-card-value ${hlCls}">${rendered.contentHtml}</div>
+                <div class="acu-card-value ${hlCls}">${valueHtml}</div>
             </div>
         `);
     }
@@ -914,10 +932,339 @@ function buildSpecContainerMeta(specDef) {
     };
 }
 
+/** 卡片骨架下各布局自动识别标题列与顶部小标签列的规则 */
+const SPEC_CARD_PATTERNS = {
+    card: { title: /名称|姓名|标题|地点|name|title/i, badges: null },
+    catalog: {
+        title: /名称|物品|道具|装备|装扮|技能|武器|name|item/i,
+        badges: /类型|分类|品质|稀有|等级|熟练|数量|状态|type|category|rarity|status|count|level/i,
+    },
+    checklist: {
+        title: /标题|名称|任务|目标|事项|走向|title|name|quest|task/i,
+        badges: /状态|进度|阶段|重要|优先|紧急|期限|截止|时间|status|state|priority|importance|due/i,
+    },
+    character: {
+        title: /姓名|名称|名字|角色名|人物名|name/i,
+        badges: /性别|年龄|在场|状态|地点|位置|职业|阵营|种族|等级|gender|age|status|location/i,
+    },
+};
+
+/**
+ * 列表模板的列识别规则（用户在编辑器里指定的列优先）：
+ * side 左侧栏（仅时间线） / group 分组列 / tags 行尾短信息 / desc 标题旁的一句话
+ * 每个数组内按先后顺序尝试，前一条没命中才用下一条；side 与 tags 则每条规则各取一列
+ */
+const SPEC_LIST_RULES = {
+    timeline: {
+        title: [/概览|标题|摘要|事件名|主题|title|summary/i, /写作|作者|角色|人物|author/i],
+        side: [/时间|日期|跨度|年份|纪元|date|time/i, /编码|索引|编号|am码|am_code|序号/i],
+        group: [],
+        tags: [/类型|分类|标签|type|tag/i],
+        desc: [/纪要|内容|正文|经过|详情|记录|描述|content|detail/i],
+    },
+    checklist: {
+        title: [/标题|名称|任务|目标|事项|走向|title|name|quest|task/i],
+        side: [],
+        group: [/状态|进度|完成|阶段|status|state/i],
+        tags: [/重要|优先|紧急|priority|importance/i, /时间|期限|截止|日期|due|date|time/i],
+        desc: [/详细|内容|详情|描述|说明|detail|content/i],
+    },
+    character: {
+        title: [/姓名|名称|名字|角色名|人物名|name/i],
+        side: [],
+        group: [/在场|presence/i, /状态|status/i],
+        tags: [/地点|位置|location/i],
+        desc: [/一句话|介绍|简介|intro|bio/i, /身份|头衔|称号|identity/i],
+    },
+    catalog: {
+        title: [/名称|物品|道具|装备|装扮|技能|武器|详细地点|name|item/i],
+        side: [],
+        group: [/类型|分类|category|type/i],
+        tags: [/状态|status/i, /熟练|等级|品质|稀有|数量|关联|次要地区|level|rarity|count/i],
+        desc: [/说明|描述|效果|介绍|简介|desc/i, /来历|意义|寓意/],
+    },
+};
+
+const GROUP_LABEL_MAX = 10;
+const GROUP_COUNT_MAX = 12;
+// null 是未识别状态的位置
+const CHECKLIST_GROUP_ORDER = [/逾期|超时/, /进行|执行/, /待回应|等待/, /待|未/, null, /暂缓|搁置/];
+
+function resolveListLayoutId(specDef) {
+    if (specDef.style?.arrangement === 'timeline') return 'timeline';
+    return specDef.baseLayout || specDef.id;
+}
+
+/** 是否按「一行一条、点击展开」的列表渲染；排列方式选了网格或横向时仍按卡片渲染 */
+export function isSpecListLayout(specDef) {
+    if (!specDef || (specDef.baseLayout || specDef.id) === 'option') return false;
+    const layout = resolveListLayoutId(specDef);
+    if (layout === 'timeline') return true;
+    const arrangement = specDef.style?.arrangement;
+    return Boolean(SPEC_LIST_RULES[layout]) && arrangement !== 'grid' && arrangement !== 'scroll';
+}
+
+/** 内容竖向排布、面板需要上下滚动的特化样式 */
+export function isSpecVerticalPanel(specDef) {
+    return isSpecListLayout(specDef) || ['full', 'grid'].includes(specDef?.style?.arrangement);
+}
+
+function isDoneStatus(text) {
+    return /完成|收束|结束|已解决|关闭|done|closed|resolved/i.test(text) && !/未|待/.test(text);
+}
+
+function readListCell(row, cIdx, config) {
+    if (!(cIdx > 0)) return '';
+    const text = normalizeDisplayNewlines(normalizeCellValue(row.cells[cIdx])).trim();
+    if (!text || text === 'auto_merged' || isDiceInvalidValue(text)) return '';
+    return isDiceDisplayCompatEnabled(config) ? replaceUserPlaceholders(text) : text;
+}
+
+function resolveListPlan(specDef, table) {
+    const layout = resolveListLayoutId(specDef);
+    const rule = SPEC_LIST_RULES[layout];
+    const mapping = sanitizeMapping(specDef.mapping);
+    const headers = table.headers || [];
+    const visibleCols = (table.visibleColIndices || []).filter(cIdx =>
+        !headerMatchesKeywords(normalizeCellValue(headers[cIdx]), mapping.hiddenCols)
+    );
+    const used = new Set();
+    const pick = (keywords, patterns) => {
+        let col = findColByKeywordsOrPattern(headers, visibleCols, keywords, null, used);
+        for (const pattern of patterns) {
+            if (col > 0) break;
+            col = findColByKeywordsOrPattern(headers, visibleCols, null, pattern, used);
+        }
+        if (col > 0) used.add(col);
+        return col;
+    };
+
+    let titleCol = pick(mapping.titleCols, rule.title);
+    if (titleCol <= 0 && layout !== 'timeline' && visibleCols.length > 0) {
+        titleCol = visibleCols[0];
+        used.add(titleCol);
+    }
+    // 用户指定的列先占位，避免被自动规则拿去做别的用途
+    let tagCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
+    tagCols.forEach(c => used.add(c));
+    const progressCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.progressCols, null, used, 6);
+    progressCols.forEach(c => used.add(c));
+    let descCol = pick(mapping.subtitleCols, []);
+    const sideCols = rule.side.map(pattern => pick(null, [pattern])).filter(c => c > 0);
+    const groupCol = pick(null, rule.group);
+    if (mapping.badgeCols.length === 0) {
+        tagCols = rule.tags.map(pattern => pick(null, [pattern])).filter(c => c > 0);
+    }
+    if (descCol <= 0) descCol = pick(null, rule.desc);
+    if (titleCol <= 0) {
+        titleCol = visibleCols.find(c => !used.has(c)) ?? descCol;
+        if (titleCol === descCol) descCol = -1;
+    }
+    return { layout, mapping, headers, visibleCols, titleCol, sideCols, groupCol, tagCols, progressCols, descCol };
+}
+
+function resolveGroupLabel(layout, text) {
+    const label = text.split(/[，,。；;（(\n]/)[0].trim();
+    if (layout === 'character') {
+        if (/离场|不在场|退场/.test(label)) return '离场';
+        if (/在场/.test(label)) return '在场';
+    }
+    return label;
+}
+
+function resolveGroupRank(layout, label) {
+    if (!label) return 90;
+    if (layout === 'character') return label === '在场' ? 0 : (label === '离场' ? 2 : 1);
+    if (layout !== 'checklist') return 0;
+    if (isDoneStatus(label)) return 99;
+    const idx = CHECKLIST_GROUP_ORDER.findIndex(re => re && re.test(label));
+    return idx >= 0 ? idx : CHECKLIST_GROUP_ORDER.indexOf(null);
+}
+
+/**
+ * 给列表模板的行分组排序。须在分页前调用，同组条目才不会被拆散到不同页。
+ * 分组列的内容是长句或取值过多时不分组，该列改为行尾短信息显示
+ */
+export function arrangeSpecRows(specDef, table, items, config) {
+    if (!isSpecListLayout(specDef)) return items;
+    const { layout, groupCol } = resolveListPlan(specDef, table);
+    if (!(groupCol > 0)) return items;
+
+    const labelOf = row => resolveGroupLabel(layout, readListCell(row, groupCol, config));
+    const firstSeen = new Map();
+    for (const row of table.rows) {
+        const label = labelOf(row);
+        if (label.length > GROUP_LABEL_MAX) return items;
+        if (!firstSeen.has(label)) firstSeen.set(label, firstSeen.size);
+        if (firstSeen.size > GROUP_COUNT_MAX) return items;
+    }
+    if (firstSeen.size === 1 && firstSeen.has('')) return items;
+
+    const counts = new Map();
+    const arranged = items.map(item => {
+        const label = item.isBookmarked ? '' : labelOf(item.row);
+        const key = item.isBookmarked ? 'bookmark' : `value:${label}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+        return {
+            ...item,
+            group: {
+                key,
+                value: label,
+                label: item.isBookmarked ? '书签' : (label || '未填写'),
+                rank: item.isBookmarked ? -1 : resolveGroupRank(layout, label),
+                order: item.isBookmarked ? 0 : firstSeen.get(label),
+            },
+        };
+    });
+    for (const item of arranged) item.group.count = counts.get(item.group.key);
+    return arranged.sort((x, y) => x.group.rank - y.group.rank || x.group.order - y.group.order);
+}
+
+function formatFieldNames(headers, cols) {
+    const names = cols.map(c => normalizeCellValue(headers[c]).trim() || `列${c}`);
+    return names.length > 4 ? `${names.slice(0, 4).join('、')} 等 ${names.length} 项` : names.join('、');
+}
+
+function renderSpecListHtml(specDef, table, slicedRows, state, config) {
+    const plan = resolveListPlan(specDef, table);
+    const { layout, mapping, headers, visibleCols, titleCol, sideCols, groupCol, tagCols, progressCols, descCol } = plan;
+    if (visibleCols.length === 0) return null;
+    const items = slicedRows.some(item => item.group)
+        ? slicedRows
+        : arrangeSpecRows(specDef, table, slicedRows, config);
+
+    const { style, classStr, inlineStyle } = buildSpecContainerMeta(specDef);
+    const attrTableName = escapeAttr(table.name);
+    const iconClass = specDef.icon || getIconForTableName(table.name);
+    const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
+    const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
+    const searchTerm = String(state.searchTerm || '').trim().toLowerCase();
+    const bodyViewCls = style.bodyLayout === 'grid'
+        ? 'view-grid'
+        : (style.bodyLayout === 'chips' ? 'view-chips' : 'view-list');
+    const highlightColSet = new Set(
+        visibleCols.filter(cIdx => headerMatchesKeywords(normalizeCellValue(headers[cIdx]), mapping.highlightCols))
+    );
+
+    const renderRow = ({ row, group }) => {
+        const realIndex = row.dataRowIdx;
+        const rowKey = `${table.key}::${row.rowId}`;
+        const savedOpen = state.specRowOpen?.get(rowKey);
+        // 只有一条记录的表（如主角信息）没有「扫一眼」的必要，默认展开
+        const isOpen = typeof savedOpen === 'boolean' ? savedOpen : table.rows.length === 1;
+        const isPendingDelete = state.pendingDeletes.has(rowKey);
+        const rowLocked = isRowLocked(table, realIndex);
+        const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
+        const isChanged = cIdx => isCellHighlighted(table, row, cIdx, state, config, isRowNew);
+        const markText = (cIdx, html) => (isChanged(cIdx) ? `<span class="acu-hl-inline">${html}</span>` : html);
+
+        const rawTitle = readListCell(row, titleCol, config);
+        const titleText = rawTitle
+            ? (layout === 'timeline' ? rawTitle : formatCardTitleDisplay(table.name, rawTitle, config))
+            : (layout === 'timeline' ? `第 ${realIndex + 1} 条` : '未命名');
+        const groupText = readListCell(row, groupCol, config);
+        const isDone = layout === 'checklist' && isDoneStatus(groupText);
+
+        // 展开后行首的短信息可点开单元格菜单；收起时整行只负责展开，避免误触
+        const shownCols = new Set([titleCol]);
+        const renderShort = (cIdx, cls) => {
+            const text = readListCell(row, cIdx, config);
+            if (!text) return '';
+            shownCols.add(cIdx);
+            const warnCls = /逾期|紧急|损坏|遗失|危险/.test(text) ? 'is-warn' : '';
+            const cellAttrs = isOpen ? buildCellAttrs(table, row, cIdx) : '';
+            const headerName = normalizeCellValue(headers[cIdx]).trim();
+            return `<span class="${cls} ${warnCls} ${isOpen ? 'acu-cell' : ''}" ${cellAttrs} title="${escapeAttr(`${headerName}：${text}`)}">${text.length === 1 ? `${escapeHtml(headerName)} ` : ''}${markText(cIdx, escapeHtml(text))}</span>`;
+        };
+        const sideHtml = sideCols.map(cIdx => renderShort(cIdx, 'acu-spec-row-side-item')).join('');
+        // 分组标题已经写明状态时不在行内重复；「书签」组、未分组、或原文比组名更详细时才显示
+        const showGroupTag = groupCol > 0 && (!group || group.value !== groupText);
+        const tagsHtml = [...(showGroupTag ? [groupCol] : []), ...tagCols]
+            .map(cIdx => renderShort(cIdx, 'acu-spec-row-tag'))
+            .join('');
+        const descText = isOpen ? '' : readListCell(row, descCol, config).replace(/\s*\n\s*/g, ' ');
+
+        const changedCols = visibleCols.filter(isChanged);
+        const hints = [];
+        if (!isOpen && isRowNew) {
+            hints.push('<span class="acu-spec-row-hint-item is-update">新增</span>');
+        } else if (!isOpen && changedCols.length > 0) {
+            hints.push(`<span class="acu-spec-row-hint-item is-update">更新：${escapeHtml(formatFieldNames(headers, changedCols))}</span>`);
+        }
+        if (!isOpen && searchTerm) {
+            const hitCols = visibleCols.filter(cIdx => normalizeCellValue(row.cells[cIdx]).toLowerCase().includes(searchTerm));
+            if (hitCols.length > 0 && !hitCols.some(cIdx => shownCols.has(cIdx))) {
+                hints.push(`<span class="acu-spec-row-hint-item">匹配：${escapeHtml(formatFieldNames(headers, hitCols))}</span>`);
+            }
+        }
+
+        let bodyHtml = '';
+        if (isOpen) {
+            const bodyCols = visibleCols.filter(cIdx => !shownCols.has(cIdx) && !progressCols.includes(cIdx));
+            const fieldsHtml = renderStandardFieldRows(table, row, bodyCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet, badgeEligibleCols);
+            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
+            bodyHtml = `
+                <div class="acu-spec-row-body">
+                    ${progressHtml}
+                    ${(fieldsHtml || !progressHtml) ? `<div class="acu-card-body ${bodyViewCls}">${fieldsHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>` : ''}
+                </div>
+            `;
+        }
+
+        const leadingHtml = mapping.headerStyle === 'auto'
+            ? renderCustomIconSlotHtml(table.name, rawTitle, { sizeClass: 'sm' })
+            : renderHeaderLeadingBadge(table, rawTitle, titleText, realIndex, mapping.headerStyle, iconClass);
+        const isHeadChanged = isOpen && !isRowNew && [...shownCols].some(isChanged);
+        const rowCls = [
+            isOpen ? 'is-open' : '',
+            isDone ? 'is-done' : '',
+            isRowNew ? 'acu-card-new' : (!isOpen && changedCols.length > 0 ? 'acu-card-changed' : ''),
+            isPendingDelete ? 'acu-card-selected' : '',
+            rowLocked ? 'acu-card-locked' : '',
+        ].filter(Boolean).join(' ');
+
+        return `
+            <div class="acu-data-card acu-spec-row ${rowCls}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                <div class="acu-spec-row-head ${isHeadChanged ? 'acu-cell-changed' : ''}" data-spec-row-key="${escapeAttr(rowKey)}" data-open="${isOpen}">
+                    ${sideCols.length > 0 ? `<div class="acu-spec-row-side">${sideHtml}</div>` : ''}
+                    ${leadingHtml ? `<div class="acu-spec-row-lead">${leadingHtml}</div>` : ''}
+                    <div class="acu-spec-row-main">
+                        <span class="acu-spec-row-title">${markText(titleCol, escapeHtml(titleText))}</span>
+                        ${descText ? `<span class="acu-spec-row-desc">${markText(descCol, escapeHtml(descText))}</span>` : ''}
+                    </div>
+                    ${tagsHtml ? `<div class="acu-spec-row-tags">${tagsHtml}</div>` : ''}
+                    <div class="acu-spec-row-controls">
+                        ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
+                        ${renderBookmarkButton(table, row, rawTitle || titleText)}
+                        ${renderMultiSelectBox(table, row, state)}
+                        <button type="button" class="acu-spec-row-toggle" aria-expanded="${isOpen}" aria-label="${isOpen ? '收起' : '展开'}" title="${isOpen ? '收起' : '展开'}"><i class="fa-solid fa-chevron-down"></i></button>
+                    </div>
+                </div>
+                ${hints.length > 0 ? `<div class="acu-spec-row-hint">${hints.join('')}</div>` : ''}
+                ${bodyHtml}
+            </div>
+        `;
+    };
+
+    let lastGroupKey = '';
+    const listHtml = items.map(item => {
+        let groupHtml = '';
+        if (item.group && item.group.key !== lastGroupKey) {
+            lastGroupKey = item.group.key;
+            const warnCls = /逾期|损坏|遗失/.test(item.group.label) ? 'is-warn' : '';
+            groupHtml = `<div class="acu-spec-group-head ${warnCls}"><span>${escapeHtml(item.group.label)}</span><span class="acu-spec-group-count">${item.group.count}</span></div>`;
+        }
+        return groupHtml + renderRow(item);
+    }).join('');
+
+    return `<div class="acu-spec-list acu-spec-list-${layout} ${classStr}" style="${escapeAttr(inlineStyle)}">${listHtml}</div>`;
+}
+
 function renderBySpecDef(specDef, table, slicedRows, state, config) {
     if (!specDef) return null;
     const layout = specDef.baseLayout || specDef.id;
     if (layout === 'option') return null;
+    if (isSpecListLayout(specDef)) return renderSpecListHtml(specDef, table, slicedRows, state, config);
 
     const mapping = sanitizeMapping(specDef.mapping);
     const { style, classStr, inlineStyle } = buildSpecContainerMeta(specDef);
@@ -948,329 +1295,16 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
         return cols;
     };
 
-    // ===== 1. 纪要时间线 (timeline) =====
-    if (layout === 'timeline' || style.arrangement === 'timeline') {
-        const used = new Set();
-        const headlineCol = findColByKeywordsOrPattern(
-            headers,
-            visibleCols,
-            mapping.titleCols,
-            /概览|标题|摘要|事件名|主题|title|summary/i,
-            used
-        );
-        if (headlineCol > 0) used.add(headlineCol);
-
-        let metaCols = [];
-        if (mapping.badgeCols.length > 0) {
-            metaCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
-            metaCols.forEach(c => used.add(c));
-        } else {
-            const codeCol = findColByKeywordsOrPattern(headers, visibleCols, null, /编码|索引|编号|am码|am_code|序号/i, used);
-            if (codeCol > 0) { used.add(codeCol); metaCols.push(codeCol); }
-            const timeCol = findColByKeywordsOrPattern(headers, visibleCols, null, /时间|日期|跨度|年份|纪元|发生|date|time/i, used);
-            if (timeCol > 0) { used.add(timeCol); metaCols.push(timeCol); }
-            const tagCol = findColByKeywordsOrPattern(headers, visibleCols, null, /写作|作者|角色|人物|类型|分类|标签|author|type|tag/i, used);
-            if (tagCol > 0) { used.add(tagCol); metaCols.push(tagCol); }
-        }
-
-        const quoteCol = findColByKeywordsOrPattern(
-            headers,
-            visibleCols,
-            mapping.subtitleCols,
-            /对话|台词|摘录|引语|quote|dialogue/i,
-            used
-        );
-        if (quoteCol > 0) used.add(quoteCol);
-        const progressCols = resolveProgressCols(used);
-        const bodyCols = visibleCols.filter(c => !used.has(c));
+    // 信息卡：自由信息卡骨架，以及排列方式选了「网格 / 横向」的列表骨架
+    const cardPatterns = SPEC_CARD_PATTERNS[layout];
+    if (cardPatterns) {
         const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
-
-        const itemsHtml = slicedRows.map(({ row }) => {
-            const realIndex = row.dataRowIdx;
-            const deleteKey = `${table.key}::${row.rowId}`;
-            const isPendingDelete = state.pendingDeletes.has(deleteKey);
-            const rowLocked = isRowLocked(table, realIndex);
-            const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-            const selfContext = { tableName: table.name, dataRowIdx: realIndex };
-
-            const metaPills = [];
-            metaCols.forEach((cIdx, idx) => {
-                if (cIdx <= 0) return;
-                const val = normalizeCellValue(row.cells[cIdx]).trim();
-                if (!val || val === 'auto_merged') return;
-                const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                const pillCls = idx === 0 ? 'acu-spec-pill-accent' : 'acu-spec-pill';
-                const rendered = renderDiceCellContent({
-                    rawHeaderName: normalizeCellValue(headers[cIdx]) || '',
-                    cell: val,
-                    config,
-                    charRefIndex,
-                    selfContext,
-                    allowHideLabel: false,
-                    hideInvalid: true,
-                    shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
-                });
-                if (!rendered.shouldRender) return;
-                metaPills.push(`<span class="acu-cell ${pillCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(rendered.headerName)}">${rendered.contentHtml}</span>`);
-            });
-            if (metaPills.length === 0) {
-                metaPills.push(`<span class="acu-spec-pill-accent">#${realIndex + 1}</span>`);
-            }
-
-            let headlineHtml = '';
-            if (headlineCol > 0) {
-                const hVal = normalizeCellValue(row.cells[headlineCol]).trim();
-                if (hVal && hVal !== 'auto_merged') {
-                    const hlCls = isCellHighlighted(table, row, headlineCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    headlineHtml = `<div class="acu-cell acu-spec-tl-headline ${hlCls}" ${buildCellAttrs(table, row, headlineCol)}>${escapeHtmlWithLineBreaks(hVal)}</div>`;
-                }
-            }
-
-            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-
-            const bodyHtml = bodyCols.map(cIdx => {
-                const val = normalizeCellValue(row.cells[cIdx]).trim();
-                if (!val || val === 'auto_merged') return '';
-                const rendered = renderDiceCellContent({
-                    rawHeaderName: normalizeCellValue(headers[cIdx]) || `列${cIdx}`,
-                    cell: val,
-                    config,
-                    charRefIndex,
-                    selfContext,
-                    allowHideLabel: false,
-                    hideInvalid: true,
-                    shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
-                });
-                if (!rendered.shouldRender) return '';
-                const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                const emphCls = highlightColSet.has(cIdx) ? 'acu-spec-field-emphasis' : '';
-                return `
-                    <div class="acu-cell acu-spec-tl-body-block ${emphCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)}>
-                        ${(style.showLabels && bodyCols.length > 1) ? `<span class="acu-spec-inline-label">${escapeHtml(rendered.headerName)}：</span>` : ''}
-                        <span class="acu-spec-tl-text">${rendered.contentHtml}</span>
-                    </div>
-                `;
-            }).join('');
-
-            let quoteHtml = '';
-            if (quoteCol > 0) {
-                const qVal = normalizeCellValue(row.cells[quoteCol]).trim();
-                if (qVal && qVal !== 'auto_merged' && qVal !== '无' && qVal !== '暂无') {
-                    const dialogueHtml = isDialogueAlignEnabled(config) ? renderDialogueHtml(qVal) : '';
-                    const hlCls = isCellHighlighted(table, row, quoteCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${dialogueHtml || escapeHtmlWithLineBreaks(qVal)}</span></div>`;
-                }
-            }
-
-            return `
-                <div class="acu-spec-tl-item">
-                    <div class="acu-spec-tl-rail"><span class="acu-spec-tl-dot ${isRowNew ? 'is-new' : ''}"></span></div>
-                    <div class="acu-spec-tl-card acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                        <div class="acu-spec-tl-header">
-                            <div class="acu-spec-meta-row">
-                                ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
-                                ${metaPills.join('')}
-                            </div>
-                            <div style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
-                                ${renderBookmarkButton(table, row, (headlineCol > 0 && normalizeCellValue(row.cells[headlineCol]).trim()) || normalizeCellValue(row.cells[visibleCols[0] || 1]).trim() || `#${realIndex + 1}`)}
-                                ${renderMultiSelectBox(table, row, state)}
-                            </div>
-                        </div>
-                        ${headlineHtml}
-                        ${progressHtml}
-                        <div class="acu-spec-tl-body">${bodyHtml || '<div class="acu-empty-hint">暂无记录</div>'}</div>
-                        ${quoteHtml}
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        return `<div class="acu-spec-timeline-list ${classStr}" style="${escapeAttr(inlineStyle)}">${itemsHtml}</div>`;
-    }
-
-    // ===== 2. 任务备忘清单 (checklist) =====
-    if (layout === 'checklist') {
-        const used = new Set();
-        const foundTitle = findColByKeywordsOrPattern(
-            headers,
-            visibleCols,
-            mapping.titleCols,
-            /标题|名称|任务|目标|事项|走向|title|name|quest|task/i,
-            used
-        );
-        const titleCol = foundTitle > 0 ? foundTitle : (visibleCols[0] || 1);
-        used.add(titleCol);
-        const statusCol = findColByKeywordsOrPattern(headers, visibleCols, null, /状态|进度|完成|阶段|status|state/i, used);
-        if (statusCol > 0) used.add(statusCol);
-
-        let extraBadges = [];
-        if (mapping.badgeCols.length > 0) {
-            extraBadges = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
-            extraBadges.forEach(c => used.add(c));
-        } else {
-            const priorityCol = findColByKeywordsOrPattern(headers, visibleCols, null, /重要|优先|紧急|级别|等级|难度|类型|priority|importance|type/i, used);
-            if (priorityCol > 0) { used.add(priorityCol); extraBadges.push(priorityCol); }
-            const dueCol = findColByKeywordsOrPattern(headers, visibleCols, null, /时间|期限|截止|日期|due|time/i, used);
-            if (dueCol > 0) { used.add(dueCol); extraBadges.push(dueCol); }
-        }
-        const subCol = findColByKeywordsOrPattern(headers, visibleCols, mapping.subtitleCols, null, used);
-        if (subCol > 0) used.add(subCol);
-        const progressCols = resolveProgressCols(used);
-        const restCols = visibleCols.filter(c => !used.has(c));
-
-        const cardsHtml = slicedRows.map(({ row }) => {
-            const realIndex = row.dataRowIdx;
-            const deleteKey = `${table.key}::${row.rowId}`;
-            const isPendingDelete = state.pendingDeletes.has(deleteKey);
-            const rowLocked = isRowLocked(table, realIndex);
-            const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-            const rawTitle = normalizeCellValue(row.cells[titleCol]).trim() || '未命名事项';
-            const statusText = statusCol > 0 ? normalizeCellValue(row.cells[statusCol]).trim() : '';
-            const isDone = /完成|收束|结束|已解决|关闭|done|closed|resolved/i.test(statusText);
-
-            const badges = [];
-            if (statusText && statusText !== 'auto_merged') {
-                const hlCls = isCellHighlighted(table, row, statusCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                badges.push(`<span class="acu-cell ${isDone ? 'acu-spec-pill-done' : 'acu-spec-pill-accent'} ${hlCls}" ${buildCellAttrs(table, row, statusCol)}>${escapeHtml(statusText)}</span>`);
-            }
-            for (const cIdx of extraBadges) {
-                const val = normalizeCellValue(row.cells[cIdx]).trim();
-                if (!val || val === 'auto_merged' || val === '暂无' || val === '无') continue;
-                const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                badges.push(`<span class="acu-cell acu-spec-pill ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(normalizeCellValue(headers[cIdx]))}">${escapeHtml(val)}</span>`);
-            }
-
-            let introHtml = '';
-            if (subCol > 0) {
-                const subVal = normalizeCellValue(row.cells[subCol]).trim();
-                if (subVal && subVal !== 'auto_merged' && subVal !== '暂无' && subVal !== '无') {
-                    const hlCls = isCellHighlighted(table, row, subCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, subCol)}>${escapeHtmlWithLineBreaks(subVal)}</div>`;
-                }
-            }
-
-            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
-
-            return `
-                <div class="acu-data-card acu-spec-task-card ${isDone ? 'is-done' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                    ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                    <div class="acu-card-header acu-spec-task-header">
-                        ${mapping.headerStyle === 'auto'
-                            ? renderCustomIconSlotHtml(table.name, rawTitle, {
-                                sizeClass: 'sm',
-                                fallbackHtml: `<i class="fa-solid ${isDone ? 'fa-circle-check' : 'fa-circle-dot'} acu-spec-task-icon ${isDone ? 'is-done' : ''}"></i>`,
-                            })
-                            : renderHeaderLeadingBadge(table, rawTitle, rawTitle, realIndex, mapping.headerStyle, iconClass)}
-                        <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, titleCol)} title="${escapeAttr(rawTitle)}">${escapeHtml(rawTitle)}</span>
-                        ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
-                        ${renderBookmarkButton(table, row, rawTitle)}
-                        ${renderMultiSelectBox(table, row, state)}
-                    </div>
-                    ${badges.length > 0 ? `<div class="acu-spec-subbar">${badges.join('')}</div>` : ''}
-                    ${introHtml}
-                    ${progressHtml}
-                    <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
-                </div>
-            `;
-        }).join('');
-
-        return `<div class="acu-card-grid acu-spec-checklist-grid ${classStr}" style="${escapeAttr(inlineStyle)}">${cardsHtml}</div>`;
-    }
-
-    // ===== 3. 人物档案卡 (character) =====
-    if (layout === 'character') {
         const used = new Set();
         const foundName = findColByKeywordsOrPattern(
             headers,
             visibleCols,
             mapping.titleCols,
-            /姓名|名称|名字|角色名|人物名|name/i,
-            used
-        );
-        const nameCol = foundName > 0 ? foundName : (visibleCols[0] || 1);
-        used.add(nameCol);
-        const introCol = findColByKeywordsOrPattern(
-            headers,
-            visibleCols,
-            mapping.subtitleCols,
-            /一句话|介绍|简介|身份|头衔|称号|intro|bio|identity/i,
-            used
-        );
-        if (introCol > 0) used.add(introCol);
-        const metaCols = findColsByKeywordsOrPattern(
-            headers,
-            visibleCols,
-            mapping.badgeCols,
-            /性别|年龄|在场|状态|地点|位置|职业|阵营|种族|等级|gender|age|status|location/i,
-            used,
-            5
-        );
-        metaCols.forEach(c => used.add(c));
-        const progressCols = resolveProgressCols(used);
-        const restCols = visibleCols.filter(c => !used.has(c));
-
-        const cardsHtml = slicedRows.map(({ row }) => {
-            const realIndex = row.dataRowIdx;
-            const deleteKey = `${table.key}::${row.rowId}`;
-            const isPendingDelete = state.pendingDeletes.has(deleteKey);
-            const rowLocked = isRowLocked(table, realIndex);
-            const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-            const rawName = normalizeCellValue(row.cells[nameCol]).trim() || '未命名角色';
-            const displayName = formatCardTitleDisplay(table.name, rawName, config);
-
-            const metaPills = metaCols.map(cIdx => {
-                const val = normalizeCellValue(row.cells[cIdx]).trim();
-                if (!val || val === 'auto_merged' || val === '暂无' || val === '无') return '';
-                const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                const isPresence = /在场/.test(val);
-                const cls = isPresence ? 'acu-spec-pill-done' : 'acu-spec-pill';
-                return `<span class="acu-cell ${cls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(normalizeCellValue(headers[cIdx]))}">${escapeHtml(val)}</span>`;
-            }).filter(Boolean);
-
-            let introHtml = '';
-            if (introCol > 0) {
-                const introVal = normalizeCellValue(row.cells[introCol]).trim();
-                if (introVal && introVal !== 'auto_merged' && introVal !== '暂无' && introVal !== '无') {
-                    const hlCls = isCellHighlighted(table, row, introCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, introCol)}>${escapeHtmlWithLineBreaks(introVal)}</div>`;
-                }
-            }
-
-            const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
-            const leadingStyle = mapping.headerStyle === 'auto' ? 'avatar' : mapping.headerStyle;
-
-            return `
-                <div class="acu-data-card acu-spec-char-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                    ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                    <div class="acu-card-header acu-spec-char-header">
-                        ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
-                        <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
-                        ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
-                        ${renderBookmarkButton(table, row, rawName)}
-                        ${renderMultiSelectBox(table, row, state)}
-                    </div>
-                    ${metaPills.length > 0 ? `<div class="acu-spec-subbar">${metaPills.join('')}</div>` : ''}
-                    ${introHtml}
-                    ${progressHtml}
-                    <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
-                </div>
-            `;
-        }).join('');
-
-        return `<div class="acu-card-grid acu-spec-char-grid ${classStr}" style="${escapeAttr(inlineStyle)}">${cardsHtml}</div>`;
-    }
-
-    // ===== 4. 物品图鉴格 (catalog) & 5. 自由信息卡 (card) =====
-    if (layout === 'catalog' || layout === 'card') {
-        const used = new Set();
-        const foundName = findColByKeywordsOrPattern(
-            headers,
-            visibleCols,
-            mapping.titleCols,
-            layout === 'catalog' ? /名称|物品|道具|装备|装扮|技能|武器|name|item/i : /名称|姓名|标题|地点|name|title/i,
+            cardPatterns.title,
             used
         );
         const nameCol = foundName > 0 ? foundName : (visibleCols[0] || 1);
@@ -1279,7 +1313,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
             headers,
             visibleCols,
             mapping.badgeCols,
-            layout === 'catalog' ? /类型|分类|品质|稀有|等级|熟练|数量|状态|type|category|rarity|status|count|level/i : null,
+            cardPatterns.badges,
             used,
             5
         );
@@ -1299,6 +1333,8 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
             const rawName = normalizeCellValue(row.cells[nameCol]).trim() || '未命名';
             const displayName = formatCardTitleDisplay(table.name, rawName, config);
 
+            const isTitleChanged = isCellHighlighted(table, row, nameCol, state, config, isRowNew);
+
             const badgePills = badgeCols.map((cIdx, i) => {
                 const val = normalizeCellValue(row.cells[cIdx]).trim();
                 if (!val || val === 'auto_merged' || val === '暂无' || val === '无') return '';
@@ -1316,14 +1352,14 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
             }
 
             const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
+            const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet, badgeEligibleCols);
 
             return `
-                <div class="acu-data-card acu-spec-catalog-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                <div class="acu-data-card acu-spec-catalog-card ${isRowNew ? 'acu-card-new' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                     ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                    <div class="acu-card-header acu-spec-catalog-header">
+                    <div class="acu-card-header acu-spec-catalog-header ${isTitleChanged ? 'acu-cell-changed' : ''}">
                         ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
-                        <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
+                        <span class="acu-cell acu-editable-title acu-spec-title-left ${isTitleChanged ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}"><span class="acu-title-inner">${escapeHtml(displayName)}</span></span>
                         ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
                         ${renderBookmarkButton(table, row, rawName)}
                         ${renderMultiSelectBox(table, row, state)}
@@ -1393,12 +1429,14 @@ export function renderSpecializationPreviewHtml(draftDef, sampleTable, config) {
         `).join('')}</div>`;
     }
 
-    const previewRows = table.rows.slice(0, 1).map(row => ({ row, hasChange: false }));
+    // 列表模板预览前三条并展开第一条，卡片模板预览首行
+    const previewRows = table.rows.slice(0, isSpecListLayout(previewDef) ? 3 : 1).map(row => ({ row, hasChange: false }));
+    const specRowOpen = new Map(previewRows.map(({ row }, i) => [`${table.key}::${row.rowId}`, i === 0]));
     const html = renderBySpecDef(
         previewDef,
         table,
         previewRows,
-        { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {} },
+        { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {}, specRowOpen },
         config || {}
     );
     return `${styleTag}${html || '<div class="acu-empty-hint">暂无可预览内容</div>'}`;

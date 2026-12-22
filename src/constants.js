@@ -3,7 +3,7 @@
  */
 
 export const SCRIPT_ID = 'acu_visualizer_ui_v14';
-export const SCRIPT_VERSION = '15.07';
+export const SCRIPT_VERSION = '15.08';
 export const CONFIG_VERSION = 6;
 export const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
 export const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -84,14 +84,16 @@ export const SPECIALIZATION_DEFS = [
     },
     {
         id: 'catalog',
-        name: '物品图鉴格',
+        name: '分类目录',
         icon: 'fa-box-open',
         defaultEnabled: false,
-        defaultKeywords: ['物品', '背包', '道具', '装备', '装扮', '藏品', 'inventory', 'item', 'outfit'],
+        defaultKeywords: ['物品', '背包', '道具', '装备', '装扮', '藏品', '技能', '地图', '地点', 'inventory', 'item', 'outfit'],
+        // 旧版默认值：保存过但没改过关键词的配置，按新默认值处理
+        legacyKeywords: ['物品', '背包', '道具', '装备', '装扮', '藏品', 'inventory', 'item', 'outfit'],
     },
     {
         id: 'character',
-        name: '人物档案卡',
+        name: '人物名册',
         icon: 'fa-id-card',
         defaultEnabled: false,
         defaultKeywords: ['主角', '核心人物', '重要角色', '人物', '角色', 'npc', 'character'],
@@ -120,6 +122,7 @@ export const DEFAULT_CONFIG = {
     itemsPerPage: 20,
     highlightNew: true,
     highlightColor: 'cyan',
+    highlightStyle: 'row',
     layout: 'horizontal',
     showHorizontalScrollbar: true,
     limitLongText: false,

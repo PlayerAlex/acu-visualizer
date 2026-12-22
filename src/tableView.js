@@ -19,9 +19,12 @@ import { createBookmarkLookup } from './favorites.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
 import { extractOptionEntries } from './optionsPanel.js';
 import {
+    arrangeSpecRows,
     getSpecializationDef,
+    isSpecVerticalPanel,
     renderSpecializedRowsHtml,
     resolveTableSpecialization,
+    wrapChangedText,
 } from './specialize.js';
 import { getReverseOrderTables, getTableStyles } from './storage.js';
 import {
@@ -94,7 +97,7 @@ function renderOptionTablePanelHtml(table, state, config) {
             const normalizedOptText = normalizeDisplayNewlines(item.text);
             const optTextHtml = escapeHtmlWithLineBreaks(item.text);
             return `
-                <button type="button" class="acu-opt-btn acu-option-table-row"
+                <button type="button" class="acu-opt-btn acu-option-table-row ${item.isChanged ? 'acu-cell-changed' : ''}"
                         data-opt-val="${escapeAttr(normalizedOptText)}"
                         data-key="${escapeAttr(table.key)}"
                         data-tname="${attrTableName}"
@@ -223,7 +226,7 @@ export function renderTablePanelHtml(table, state, config) {
                     </div>
                 </div>
             </div>
-            <div class="acu-panel-content ${(specDef && (specDef.baseLayout === 'timeline' || specDef.style?.arrangement === 'timeline' || specDef.style?.arrangement === 'full' || specDef.style?.arrangement === 'grid')) ? 'acu-panel-scroll-y' : ''}">
+            <div class="acu-panel-content ${isSpecVerticalPanel(specDef) ? 'acu-panel-scroll-y' : ''}">
                 <div class="acu-empty-state">
                     <i class="fa-regular fa-folder-open"></i>
                     <span>暂无数据，点击右上角「+」可直接新增记录</span>
@@ -272,6 +275,8 @@ export function renderTablePanelHtml(table, state, config) {
             ? b.row.dataRowIdx - a.row.dataRowIdx
             : a.row.dataRowIdx - b.row.dataRowIdx;
     });
+
+    if (specDef) processedRows = arrangeSpecRows(specDef, table, processedRows, config);
 
     const totalCount = table.rows.length;
     const displayTotal = processedRows.length;
@@ -347,7 +352,7 @@ export function renderTablePanelHtml(table, state, config) {
                 </div>
             </div>
         </div>
-        <div class="acu-panel-content ${(specDef && (specDef.baseLayout === 'timeline' || specDef.style?.arrangement === 'timeline' || specDef.style?.arrangement === 'full' || specDef.style?.arrangement === 'grid')) ? 'acu-panel-scroll-y' : ''}">
+        <div class="acu-panel-content ${isSpecVerticalPanel(specDef) ? 'acu-panel-scroll-y' : ''}">
     `;
 
     const specializedHtml = (slicedRows.length > 0 && specId !== 'default')
@@ -375,6 +380,8 @@ export function renderTablePanelHtml(table, state, config) {
             const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
             const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
             const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
+            const isTitleChanged = isRowNew
+                || Boolean(config.highlightNew && state.diffMap.has(`${table.key}::cell::${row.rowId}::${titleColIndex}`));
             const selfContext = { tableName, dataRowIdx: realIndex };
 
             const bodyCols = table.visibleColIndices.filter(cIdx => {
@@ -438,15 +445,9 @@ export function renderTablePanelHtml(table, state, config) {
 
                 const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
                 const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
-                const hasRichChild = rendered.isRichBlock
-                    || rendered.contentHtml.includes('acu-badge')
-                    || rendered.contentHtml.includes('acu-tag-container')
-                    || rendered.contentHtml.includes('acu-num-compound');
-                const displayValueHtml = (isCellChanged && !hasRichChild)
-                    ? `<span class="acu-hl-inline">${rendered.contentHtml}</span>`
-                    : rendered.contentHtml;
+                const displayValueHtml = isCellChanged ? wrapChangedText(rendered) : rendered.contentHtml;
                 bodyRowsHtml += `
-                    <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${attrs}>
+                    <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls} ${isCellChanged ? 'acu-cell-changed' : ''}" ${attrs}>
                         <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
                         <div class="acu-card-value ${highlightCls}">${displayValueHtml}</div>
                     </div>
@@ -454,12 +455,12 @@ export function renderTablePanelHtml(table, state, config) {
             }
 
             html += `
-                <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                <div class="acu-data-card ${isRowNew ? 'acu-card-new' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                     ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                    <div class="acu-card-header">
+                    <div class="acu-card-header ${isTitleChanged ? 'acu-cell-changed' : ''}">
                         ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
                         ${renderCustomIconSlotHtml(tableName, rawTitle, { sizeClass: 'sm' })}
-                        <span class="acu-cell acu-editable-title ${isRowNew ? 'acu-highlight-changed' : ''}"
+                        <span class="acu-cell acu-editable-title ${isTitleChanged ? 'acu-highlight-changed' : ''}"
                               data-key="${escapeAttr(table.key)}"
                               data-tname="${attrTableName}"
                               data-row="${realIndex}"

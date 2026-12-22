@@ -341,7 +341,7 @@ function renderKvSlotContent(table, slotCfg, diffMap, config, searchTerm, charRe
     }
 
     return {
-        html: `<div class="acu-dash-kv-grid">${items.join('')}</div>`,
+        html: `<div class="acu-dash-kv-grid ${isRowNew ? 'acu-dash-row-new' : ''}">${items.join('')}</div>`,
         matchCount: items.length,
         isEmptyData: false,
     };

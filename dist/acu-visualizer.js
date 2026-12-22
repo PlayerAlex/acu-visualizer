@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V15.07 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V15.08 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '15.07';
+    const SCRIPT_VERSION = '15.08';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -89,14 +89,16 @@
         },
         {
             id: 'catalog',
-            name: '物品图鉴格',
+            name: '分类目录',
             icon: 'fa-box-open',
             defaultEnabled: false,
-            defaultKeywords: ['物品', '背包', '道具', '装备', '装扮', '藏品', 'inventory', 'item', 'outfit'],
+            defaultKeywords: ['物品', '背包', '道具', '装备', '装扮', '藏品', '技能', '地图', '地点', 'inventory', 'item', 'outfit'],
+            // 旧版默认值：保存过但没改过关键词的配置，按新默认值处理
+            legacyKeywords: ['物品', '背包', '道具', '装备', '装扮', '藏品', 'inventory', 'item', 'outfit'],
         },
         {
             id: 'character',
-            name: '人物档案卡',
+            name: '人物名册',
             icon: 'fa-id-card',
             defaultEnabled: false,
             defaultKeywords: ['主角', '核心人物', '重要角色', '人物', '角色', 'npc', 'character'],
@@ -125,6 +127,7 @@
         itemsPerPage: 20,
         highlightNew: true,
         highlightColor: 'cyan',
+        highlightStyle: 'row',
         layout: 'horizontal',
         showHorizontalScrollbar: true,
         limitLongText: false,
@@ -3146,6 +3149,9 @@
 
         if (merged.highlightColor === 'theme') {
             merged.highlightColor = 'cyan';
+        }
+        if (!['row', 'text'].includes(merged.highlightStyle)) {
+            merged.highlightStyle = DEFAULT_CONFIG.highlightStyle;
         }
         if (!merged.optionTable || typeof merged.optionTable !== 'string') {
             merged.optionTable = 'auto';
@@ -6639,7 +6645,8 @@
   './specialize.js': function (exports, __require) {
     /**
      * 独立表格特化系统（通用、零模板写死、全量可视化自由定制）：
-     * 1. 内置 5 套通用特化页面（选项列表 / 纪要时间线 / 任务备忘清单 / 物品图鉴格 / 人物档案卡）及内置匹配关键词
+     * 1. 内置 5 套通用特化页面（选项列表 / 纪要时间线 / 任务备忘清单 / 分类目录 / 人物名册）及内置匹配关键词
+     *    除选项列表外都是「先扫一眼，点开看全文」的列表：一行一条，按状态 / 在场 / 类型分组，点击展开完整字段
      * 2. 支持自由新建/编辑/删除/导入/导出多套自定义特化模板，且支持对每套特化深度自由定制：
      *    - 排列方式（跟随全局 / 横向多卡 / 单列通栏 / 自适应网格 / 时间线 / 选项条）
      *    - 外观风格（独立卡片宽度、专属强调色、圆角、排布密度、顶栏装饰、正文单列/双列/胶囊流、字段名显隐）
@@ -6650,7 +6657,7 @@
 
     const { SPECIALIZATION_DEFS } = __require('./constants.js');
     const { isCellLocked, isRowLocked } = __require('./data.js');
-    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDialogueAlignEnabled, isDiceCharPreviewEnabled, renderDialogueHtml, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, isDiceDisplayCompatEnabled, isDiceInvalidValue, renderDiceCellContent, replaceUserPlaceholders, } = __require('./diceCompat.js');
     const { isRowBookmarked } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { clamp, escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, normalizeDisplayNewlines, } = __require('./utils.js');
@@ -6662,7 +6669,8 @@
         { id: 'card', name: '自由信息卡' },
         { id: 'timeline', name: '纪要时间线' },
         { id: 'checklist', name: '任务备忘清单' },
-        { id: 'catalog', name: '物品图鉴格' },
+        { id: 'character', name: '人物名册' },
+        { id: 'catalog', name: '分类目录' },
         { id: 'option', name: '选项列表' },
     ];
 
@@ -6965,7 +6973,9 @@
             const enabled = savedRule && typeof savedRule.enabled === 'boolean'
                 ? savedRule.enabled
                 : def.defaultEnabled;
-            const keywords = savedRule && Array.isArray(savedRule.keywords)
+            const isLegacyDefault = Boolean(def.legacyKeywords && Array.isArray(savedRule?.keywords)
+                && savedRule.keywords.join() === def.legacyKeywords.join());
+            const keywords = savedRule && Array.isArray(savedRule.keywords) && !isLegacyDefault
                 ? parseKeywordInput(savedRule.keywords)
                 : [...def.defaultKeywords];
             const customName = savedRule && typeof savedRule.name === 'string' && savedRule.name.trim()
@@ -7349,6 +7359,16 @@
         );
     }
 
+    /** 「文字」高亮样式：纯文本紧贴文字上色；气泡、标签、关系列表自身已有高亮规则，不再包一层 */
+    function wrapChangedText(rendered) {
+        const html = rendered.contentHtml;
+        const hasRichChild = rendered.isRichBlock
+            || html.includes('acu-badge')
+            || html.includes('acu-tag-container')
+            || html.includes('acu-num-compound');
+        return hasRichChild ? html : `<span class="acu-hl-inline">${html}</span>`;
+    }
+
     function renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew) {
         if (!progressCols || progressCols.length === 0) return '';
         const headers = table.headers || [];
@@ -7386,14 +7406,13 @@
         return `<div class="acu-spec-progress-group">${blocks.join('')}</div>`;
     }
 
-    function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet) {
+    function renderStandardFieldRows(table, row, colIndices, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet, badgeEligibleCols) {
         const headers = table.headers || [];
         const selfContext = { tableName: table.name, dataRowIdx: row.dataRowIdx };
         const bodyLayout = style?.bodyLayout || 'list';
         const isGridMode = bodyLayout === 'grid';
         const isChipsMode = bodyLayout === 'chips';
         const showLabels = style?.showLabels !== false;
-        const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
         const prepared = [];
 
         for (const cIdx of colIndices) {
@@ -7415,15 +7434,19 @@
             const hasBreak = normalizeDisplayNewlines(trimmed).includes('\n');
             const isHighlightedCol = Boolean(highlightColSet && highlightColSet.has(cIdx));
             const isFullWidth = isHighlightedCol || rendered.hideLabel || rendered.isRichBlock || trimmed.length > 42 || hasBreak;
-            prepared.push({ cIdx, rendered, isFullWidth, isHighlightedCol });
+            const isWide = isFullWidth || trimmed.length > 12;
+            prepared.push({ cIdx, rendered, isFullWidth, isHighlightedCol, isWide });
         }
 
         const rows = [];
         let gridColCount = 0;
         for (let i = 0; i < prepared.length; i++) {
-            const { cIdx, rendered, isFullWidth, isHighlightedCol } = prepared[i];
+            const { cIdx, rendered, isFullWidth, isHighlightedCol, isWide } = prepared[i];
             const cellLocked = isCellLocked(table, row.dataRowIdx, cIdx);
-            const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
+            const isChanged = isCellHighlighted(table, row, cIdx, state, config, isRowNew);
+            const hlCls = isChanged ? 'acu-highlight-changed' : '';
+            const changedCls = isChanged ? 'acu-cell-changed' : '';
+            const valueHtml = isChanged ? wrapChangedText(rendered) : rendered.contentHtml;
             const lockedCls = cellLocked && !rowLocked ? 'acu-cell-locked' : '';
             const lockTag = (cellLocked || rowLocked) ? '<i class="fa-solid fa-lock acu-lock-icon" title="已锁定"></i>' : '';
             const hideLabelCls = (!showLabels || rendered.hideLabel) ? 'acu-hide-label' : '';
@@ -7431,9 +7454,9 @@
 
             if (isChipsMode && !isFullWidth) {
                 rows.push(`
-                    <div class="acu-cell acu-spec-chip-item ${emphCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
+                    <div class="acu-cell acu-spec-chip-item ${emphCls} ${lockedCls} ${changedCls}" ${buildCellAttrs(table, row, cIdx)}>
                         ${showLabels ? `<span class="acu-spec-chip-key">${escapeHtml(rendered.headerName)}${lockTag}</span>` : ''}
-                        <span class="acu-spec-chip-val ${hlCls}">${rendered.contentHtml}</span>
+                        <span class="acu-spec-chip-val ${hlCls}">${valueHtml}</span>
                     </div>
                 `);
                 continue;
@@ -7454,9 +7477,9 @@
                 }
             }
             rows.push(`
-                <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${emphCls} ${lockedCls}" ${buildCellAttrs(table, row, cIdx)}>
+                <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${isWide ? 'acu-row-wide' : ''} ${hideLabelCls} ${emphCls} ${lockedCls} ${changedCls}" ${buildCellAttrs(table, row, cIdx)}>
                     <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
-                    <div class="acu-card-value ${hlCls}">${rendered.contentHtml}</div>
+                    <div class="acu-card-value ${hlCls}">${valueHtml}</div>
                 </div>
             `);
         }
@@ -7537,10 +7560,339 @@
         };
     }
 
+    /** 卡片骨架下各布局自动识别标题列与顶部小标签列的规则 */
+    const SPEC_CARD_PATTERNS = {
+        card: { title: /名称|姓名|标题|地点|name|title/i, badges: null },
+        catalog: {
+            title: /名称|物品|道具|装备|装扮|技能|武器|name|item/i,
+            badges: /类型|分类|品质|稀有|等级|熟练|数量|状态|type|category|rarity|status|count|level/i,
+        },
+        checklist: {
+            title: /标题|名称|任务|目标|事项|走向|title|name|quest|task/i,
+            badges: /状态|进度|阶段|重要|优先|紧急|期限|截止|时间|status|state|priority|importance|due/i,
+        },
+        character: {
+            title: /姓名|名称|名字|角色名|人物名|name/i,
+            badges: /性别|年龄|在场|状态|地点|位置|职业|阵营|种族|等级|gender|age|status|location/i,
+        },
+    };
+
+    /**
+     * 列表模板的列识别规则（用户在编辑器里指定的列优先）：
+     * side 左侧栏（仅时间线） / group 分组列 / tags 行尾短信息 / desc 标题旁的一句话
+     * 每个数组内按先后顺序尝试，前一条没命中才用下一条；side 与 tags 则每条规则各取一列
+     */
+    const SPEC_LIST_RULES = {
+        timeline: {
+            title: [/概览|标题|摘要|事件名|主题|title|summary/i, /写作|作者|角色|人物|author/i],
+            side: [/时间|日期|跨度|年份|纪元|date|time/i, /编码|索引|编号|am码|am_code|序号/i],
+            group: [],
+            tags: [/类型|分类|标签|type|tag/i],
+            desc: [/纪要|内容|正文|经过|详情|记录|描述|content|detail/i],
+        },
+        checklist: {
+            title: [/标题|名称|任务|目标|事项|走向|title|name|quest|task/i],
+            side: [],
+            group: [/状态|进度|完成|阶段|status|state/i],
+            tags: [/重要|优先|紧急|priority|importance/i, /时间|期限|截止|日期|due|date|time/i],
+            desc: [/详细|内容|详情|描述|说明|detail|content/i],
+        },
+        character: {
+            title: [/姓名|名称|名字|角色名|人物名|name/i],
+            side: [],
+            group: [/在场|presence/i, /状态|status/i],
+            tags: [/地点|位置|location/i],
+            desc: [/一句话|介绍|简介|intro|bio/i, /身份|头衔|称号|identity/i],
+        },
+        catalog: {
+            title: [/名称|物品|道具|装备|装扮|技能|武器|详细地点|name|item/i],
+            side: [],
+            group: [/类型|分类|category|type/i],
+            tags: [/状态|status/i, /熟练|等级|品质|稀有|数量|关联|次要地区|level|rarity|count/i],
+            desc: [/说明|描述|效果|介绍|简介|desc/i, /来历|意义|寓意/],
+        },
+    };
+
+    const GROUP_LABEL_MAX = 10;
+    const GROUP_COUNT_MAX = 12;
+    // null 是未识别状态的位置
+    const CHECKLIST_GROUP_ORDER = [/逾期|超时/, /进行|执行/, /待回应|等待/, /待|未/, null, /暂缓|搁置/];
+
+    function resolveListLayoutId(specDef) {
+        if (specDef.style?.arrangement === 'timeline') return 'timeline';
+        return specDef.baseLayout || specDef.id;
+    }
+
+    /** 是否按「一行一条、点击展开」的列表渲染；排列方式选了网格或横向时仍按卡片渲染 */
+    function isSpecListLayout(specDef) {
+        if (!specDef || (specDef.baseLayout || specDef.id) === 'option') return false;
+        const layout = resolveListLayoutId(specDef);
+        if (layout === 'timeline') return true;
+        const arrangement = specDef.style?.arrangement;
+        return Boolean(SPEC_LIST_RULES[layout]) && arrangement !== 'grid' && arrangement !== 'scroll';
+    }
+
+    /** 内容竖向排布、面板需要上下滚动的特化样式 */
+    function isSpecVerticalPanel(specDef) {
+        return isSpecListLayout(specDef) || ['full', 'grid'].includes(specDef?.style?.arrangement);
+    }
+
+    function isDoneStatus(text) {
+        return /完成|收束|结束|已解决|关闭|done|closed|resolved/i.test(text) && !/未|待/.test(text);
+    }
+
+    function readListCell(row, cIdx, config) {
+        if (!(cIdx > 0)) return '';
+        const text = normalizeDisplayNewlines(normalizeCellValue(row.cells[cIdx])).trim();
+        if (!text || text === 'auto_merged' || isDiceInvalidValue(text)) return '';
+        return isDiceDisplayCompatEnabled(config) ? replaceUserPlaceholders(text) : text;
+    }
+
+    function resolveListPlan(specDef, table) {
+        const layout = resolveListLayoutId(specDef);
+        const rule = SPEC_LIST_RULES[layout];
+        const mapping = sanitizeMapping(specDef.mapping);
+        const headers = table.headers || [];
+        const visibleCols = (table.visibleColIndices || []).filter(cIdx =>
+            !headerMatchesKeywords(normalizeCellValue(headers[cIdx]), mapping.hiddenCols)
+        );
+        const used = new Set();
+        const pick = (keywords, patterns) => {
+            let col = findColByKeywordsOrPattern(headers, visibleCols, keywords, null, used);
+            for (const pattern of patterns) {
+                if (col > 0) break;
+                col = findColByKeywordsOrPattern(headers, visibleCols, null, pattern, used);
+            }
+            if (col > 0) used.add(col);
+            return col;
+        };
+
+        let titleCol = pick(mapping.titleCols, rule.title);
+        if (titleCol <= 0 && layout !== 'timeline' && visibleCols.length > 0) {
+            titleCol = visibleCols[0];
+            used.add(titleCol);
+        }
+        // 用户指定的列先占位，避免被自动规则拿去做别的用途
+        let tagCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
+        tagCols.forEach(c => used.add(c));
+        const progressCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.progressCols, null, used, 6);
+        progressCols.forEach(c => used.add(c));
+        let descCol = pick(mapping.subtitleCols, []);
+        const sideCols = rule.side.map(pattern => pick(null, [pattern])).filter(c => c > 0);
+        const groupCol = pick(null, rule.group);
+        if (mapping.badgeCols.length === 0) {
+            tagCols = rule.tags.map(pattern => pick(null, [pattern])).filter(c => c > 0);
+        }
+        if (descCol <= 0) descCol = pick(null, rule.desc);
+        if (titleCol <= 0) {
+            titleCol = visibleCols.find(c => !used.has(c)) ?? descCol;
+            if (titleCol === descCol) descCol = -1;
+        }
+        return { layout, mapping, headers, visibleCols, titleCol, sideCols, groupCol, tagCols, progressCols, descCol };
+    }
+
+    function resolveGroupLabel(layout, text) {
+        const label = text.split(/[，,。；;（(\n]/)[0].trim();
+        if (layout === 'character') {
+            if (/离场|不在场|退场/.test(label)) return '离场';
+            if (/在场/.test(label)) return '在场';
+        }
+        return label;
+    }
+
+    function resolveGroupRank(layout, label) {
+        if (!label) return 90;
+        if (layout === 'character') return label === '在场' ? 0 : (label === '离场' ? 2 : 1);
+        if (layout !== 'checklist') return 0;
+        if (isDoneStatus(label)) return 99;
+        const idx = CHECKLIST_GROUP_ORDER.findIndex(re => re && re.test(label));
+        return idx >= 0 ? idx : CHECKLIST_GROUP_ORDER.indexOf(null);
+    }
+
+    /**
+     * 给列表模板的行分组排序。须在分页前调用，同组条目才不会被拆散到不同页。
+     * 分组列的内容是长句或取值过多时不分组，该列改为行尾短信息显示
+     */
+    function arrangeSpecRows(specDef, table, items, config) {
+        if (!isSpecListLayout(specDef)) return items;
+        const { layout, groupCol } = resolveListPlan(specDef, table);
+        if (!(groupCol > 0)) return items;
+
+        const labelOf = row => resolveGroupLabel(layout, readListCell(row, groupCol, config));
+        const firstSeen = new Map();
+        for (const row of table.rows) {
+            const label = labelOf(row);
+            if (label.length > GROUP_LABEL_MAX) return items;
+            if (!firstSeen.has(label)) firstSeen.set(label, firstSeen.size);
+            if (firstSeen.size > GROUP_COUNT_MAX) return items;
+        }
+        if (firstSeen.size === 1 && firstSeen.has('')) return items;
+
+        const counts = new Map();
+        const arranged = items.map(item => {
+            const label = item.isBookmarked ? '' : labelOf(item.row);
+            const key = item.isBookmarked ? 'bookmark' : `value:${label}`;
+            counts.set(key, (counts.get(key) || 0) + 1);
+            return {
+                ...item,
+                group: {
+                    key,
+                    value: label,
+                    label: item.isBookmarked ? '书签' : (label || '未填写'),
+                    rank: item.isBookmarked ? -1 : resolveGroupRank(layout, label),
+                    order: item.isBookmarked ? 0 : firstSeen.get(label),
+                },
+            };
+        });
+        for (const item of arranged) item.group.count = counts.get(item.group.key);
+        return arranged.sort((x, y) => x.group.rank - y.group.rank || x.group.order - y.group.order);
+    }
+
+    function formatFieldNames(headers, cols) {
+        const names = cols.map(c => normalizeCellValue(headers[c]).trim() || `列${c}`);
+        return names.length > 4 ? `${names.slice(0, 4).join('、')} 等 ${names.length} 项` : names.join('、');
+    }
+
+    function renderSpecListHtml(specDef, table, slicedRows, state, config) {
+        const plan = resolveListPlan(specDef, table);
+        const { layout, mapping, headers, visibleCols, titleCol, sideCols, groupCol, tagCols, progressCols, descCol } = plan;
+        if (visibleCols.length === 0) return null;
+        const items = slicedRows.some(item => item.group)
+            ? slicedRows
+            : arrangeSpecRows(specDef, table, slicedRows, config);
+
+        const { style, classStr, inlineStyle } = buildSpecContainerMeta(specDef);
+        const attrTableName = escapeAttr(table.name);
+        const iconClass = specDef.icon || getIconForTableName(table.name);
+        const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(state.regularTables) : null;
+        const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
+        const searchTerm = String(state.searchTerm || '').trim().toLowerCase();
+        const bodyViewCls = style.bodyLayout === 'grid'
+            ? 'view-grid'
+            : (style.bodyLayout === 'chips' ? 'view-chips' : 'view-list');
+        const highlightColSet = new Set(
+            visibleCols.filter(cIdx => headerMatchesKeywords(normalizeCellValue(headers[cIdx]), mapping.highlightCols))
+        );
+
+        const renderRow = ({ row, group }) => {
+            const realIndex = row.dataRowIdx;
+            const rowKey = `${table.key}::${row.rowId}`;
+            const savedOpen = state.specRowOpen?.get(rowKey);
+            // 只有一条记录的表（如主角信息）没有「扫一眼」的必要，默认展开
+            const isOpen = typeof savedOpen === 'boolean' ? savedOpen : table.rows.length === 1;
+            const isPendingDelete = state.pendingDeletes.has(rowKey);
+            const rowLocked = isRowLocked(table, realIndex);
+            const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
+            const isChanged = cIdx => isCellHighlighted(table, row, cIdx, state, config, isRowNew);
+            const markText = (cIdx, html) => (isChanged(cIdx) ? `<span class="acu-hl-inline">${html}</span>` : html);
+
+            const rawTitle = readListCell(row, titleCol, config);
+            const titleText = rawTitle
+                ? (layout === 'timeline' ? rawTitle : formatCardTitleDisplay(table.name, rawTitle, config))
+                : (layout === 'timeline' ? `第 ${realIndex + 1} 条` : '未命名');
+            const groupText = readListCell(row, groupCol, config);
+            const isDone = layout === 'checklist' && isDoneStatus(groupText);
+
+            // 展开后行首的短信息可点开单元格菜单；收起时整行只负责展开，避免误触
+            const shownCols = new Set([titleCol]);
+            const renderShort = (cIdx, cls) => {
+                const text = readListCell(row, cIdx, config);
+                if (!text) return '';
+                shownCols.add(cIdx);
+                const warnCls = /逾期|紧急|损坏|遗失|危险/.test(text) ? 'is-warn' : '';
+                const cellAttrs = isOpen ? buildCellAttrs(table, row, cIdx) : '';
+                const headerName = normalizeCellValue(headers[cIdx]).trim();
+                return `<span class="${cls} ${warnCls} ${isOpen ? 'acu-cell' : ''}" ${cellAttrs} title="${escapeAttr(`${headerName}：${text}`)}">${text.length === 1 ? `${escapeHtml(headerName)} ` : ''}${markText(cIdx, escapeHtml(text))}</span>`;
+            };
+            const sideHtml = sideCols.map(cIdx => renderShort(cIdx, 'acu-spec-row-side-item')).join('');
+            // 分组标题已经写明状态时不在行内重复；「书签」组、未分组、或原文比组名更详细时才显示
+            const showGroupTag = groupCol > 0 && (!group || group.value !== groupText);
+            const tagsHtml = [...(showGroupTag ? [groupCol] : []), ...tagCols]
+                .map(cIdx => renderShort(cIdx, 'acu-spec-row-tag'))
+                .join('');
+            const descText = isOpen ? '' : readListCell(row, descCol, config).replace(/\s*\n\s*/g, ' ');
+
+            const changedCols = visibleCols.filter(isChanged);
+            const hints = [];
+            if (!isOpen && isRowNew) {
+                hints.push('<span class="acu-spec-row-hint-item is-update">新增</span>');
+            } else if (!isOpen && changedCols.length > 0) {
+                hints.push(`<span class="acu-spec-row-hint-item is-update">更新：${escapeHtml(formatFieldNames(headers, changedCols))}</span>`);
+            }
+            if (!isOpen && searchTerm) {
+                const hitCols = visibleCols.filter(cIdx => normalizeCellValue(row.cells[cIdx]).toLowerCase().includes(searchTerm));
+                if (hitCols.length > 0 && !hitCols.some(cIdx => shownCols.has(cIdx))) {
+                    hints.push(`<span class="acu-spec-row-hint-item">匹配：${escapeHtml(formatFieldNames(headers, hitCols))}</span>`);
+                }
+            }
+
+            let bodyHtml = '';
+            if (isOpen) {
+                const bodyCols = visibleCols.filter(cIdx => !shownCols.has(cIdx) && !progressCols.includes(cIdx));
+                const fieldsHtml = renderStandardFieldRows(table, row, bodyCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet, badgeEligibleCols);
+                const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
+                bodyHtml = `
+                    <div class="acu-spec-row-body">
+                        ${progressHtml}
+                        ${(fieldsHtml || !progressHtml) ? `<div class="acu-card-body ${bodyViewCls}">${fieldsHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>` : ''}
+                    </div>
+                `;
+            }
+
+            const leadingHtml = mapping.headerStyle === 'auto'
+                ? renderCustomIconSlotHtml(table.name, rawTitle, { sizeClass: 'sm' })
+                : renderHeaderLeadingBadge(table, rawTitle, titleText, realIndex, mapping.headerStyle, iconClass);
+            const isHeadChanged = isOpen && !isRowNew && [...shownCols].some(isChanged);
+            const rowCls = [
+                isOpen ? 'is-open' : '',
+                isDone ? 'is-done' : '',
+                isRowNew ? 'acu-card-new' : (!isOpen && changedCols.length > 0 ? 'acu-card-changed' : ''),
+                isPendingDelete ? 'acu-card-selected' : '',
+                rowLocked ? 'acu-card-locked' : '',
+            ].filter(Boolean).join(' ');
+
+            return `
+                <div class="acu-data-card acu-spec-row ${rowCls}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                    <div class="acu-spec-row-head ${isHeadChanged ? 'acu-cell-changed' : ''}" data-spec-row-key="${escapeAttr(rowKey)}" data-open="${isOpen}">
+                        ${sideCols.length > 0 ? `<div class="acu-spec-row-side">${sideHtml}</div>` : ''}
+                        ${leadingHtml ? `<div class="acu-spec-row-lead">${leadingHtml}</div>` : ''}
+                        <div class="acu-spec-row-main">
+                            <span class="acu-spec-row-title">${markText(titleCol, escapeHtml(titleText))}</span>
+                            ${descText ? `<span class="acu-spec-row-desc">${markText(descCol, escapeHtml(descText))}</span>` : ''}
+                        </div>
+                        ${tagsHtml ? `<div class="acu-spec-row-tags">${tagsHtml}</div>` : ''}
+                        <div class="acu-spec-row-controls">
+                            ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
+                            ${renderBookmarkButton(table, row, rawTitle || titleText)}
+                            ${renderMultiSelectBox(table, row, state)}
+                            <button type="button" class="acu-spec-row-toggle" aria-expanded="${isOpen}" aria-label="${isOpen ? '收起' : '展开'}" title="${isOpen ? '收起' : '展开'}"><i class="fa-solid fa-chevron-down"></i></button>
+                        </div>
+                    </div>
+                    ${hints.length > 0 ? `<div class="acu-spec-row-hint">${hints.join('')}</div>` : ''}
+                    ${bodyHtml}
+                </div>
+            `;
+        };
+
+        let lastGroupKey = '';
+        const listHtml = items.map(item => {
+            let groupHtml = '';
+            if (item.group && item.group.key !== lastGroupKey) {
+                lastGroupKey = item.group.key;
+                const warnCls = /逾期|损坏|遗失/.test(item.group.label) ? 'is-warn' : '';
+                groupHtml = `<div class="acu-spec-group-head ${warnCls}"><span>${escapeHtml(item.group.label)}</span><span class="acu-spec-group-count">${item.group.count}</span></div>`;
+            }
+            return groupHtml + renderRow(item);
+        }).join('');
+
+        return `<div class="acu-spec-list acu-spec-list-${layout} ${classStr}" style="${escapeAttr(inlineStyle)}">${listHtml}</div>`;
+    }
+
     function renderBySpecDef(specDef, table, slicedRows, state, config) {
         if (!specDef) return null;
         const layout = specDef.baseLayout || specDef.id;
         if (layout === 'option') return null;
+        if (isSpecListLayout(specDef)) return renderSpecListHtml(specDef, table, slicedRows, state, config);
 
         const mapping = sanitizeMapping(specDef.mapping);
         const { style, classStr, inlineStyle } = buildSpecContainerMeta(specDef);
@@ -7571,329 +7923,16 @@
             return cols;
         };
 
-        // ===== 1. 纪要时间线 (timeline) =====
-        if (layout === 'timeline' || style.arrangement === 'timeline') {
-            const used = new Set();
-            const headlineCol = findColByKeywordsOrPattern(
-                headers,
-                visibleCols,
-                mapping.titleCols,
-                /概览|标题|摘要|事件名|主题|title|summary/i,
-                used
-            );
-            if (headlineCol > 0) used.add(headlineCol);
-
-            let metaCols = [];
-            if (mapping.badgeCols.length > 0) {
-                metaCols = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
-                metaCols.forEach(c => used.add(c));
-            } else {
-                const codeCol = findColByKeywordsOrPattern(headers, visibleCols, null, /编码|索引|编号|am码|am_code|序号/i, used);
-                if (codeCol > 0) { used.add(codeCol); metaCols.push(codeCol); }
-                const timeCol = findColByKeywordsOrPattern(headers, visibleCols, null, /时间|日期|跨度|年份|纪元|发生|date|time/i, used);
-                if (timeCol > 0) { used.add(timeCol); metaCols.push(timeCol); }
-                const tagCol = findColByKeywordsOrPattern(headers, visibleCols, null, /写作|作者|角色|人物|类型|分类|标签|author|type|tag/i, used);
-                if (tagCol > 0) { used.add(tagCol); metaCols.push(tagCol); }
-            }
-
-            const quoteCol = findColByKeywordsOrPattern(
-                headers,
-                visibleCols,
-                mapping.subtitleCols,
-                /对话|台词|摘录|引语|quote|dialogue/i,
-                used
-            );
-            if (quoteCol > 0) used.add(quoteCol);
-            const progressCols = resolveProgressCols(used);
-            const bodyCols = visibleCols.filter(c => !used.has(c));
+        // 信息卡：自由信息卡骨架，以及排列方式选了「网格 / 横向」的列表骨架
+        const cardPatterns = SPEC_CARD_PATTERNS[layout];
+        if (cardPatterns) {
             const badgeEligibleCols = computeTableBadgeEligibleCols(table, config);
-
-            const itemsHtml = slicedRows.map(({ row }) => {
-                const realIndex = row.dataRowIdx;
-                const deleteKey = `${table.key}::${row.rowId}`;
-                const isPendingDelete = state.pendingDeletes.has(deleteKey);
-                const rowLocked = isRowLocked(table, realIndex);
-                const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-                const selfContext = { tableName: table.name, dataRowIdx: realIndex };
-
-                const metaPills = [];
-                metaCols.forEach((cIdx, idx) => {
-                    if (cIdx <= 0) return;
-                    const val = normalizeCellValue(row.cells[cIdx]).trim();
-                    if (!val || val === 'auto_merged') return;
-                    const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    const pillCls = idx === 0 ? 'acu-spec-pill-accent' : 'acu-spec-pill';
-                    const rendered = renderDiceCellContent({
-                        rawHeaderName: normalizeCellValue(headers[cIdx]) || '',
-                        cell: val,
-                        config,
-                        charRefIndex,
-                        selfContext,
-                        allowHideLabel: false,
-                        hideInvalid: true,
-                        shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
-                    });
-                    if (!rendered.shouldRender) return;
-                    metaPills.push(`<span class="acu-cell ${pillCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(rendered.headerName)}">${rendered.contentHtml}</span>`);
-                });
-                if (metaPills.length === 0) {
-                    metaPills.push(`<span class="acu-spec-pill-accent">#${realIndex + 1}</span>`);
-                }
-
-                let headlineHtml = '';
-                if (headlineCol > 0) {
-                    const hVal = normalizeCellValue(row.cells[headlineCol]).trim();
-                    if (hVal && hVal !== 'auto_merged') {
-                        const hlCls = isCellHighlighted(table, row, headlineCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                        headlineHtml = `<div class="acu-cell acu-spec-tl-headline ${hlCls}" ${buildCellAttrs(table, row, headlineCol)}>${escapeHtmlWithLineBreaks(hVal)}</div>`;
-                    }
-                }
-
-                const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-
-                const bodyHtml = bodyCols.map(cIdx => {
-                    const val = normalizeCellValue(row.cells[cIdx]).trim();
-                    if (!val || val === 'auto_merged') return '';
-                    const rendered = renderDiceCellContent({
-                        rawHeaderName: normalizeCellValue(headers[cIdx]) || `列${cIdx}`,
-                        cell: val,
-                        config,
-                        charRefIndex,
-                        selfContext,
-                        allowHideLabel: false,
-                        hideInvalid: true,
-                        shortBadgeEligible: badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
-                    });
-                    if (!rendered.shouldRender) return '';
-                    const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    const emphCls = highlightColSet.has(cIdx) ? 'acu-spec-field-emphasis' : '';
-                    return `
-                        <div class="acu-cell acu-spec-tl-body-block ${emphCls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)}>
-                            ${(style.showLabels && bodyCols.length > 1) ? `<span class="acu-spec-inline-label">${escapeHtml(rendered.headerName)}：</span>` : ''}
-                            <span class="acu-spec-tl-text">${rendered.contentHtml}</span>
-                        </div>
-                    `;
-                }).join('');
-
-                let quoteHtml = '';
-                if (quoteCol > 0) {
-                    const qVal = normalizeCellValue(row.cells[quoteCol]).trim();
-                    if (qVal && qVal !== 'auto_merged' && qVal !== '无' && qVal !== '暂无') {
-                        const dialogueHtml = isDialogueAlignEnabled(config) ? renderDialogueHtml(qVal) : '';
-                        const hlCls = isCellHighlighted(table, row, quoteCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                        quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${dialogueHtml || escapeHtmlWithLineBreaks(qVal)}</span></div>`;
-                    }
-                }
-
-                return `
-                    <div class="acu-spec-tl-item">
-                        <div class="acu-spec-tl-rail"><span class="acu-spec-tl-dot ${isRowNew ? 'is-new' : ''}"></span></div>
-                        <div class="acu-spec-tl-card acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                            ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                            <div class="acu-spec-tl-header">
-                                <div class="acu-spec-meta-row">
-                                    ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
-                                    ${metaPills.join('')}
-                                </div>
-                                <div style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
-                                    ${renderBookmarkButton(table, row, (headlineCol > 0 && normalizeCellValue(row.cells[headlineCol]).trim()) || normalizeCellValue(row.cells[visibleCols[0] || 1]).trim() || `#${realIndex + 1}`)}
-                                    ${renderMultiSelectBox(table, row, state)}
-                                </div>
-                            </div>
-                            ${headlineHtml}
-                            ${progressHtml}
-                            <div class="acu-spec-tl-body">${bodyHtml || '<div class="acu-empty-hint">暂无记录</div>'}</div>
-                            ${quoteHtml}
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            return `<div class="acu-spec-timeline-list ${classStr}" style="${escapeAttr(inlineStyle)}">${itemsHtml}</div>`;
-        }
-
-        // ===== 2. 任务备忘清单 (checklist) =====
-        if (layout === 'checklist') {
-            const used = new Set();
-            const foundTitle = findColByKeywordsOrPattern(
-                headers,
-                visibleCols,
-                mapping.titleCols,
-                /标题|名称|任务|目标|事项|走向|title|name|quest|task/i,
-                used
-            );
-            const titleCol = foundTitle > 0 ? foundTitle : (visibleCols[0] || 1);
-            used.add(titleCol);
-            const statusCol = findColByKeywordsOrPattern(headers, visibleCols, null, /状态|进度|完成|阶段|status|state/i, used);
-            if (statusCol > 0) used.add(statusCol);
-
-            let extraBadges = [];
-            if (mapping.badgeCols.length > 0) {
-                extraBadges = findColsByKeywordsOrPattern(headers, visibleCols, mapping.badgeCols, null, used, 5);
-                extraBadges.forEach(c => used.add(c));
-            } else {
-                const priorityCol = findColByKeywordsOrPattern(headers, visibleCols, null, /重要|优先|紧急|级别|等级|难度|类型|priority|importance|type/i, used);
-                if (priorityCol > 0) { used.add(priorityCol); extraBadges.push(priorityCol); }
-                const dueCol = findColByKeywordsOrPattern(headers, visibleCols, null, /时间|期限|截止|日期|due|time/i, used);
-                if (dueCol > 0) { used.add(dueCol); extraBadges.push(dueCol); }
-            }
-            const subCol = findColByKeywordsOrPattern(headers, visibleCols, mapping.subtitleCols, null, used);
-            if (subCol > 0) used.add(subCol);
-            const progressCols = resolveProgressCols(used);
-            const restCols = visibleCols.filter(c => !used.has(c));
-
-            const cardsHtml = slicedRows.map(({ row }) => {
-                const realIndex = row.dataRowIdx;
-                const deleteKey = `${table.key}::${row.rowId}`;
-                const isPendingDelete = state.pendingDeletes.has(deleteKey);
-                const rowLocked = isRowLocked(table, realIndex);
-                const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-                const rawTitle = normalizeCellValue(row.cells[titleCol]).trim() || '未命名事项';
-                const statusText = statusCol > 0 ? normalizeCellValue(row.cells[statusCol]).trim() : '';
-                const isDone = /完成|收束|结束|已解决|关闭|done|closed|resolved/i.test(statusText);
-
-                const badges = [];
-                if (statusText && statusText !== 'auto_merged') {
-                    const hlCls = isCellHighlighted(table, row, statusCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    badges.push(`<span class="acu-cell ${isDone ? 'acu-spec-pill-done' : 'acu-spec-pill-accent'} ${hlCls}" ${buildCellAttrs(table, row, statusCol)}>${escapeHtml(statusText)}</span>`);
-                }
-                for (const cIdx of extraBadges) {
-                    const val = normalizeCellValue(row.cells[cIdx]).trim();
-                    if (!val || val === 'auto_merged' || val === '暂无' || val === '无') continue;
-                    const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    badges.push(`<span class="acu-cell acu-spec-pill ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(normalizeCellValue(headers[cIdx]))}">${escapeHtml(val)}</span>`);
-                }
-
-                let introHtml = '';
-                if (subCol > 0) {
-                    const subVal = normalizeCellValue(row.cells[subCol]).trim();
-                    if (subVal && subVal !== 'auto_merged' && subVal !== '暂无' && subVal !== '无') {
-                        const hlCls = isCellHighlighted(table, row, subCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                        introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, subCol)}>${escapeHtmlWithLineBreaks(subVal)}</div>`;
-                    }
-                }
-
-                const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
-
-                return `
-                    <div class="acu-data-card acu-spec-task-card ${isDone ? 'is-done' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                        <div class="acu-card-header acu-spec-task-header">
-                            ${mapping.headerStyle === 'auto'
-                                ? renderCustomIconSlotHtml(table.name, rawTitle, {
-                                    sizeClass: 'sm',
-                                    fallbackHtml: `<i class="fa-solid ${isDone ? 'fa-circle-check' : 'fa-circle-dot'} acu-spec-task-icon ${isDone ? 'is-done' : ''}"></i>`,
-                                })
-                                : renderHeaderLeadingBadge(table, rawTitle, rawTitle, realIndex, mapping.headerStyle, iconClass)}
-                            <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, titleCol)} title="${escapeAttr(rawTitle)}">${escapeHtml(rawTitle)}</span>
-                            ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
-                            ${renderBookmarkButton(table, row, rawTitle)}
-                            ${renderMultiSelectBox(table, row, state)}
-                        </div>
-                        ${badges.length > 0 ? `<div class="acu-spec-subbar">${badges.join('')}</div>` : ''}
-                        ${introHtml}
-                        ${progressHtml}
-                        <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
-                    </div>
-                `;
-            }).join('');
-
-            return `<div class="acu-card-grid acu-spec-checklist-grid ${classStr}" style="${escapeAttr(inlineStyle)}">${cardsHtml}</div>`;
-        }
-
-        // ===== 3. 人物档案卡 (character) =====
-        if (layout === 'character') {
             const used = new Set();
             const foundName = findColByKeywordsOrPattern(
                 headers,
                 visibleCols,
                 mapping.titleCols,
-                /姓名|名称|名字|角色名|人物名|name/i,
-                used
-            );
-            const nameCol = foundName > 0 ? foundName : (visibleCols[0] || 1);
-            used.add(nameCol);
-            const introCol = findColByKeywordsOrPattern(
-                headers,
-                visibleCols,
-                mapping.subtitleCols,
-                /一句话|介绍|简介|身份|头衔|称号|intro|bio|identity/i,
-                used
-            );
-            if (introCol > 0) used.add(introCol);
-            const metaCols = findColsByKeywordsOrPattern(
-                headers,
-                visibleCols,
-                mapping.badgeCols,
-                /性别|年龄|在场|状态|地点|位置|职业|阵营|种族|等级|gender|age|status|location/i,
-                used,
-                5
-            );
-            metaCols.forEach(c => used.add(c));
-            const progressCols = resolveProgressCols(used);
-            const restCols = visibleCols.filter(c => !used.has(c));
-
-            const cardsHtml = slicedRows.map(({ row }) => {
-                const realIndex = row.dataRowIdx;
-                const deleteKey = `${table.key}::${row.rowId}`;
-                const isPendingDelete = state.pendingDeletes.has(deleteKey);
-                const rowLocked = isRowLocked(table, realIndex);
-                const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
-                const rawName = normalizeCellValue(row.cells[nameCol]).trim() || '未命名角色';
-                const displayName = formatCardTitleDisplay(table.name, rawName, config);
-
-                const metaPills = metaCols.map(cIdx => {
-                    const val = normalizeCellValue(row.cells[cIdx]).trim();
-                    if (!val || val === 'auto_merged' || val === '暂无' || val === '无') return '';
-                    const hlCls = isCellHighlighted(table, row, cIdx, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                    const isPresence = /在场/.test(val);
-                    const cls = isPresence ? 'acu-spec-pill-done' : 'acu-spec-pill';
-                    return `<span class="acu-cell ${cls} ${hlCls}" ${buildCellAttrs(table, row, cIdx)} title="${escapeAttr(normalizeCellValue(headers[cIdx]))}">${escapeHtml(val)}</span>`;
-                }).filter(Boolean);
-
-                let introHtml = '';
-                if (introCol > 0) {
-                    const introVal = normalizeCellValue(row.cells[introCol]).trim();
-                    if (introVal && introVal !== 'auto_merged' && introVal !== '暂无' && introVal !== '无') {
-                        const hlCls = isCellHighlighted(table, row, introCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                        introHtml = `<div class="acu-cell acu-spec-char-intro ${hlCls}" ${buildCellAttrs(table, row, introCol)}>${escapeHtmlWithLineBreaks(introVal)}</div>`;
-                    }
-                }
-
-                const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
-                const leadingStyle = mapping.headerStyle === 'auto' ? 'avatar' : mapping.headerStyle;
-
-                return `
-                    <div class="acu-data-card acu-spec-char-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
-                        ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                        <div class="acu-card-header acu-spec-char-header">
-                            ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
-                            <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
-                            ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
-                            ${renderBookmarkButton(table, row, rawName)}
-                            ${renderMultiSelectBox(table, row, state)}
-                        </div>
-                        ${metaPills.length > 0 ? `<div class="acu-spec-subbar">${metaPills.join('')}</div>` : ''}
-                        ${introHtml}
-                        ${progressHtml}
-                        <div class="acu-card-body ${bodyViewCls}">${bodyHtml || '<div class="acu-empty-hint">无其他字段</div>'}</div>
-                    </div>
-                `;
-            }).join('');
-
-            return `<div class="acu-card-grid acu-spec-char-grid ${classStr}" style="${escapeAttr(inlineStyle)}">${cardsHtml}</div>`;
-        }
-
-        // ===== 4. 物品图鉴格 (catalog) & 5. 自由信息卡 (card) =====
-        if (layout === 'catalog' || layout === 'card') {
-            const used = new Set();
-            const foundName = findColByKeywordsOrPattern(
-                headers,
-                visibleCols,
-                mapping.titleCols,
-                layout === 'catalog' ? /名称|物品|道具|装备|装扮|技能|武器|name|item/i : /名称|姓名|标题|地点|name|title/i,
+                cardPatterns.title,
                 used
             );
             const nameCol = foundName > 0 ? foundName : (visibleCols[0] || 1);
@@ -7902,7 +7941,7 @@
                 headers,
                 visibleCols,
                 mapping.badgeCols,
-                layout === 'catalog' ? /类型|分类|品质|稀有|等级|熟练|数量|状态|type|category|rarity|status|count|level/i : null,
+                cardPatterns.badges,
                 used,
                 5
             );
@@ -7922,6 +7961,8 @@
                 const rawName = normalizeCellValue(row.cells[nameCol]).trim() || '未命名';
                 const displayName = formatCardTitleDisplay(table.name, rawName, config);
 
+                const isTitleChanged = isCellHighlighted(table, row, nameCol, state, config, isRowNew);
+
                 const badgePills = badgeCols.map((cIdx, i) => {
                     const val = normalizeCellValue(row.cells[cIdx]).trim();
                     if (!val || val === 'auto_merged' || val === '暂无' || val === '无') return '';
@@ -7939,14 +7980,14 @@
                 }
 
                 const progressHtml = renderProgressRowsHtml(table, row, progressCols, state, config, isRowNew);
-                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet);
+                const bodyHtml = renderStandardFieldRows(table, row, restCols, state, config, charRefIndex, isRowNew, rowLocked, style, highlightColSet, badgeEligibleCols);
 
                 return `
-                    <div class="acu-data-card acu-spec-catalog-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                    <div class="acu-data-card acu-spec-catalog-card ${isRowNew ? 'acu-card-new' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                         ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                        <div class="acu-card-header acu-spec-catalog-header">
+                        <div class="acu-card-header acu-spec-catalog-header ${isTitleChanged ? 'acu-cell-changed' : ''}">
                             ${renderHeaderLeadingBadge(table, rawName, displayName, realIndex, leadingStyle, iconClass)}
-                            <span class="acu-cell acu-editable-title acu-spec-title-left ${isRowNew ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}">${escapeHtml(displayName)}</span>
+                            <span class="acu-cell acu-editable-title acu-spec-title-left ${isTitleChanged ? 'acu-highlight-changed' : ''}" ${buildCellAttrs(table, row, nameCol)} title="${escapeAttr(rawName)}"><span class="acu-title-inner">${escapeHtml(displayName)}</span></span>
                             ${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}
                             ${renderBookmarkButton(table, row, rawName)}
                             ${renderMultiSelectBox(table, row, state)}
@@ -8016,18 +8057,20 @@
             `).join('')}</div>`;
         }
 
-        const previewRows = table.rows.slice(0, 1).map(row => ({ row, hasChange: false }));
+        // 列表模板预览前三条并展开第一条，卡片模板预览首行
+        const previewRows = table.rows.slice(0, isSpecListLayout(previewDef) ? 3 : 1).map(row => ({ row, hasChange: false }));
+        const specRowOpen = new Map(previewRows.map(({ row }, i) => [`${table.key}::${row.rowId}`, i === 0]));
         const html = renderBySpecDef(
             previewDef,
             table,
             previewRows,
-            { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {} },
+            { pendingDeletes: new Map(), diffMap: new Set(), isMultiSelectMode: false, regularTables: {}, specRowOpen },
             config || {}
         );
         return `${styleTag}${html || '<div class="acu-empty-hint">暂无可预览内容</div>'}`;
     }
 
-    Object.assign(exports, { CUSTOM_SPEC_ID_PREFIX, SPEC_SCHEMA_VERSION, SPEC_BASE_LAYOUTS, SPEC_ICON_PRESETS, SPEC_STYLE_PRESETS, parseKeywordInput, sanitizeCustomSpecCss, sanitizeSpecStyle, getNormalizedSpecializations, getAllSpecializationDefs, getSpecializationDef, getSpecScopeClass, buildScopedSpecCustomCss, buildSpecializationsCustomCss, upsertSpecializationConfig, deleteCustomSpecialization, exportSpecializationsData, importSpecializationsData, matchSpecializationByKeywords, resolveTableSpecialization, isTableOptionSpecialized, resolveSpecializedOptionTables, createDefaultSpecializationsClone, renderSpecializedRowsHtml, renderSpecializationPreviewHtml });
+    Object.assign(exports, { CUSTOM_SPEC_ID_PREFIX, SPEC_SCHEMA_VERSION, SPEC_BASE_LAYOUTS, SPEC_ICON_PRESETS, SPEC_STYLE_PRESETS, parseKeywordInput, sanitizeCustomSpecCss, sanitizeSpecStyle, getNormalizedSpecializations, getAllSpecializationDefs, getSpecializationDef, getSpecScopeClass, buildScopedSpecCustomCss, buildSpecializationsCustomCss, upsertSpecializationConfig, deleteCustomSpecialization, exportSpecializationsData, importSpecializationsData, matchSpecializationByKeywords, resolveTableSpecialization, isTableOptionSpecialized, resolveSpecializedOptionTables, createDefaultSpecializationsClone, wrapChangedText, isSpecListLayout, isSpecVerticalPanel, arrangeSpecRows, renderSpecializedRowsHtml, renderSpecializationPreviewHtml });
   },
   './styles.js': function (exports, __require) {
     /**
@@ -9286,6 +9329,12 @@
         doc.head.appendChild(link);
     }
 
+    /** 根元素上随配置变化的类名：主题 + 更新高亮样式 */
+    function getRootThemeClass(config) {
+        const base = `acu-theme-${config.theme}`;
+        return config.highlightStyle === 'text' ? base : `${base} acu-hl-row`;
+    }
+
     function applyConfigStyles(config) {
         const doc = getHostDocument();
         const $ = getJQ();
@@ -9336,12 +9385,12 @@
             const $wrapper = $(`.acu-wrapper.${ROOT_CLASS}`);
             const navTabCount = $wrapper.length ? $wrapper.find('.acu-nav-tabs-area .acu-nav-btn').length : 0;
             const cssProps = buildCssVarsObject(config, {}, navTabCount > 0 ? { navTabCount } : {});
-            const themeClass = `acu-theme-${config.theme}`;
+            const themeClass = getRootThemeClass(config);
 
             $(`.${ROOT_CLASS}`).each(function () {
                 const $el = $(this);
                 const currCls = String($el.attr('class') || '');
-                const stripped = currCls.replace(/\bacu-theme-[a-z0-9_-]+\b/gi, '').replace(/\s+/g, ' ').trim();
+                const stripped = currCls.replace(/\bacu-(?:theme-[a-z0-9_-]+|hl-row)\b/gi, '').replace(/\s+/g, ' ').trim();
                 $el.attr('class', stripped ? `${stripped} ${themeClass}` : themeClass).css(cssProps);
             });
 
@@ -10269,7 +10318,7 @@
             .acu-wrapper${R} .acu-panel-content.acu-panel-scroll-y,
             .acu-wrapper${R} .acu-panel-content.acu-option-table-content,
             .acu-wrapper${R} .acu-panel-content:has(> .acu-changes-list),
-            .acu-wrapper${R} .acu-panel-content:has(> .acu-spec-timeline-list) {
+            .acu-wrapper${R} .acu-panel-content:has(> .acu-spec-list) {
                 overflow-x: hidden !important;
                 overflow-y: auto !important;
             }
@@ -10616,7 +10665,7 @@
                 50% { opacity: 1; }
                 100% { opacity: 0.72; }
             }
-            .acu-highlight-changed {
+            :where(${R}:not(.acu-hl-row)) .acu-highlight-changed {
                 color: var(--acu-highlight, var(--acu-hl-diff)) !important;
                 background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
                 border-radius: 4px;
@@ -10626,23 +10675,23 @@
                 animation: acuPulseHighlight 2s infinite;
             }
             /* 卡片内容值与标题高亮：绝不把整行容器或左侧 float 标签涂成大块矩形，而是紧贴文本/气泡胶囊本身高亮 */
-            .acu-wrapper${R} .acu-card-body .acu-card-value.acu-highlight-changed,
-            .acu-preview-overlay${R} .acu-card-body .acu-card-value.acu-highlight-changed {
+            .acu-wrapper${R}:not(.acu-hl-row) .acu-card-body .acu-card-value.acu-highlight-changed,
+            .acu-preview-overlay${R}:not(.acu-hl-row) .acu-card-body .acu-card-value.acu-highlight-changed {
                 background-color: transparent !important;
                 padding: 0 !important;
                 border-radius: 0 !important;
                 animation: none !important;
                 color: var(--acu-highlight, var(--acu-hl-diff)) !important;
             }
-            .acu-wrapper${R} .acu-editable-title.acu-highlight-changed,
-            .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed {
+            .acu-wrapper${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed,
+            .acu-preview-overlay${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed {
                 background-color: transparent !important;
                 padding: 0 !important;
                 animation: none !important;
                 color: var(--acu-highlight, var(--acu-hl-diff)) !important;
             }
-            .acu-wrapper${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner,
-            .acu-preview-overlay${R} .acu-editable-title.acu-highlight-changed > .acu-title-inner {
+            .acu-wrapper${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed > .acu-title-inner,
+            .acu-preview-overlay${R}:not(.acu-hl-row) .acu-editable-title.acu-highlight-changed > .acu-title-inner {
                 display: inline-block !important;
                 padding: 1px 8px !important;
                 border-radius: 5px !important;
@@ -10650,7 +10699,7 @@
                 background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
                 animation: acuPulseHighlight 2s infinite;
             }
-            ${R} .acu-hl-inline {
+            ${R}:not(.acu-hl-row) .acu-hl-inline {
                 display: inline !important;
                 color: var(--acu-highlight, var(--acu-hl-diff)) !important;
                 background-color: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
@@ -10804,10 +10853,10 @@
                 color: var(--acu-text-main) !important;
             }
             /* 放在 .acu-badge-neutral / .acu-relation-badge 之后以更高优先级胜出，确保高亮胶囊自身发光而非背后出现大长方形底色 */
-            ${R} .acu-highlight-changed .acu-badge,
-            ${R} .acu-highlight-changed .acu-badge-neutral,
-            ${R} .acu-highlight-changed .acu-badge-green,
-            ${R} .acu-highlight-changed .acu-relation-badge {
+            ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-badge,
+            ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-badge-neutral,
+            ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-badge-green,
+            ${R}:not(.acu-hl-row) .acu-highlight-changed .acu-relation-badge {
                 border-color: color-mix(in srgb, var(--acu-highlight, var(--acu-hl-diff)) 68%, transparent) !important;
                 color: var(--acu-highlight, var(--acu-hl-diff)) !important;
                 background: var(--acu-highlight-bg, var(--acu-hl-diff-bg)) !important;
@@ -12174,7 +12223,7 @@
                 font-size: 12.5px;
             }
 
-            /* ========== 独立表格特化视图（时间线 / 清单 / 人物档案 / 物品图鉴） ========== */
+            /* ========== 独立表格特化视图（扫读列表与信息卡） ========== */
             .acu-wrapper${R} .acu-spec-badge-tag {
                 display: inline-flex;
                 align-items: center;
@@ -12239,151 +12288,358 @@
                 border-color: var(--acu-accent);
             }
 
-            /* 1. 纪要时间线 */
-            .acu-wrapper${R} .acu-spec-timeline-list {
-                display: flex;
-                flex-direction: column;
-                gap: 10px;
+            /* 扫读列表：一行一条，点击展开。行保留 .acu-data-card 以沿用多选、删除与滚动记录，外观在这里整体改写 */
+            ${R} .acu-spec-list {
+                --acu-spec-row-pad: 8px;
+                display: block;
                 width: 100%;
-                padding: 2px 0;
+                container-type: inline-size;
+                text-align: left;
             }
-            .acu-wrapper${R} .acu-spec-tl-item {
+            ${R} .acu-spec-list.acu-spec-density-compact { --acu-spec-row-pad: 4px; }
+            ${R} .acu-spec-list.acu-spec-density-spacious { --acu-spec-row-pad: 13px; }
+            ${R} .acu-spec-group-head {
                 display: flex;
-                align-items: stretch;
-                gap: 10px;
-                width: 100%;
-            }
-            .acu-wrapper${R} .acu-spec-tl-rail {
-                position: relative;
-                flex: 0 0 18px;
-                display: flex;
-                justify-content: center;
-                padding-top: 14px;
-            }
-            .acu-wrapper${R} .acu-spec-tl-rail::before {
-                content: '';
-                position: absolute;
-                top: 0;
-                bottom: -10px;
-                left: 50%;
-                width: 2px;
-                transform: translateX(-50%);
-                background: var(--acu-border);
-            }
-            .acu-wrapper${R} .acu-spec-tl-item:last-child .acu-spec-tl-rail::before {
-                bottom: 14px;
-            }
-            .acu-wrapper${R} .acu-spec-tl-dot {
-                position: relative;
-                z-index: 1;
-                width: 10px;
-                height: 10px;
-                border-radius: 50%;
-                background: var(--acu-accent);
-                border: 2px solid var(--acu-bg-panel);
-                box-shadow: 0 0 0 2px var(--acu-border);
-            }
-            .acu-wrapper${R} .acu-spec-tl-dot.is-new {
-                background: var(--acu-highlight);
-                box-shadow: 0 0 0 3px var(--acu-highlight-bg);
-            }
-            .acu-wrapper${R} .acu-spec-tl-card {
-                flex: 1 1 auto !important;
-                width: auto !important;
-                min-width: 0 !important;
-                max-width: 100% !important;
-                padding: 10px 12px !important;
-                display: flex;
-                flex-direction: column;
-                gap: 6px;
-            }
-            .acu-wrapper${R} .acu-spec-tl-header {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 8px;
-            }
-            .acu-wrapper${R} .acu-spec-meta-row {
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 5px;
-                min-width: 0;
-            }
-            .acu-wrapper${R} .acu-spec-tl-headline {
-                font-size: calc(var(--acu-font-size, 13px) + 0.5px);
-                font-weight: 700;
-                color: var(--acu-title-color, var(--acu-text-main));
-                cursor: pointer;
-                line-height: 1.4;
-                word-break: break-word;
-            }
-            .acu-wrapper${R} .acu-spec-tl-body {
-                display: flex;
-                flex-direction: column;
-                gap: 4px;
-            }
-            .acu-wrapper${R} .acu-spec-tl-body-block {
-                font-size: var(--acu-font-size, 13px);
-                line-height: 1.55;
-                color: var(--acu-text-main);
-                cursor: pointer;
-                padding: 2px 4px;
-                border-radius: 5px;
-                word-break: break-word;
-                white-space: pre-wrap;
-            }
-            .acu-wrapper${R} .acu-spec-tl-body-block:hover {
-                background: var(--acu-table-hover);
-            }
-            .acu-wrapper${R} .acu-spec-inline-label {
-                color: var(--acu-text-sub);
-                font-weight: 600;
-                font-size: 12px;
-            }
-            .acu-wrapper${R} .acu-spec-tl-quote {
-                display: flex;
-                align-items: flex-start;
+                align-items: baseline;
                 gap: 7px;
-                padding: 6px 9px;
-                border: 1px solid var(--acu-border);
-                border-radius: 6px;
-                background: var(--acu-opt-bg, var(--acu-badge-bg));
+                padding: 16px 8px 5px;
+                font-size: calc(var(--acu-font-size, 13px) - 0.5px);
+                font-weight: 700;
+                color: var(--acu-text-main);
+            }
+            ${R} .acu-spec-group-head:first-child { padding-top: 2px; }
+            ${R} .acu-spec-group-head.is-warn { color: var(--acu-error-text, #ff6b6b); }
+            ${R} .acu-spec-group-count {
+                font-weight: 400;
                 color: var(--acu-text-sub);
-                font-size: 12px;
+            }
+            ${R} .acu-spec-list .acu-data-card.acu-spec-row {
+                display: block !important;
+                width: 100% !important;
+                max-width: none !important;
+                max-height: none !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                overflow: visible !important;
+                background: transparent !important;
+                border: 1px solid transparent !important;
+                border-bottom-color: color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+                border-radius: 0 !important;
+            }
+            ${R} .acu-spec-list .acu-data-card.acu-spec-row:hover {
+                transform: none !important;
+                box-shadow: none !important;
+            }
+            ${R} .acu-spec-list .acu-data-card.acu-spec-row.acu-card-selected {
+                border: 1px dashed var(--acu-error-text, #ff6b6b) !important;
+                border-radius: 6px !important;
+            }
+            ${R} .acu-spec-list .acu-spec-row > .acu-badge-pending { display: none !important; }
+            ${R} .acu-spec-row-head {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                min-height: 26px;
+                padding: var(--acu-spec-row-pad) 7px;
+                border-radius: 6px;
+                font-size: var(--acu-font-size, 13px);
                 line-height: 1.5;
                 cursor: pointer;
+            }
+            ${R} .acu-spec-row-head:hover { background: var(--acu-table-hover); }
+            ${R} .acu-spec-row-lead,
+            ${R} .acu-spec-row-controls {
+                flex: 0 0 auto;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+            }
+            ${R} .acu-spec-row-main {
+                flex: 1 1 auto;
+                min-width: 0;
+                display: flex;
+                align-items: baseline;
+                gap: 12px;
+            }
+            ${R} .acu-spec-row-title {
+                flex: 0 1 auto;
+                min-width: 0;
+                max-width: 48%;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                font-weight: 600;
+                color: var(--acu-title-color, var(--acu-text-main));
+            }
+            ${R} .acu-spec-row-title:only-child,
+            ${R} .acu-spec-row.is-open .acu-spec-row-title {
+                max-width: 100%;
+                white-space: pre-wrap;
                 word-break: break-word;
             }
-            .acu-wrapper${R} .acu-spec-tl-quote i {
+            ${R} .acu-spec-row.is-done:not(.is-open) .acu-spec-row-title {
+                font-weight: 400;
+                color: var(--acu-text-sub);
+            }
+            ${R} .acu-spec-row-desc {
+                flex: 1 1 0;
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                color: var(--acu-text-sub);
+            }
+            ${R} .acu-spec-row-tags {
+                flex: 0 1 auto;
+                min-width: 0;
+                max-width: 45%;
+                display: flex;
+                justify-content: flex-end;
+                gap: 14px;
+            }
+            ${R} .acu-spec-row-tag {
+                min-width: 0;
+                max-width: 15em;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                font-size: 0.93em;
+                color: var(--acu-text-sub);
+            }
+            ${R} .acu-spec-row-tag.is-warn { color: var(--acu-error-text, #ff6b6b); }
+            ${R} .acu-spec-row-head .acu-cell { cursor: pointer; }
+            ${R} .acu-spec-row-head .acu-cell:hover {
                 color: var(--acu-accent);
-                opacity: 0.75;
-                margin-top: 2px;
-                flex-shrink: 0;
+                text-decoration: underline;
+                text-underline-offset: 3px;
+            }
+            ${R} button.acu-spec-row-toggle {
+                width: 26px !important;
+                height: 26px !important;
+                min-width: 26px !important;
+                min-height: 26px !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                border: none !important;
+                border-radius: 5px !important;
+                background: transparent !important;
+                box-shadow: none !important;
+                color: var(--acu-text-sub) !important;
+                font-size: 11px !important;
+                cursor: pointer !important;
+            }
+            ${R} button.acu-spec-row-toggle:focus-visible { box-shadow: var(--acu-focus-ring) !important; }
+            ${R} .acu-spec-row-toggle i { transition: transform var(--acu-motion-fast) var(--acu-ease-standard); }
+            ${R} .acu-spec-row.is-open .acu-spec-row-toggle i { transform: rotate(180deg); }
+            ${R} .acu-spec-row-hint {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 2px 14px;
+                padding: 0 7px var(--acu-spec-row-pad);
+                font-size: calc(var(--acu-font-size, 13px) - 1.5px);
+                line-height: 1.4;
+                color: var(--acu-text-sub);
+            }
+            ${R}:not(.acu-hl-row) .acu-spec-row-hint-item.is-update {
+                color: var(--acu-highlight, var(--acu-hl-diff));
+                font-weight: 600;
             }
 
-            /* 2. 任务备忘清单 */
-            .acu-wrapper${R} .acu-spec-task-card.is-done {
-                opacity: 0.78;
+            /* 展开后的完整字段：短字段多列并排，长文本独占一行且字段名在上 */
+            ${R} .acu-spec-row-body { padding: 2px 7px 12px; }
+            ${R} .acu-spec-list .acu-spec-row-body .acu-spec-progress-group { padding: 4px 0 8px; border-bottom: none; }
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-body { padding: 0 !important; }
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list {
+                display: grid !important;
+                grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)) !important;
+                grid-auto-flow: dense !important;
+                gap: 2px 18px !important;
+                align-items: start !important;
             }
-            .acu-wrapper${R} .acu-spec-task-header {
-                justify-content: flex-start !important;
-                gap: 7px !important;
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list .acu-card-row {
+                border: 1px solid transparent !important;
+                border-radius: 6px !important;
+                margin: 0 -7px !important;
+                padding: 4px 6px !important;
+                cursor: pointer;
             }
-            .acu-wrapper${R} .acu-spec-task-icon {
-                color: var(--acu-accent);
-                font-size: 13px;
-                flex-shrink: 0;
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list .acu-row-wide { grid-column: 1 / -1 !important; }
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list .acu-card-row.acu-row-wide > .acu-card-label {
+                float: none !important;
+                display: block !important;
+                margin: 0 0 1px !important;
             }
-            .acu-wrapper${R} .acu-spec-task-icon.is-done {
-                color: var(--acu-success-text, #4cd964);
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-label { color: var(--acu-text-sub) !important; }
+            ${R} .acu-spec-list .acu-spec-row-body .acu-card-value { color: var(--acu-text-main); white-space: pre-wrap; word-break: break-word; }
+
+            /* 时间线：左侧时间与编码，中间一条轨道，右侧概览与两行正文 */
+            ${R} .acu-spec-list-timeline {
+                --acu-spec-tl-side: 128px;
+                --acu-spec-tl-indent: calc(var(--acu-spec-tl-side) + 41px);
+            }
+            ${R} .acu-spec-list .acu-spec-row.acu-spec-row { position: relative !important; }
+            ${R} .acu-spec-list-timeline .acu-spec-row-head { align-items: flex-start; }
+            ${R} .acu-spec-row-side {
+                flex: 0 0 var(--acu-spec-tl-side);
+                min-width: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 1px;
+                text-align: right;
+            }
+            ${R} .acu-spec-row-side-item {
+                font-size: 0.93em;
+                color: var(--acu-text-sub);
+                word-break: break-word;
+            }
+            ${R} .acu-spec-list-timeline .acu-data-card.acu-spec-row.acu-spec-row { border-bottom-color: transparent !important; }
+            ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::before {
+                content: '';
+                position: absolute;
+                top: -1px;
+                bottom: -1px;
+                left: calc(var(--acu-spec-tl-side) + 23px);
+                width: 1px;
+                background: var(--acu-border);
+            }
+            ${R} .acu-spec-list-timeline .acu-spec-row-side + * { margin-left: 22px; }
+            ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::after {
+                content: '';
+                position: absolute;
+                top: calc(var(--acu-spec-row-pad) + 6px);
+                left: calc(var(--acu-spec-tl-side) + 20px);
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: var(--acu-accent);
+            }
+            ${R} .acu-spec-list-timeline .acu-spec-row-main {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 2px;
+            }
+            ${R} .acu-spec-list-timeline .acu-spec-row-title {
+                max-width: 100%;
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            ${R} .acu-spec-list-timeline .acu-spec-row-desc {
+                flex: 0 0 auto;
+                display: -webkit-box;
+                -webkit-box-orient: vertical;
+                -webkit-line-clamp: 2;
+                white-space: normal;
+                word-break: break-word;
+            }
+            ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side) > :is(.acu-spec-row-hint, .acu-spec-row-body) {
+                margin-left: var(--acu-spec-tl-indent);
+                padding-left: 0;
             }
 
-            /* 3. 人物档案卡 */
-            .acu-wrapper${R} .acu-spec-char-header {
-                justify-content: flex-start !important;
-                gap: 8px !important;
+            /* 面板较窄（手机、窄聊天栏）：标题一行，说明与短信息换到下一行 */
+            @container (max-width: 560px) {
+                ${R} .acu-spec-row-head {
+                    display: grid;
+                    grid-template-columns: auto minmax(0, 1fr) auto;
+                    gap: 0;
+                    align-items: start;
+                }
+                ${R} .acu-spec-row-lead { grid-area: 1 / 1; margin-right: 8px; }
+                ${R} .acu-spec-row-main {
+                    grid-area: 1 / 2;
+                    flex-direction: column;
+                    align-items: stretch;
+                    gap: 1px;
+                }
+                ${R} .acu-spec-row-controls { grid-area: 1 / 3; margin-left: 8px; }
+                ${R} .acu-spec-row-title,
+                ${R} .acu-spec-row-title:only-child {
+                    max-width: 100%;
+                    white-space: pre-wrap;
+                    word-break: break-word;
+                }
+                ${R} .acu-spec-row-desc { flex: 0 0 auto; }
+                ${R} .acu-spec-row-tags {
+                    grid-area: 2 / 2 / auto / 4;
+                    max-width: 100%;
+                    flex-wrap: wrap;
+                    justify-content: flex-start;
+                    gap: 0 14px;
+                }
+                ${R} .acu-spec-row-tag { max-width: 100%; }
+                ${R} .acu-spec-list .acu-spec-row-body .acu-card-body.view-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)) !important; }
+                ${R} .acu-spec-list-timeline .acu-spec-row-head { grid-template-columns: auto minmax(0, 1fr) auto; padding-left: 22px; }
+                ${R} .acu-spec-row-side {
+                    grid-area: 1 / 1 / auto / 3;
+                    flex-direction: row;
+                    flex-wrap: wrap;
+                    gap: 0 12px;
+                    align-self: center;
+                    text-align: left;
+                }
+                ${R} .acu-spec-list-timeline .acu-spec-row-side ~ .acu-spec-row-lead { grid-area: 2 / 1; }
+                ${R} .acu-spec-list-timeline .acu-spec-row-side ~ .acu-spec-row-main { grid-area: 2 / 2 / auto / 4; }
+                ${R} .acu-spec-list-timeline .acu-spec-row-side ~ .acu-spec-row-tags { grid-area: 3 / 2 / auto / 4; }
+                ${R} .acu-spec-list-timeline .acu-spec-row-side + * { margin-left: 0; }
+                ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::before { left: 8px; }
+                ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side)::after { left: 5px; top: calc(var(--acu-spec-row-pad) + 10px); }
+                ${R} .acu-spec-list-timeline .acu-spec-row:has(.acu-spec-row-side) > :is(.acu-spec-row-hint, .acu-spec-row-body) { margin-left: 22px; }
             }
+
+            /* ========== 更新高亮「整行」样式：更新的字段整行描边加底色；整行新增时只框整张卡片，不逐格描边 ========== */
+            .acu-wrapper${R}.acu-hl-row button.acu-opt-btn.acu-option-table-row.acu-cell-changed {
+                border-color: var(--acu-highlight) !important;
+                background: var(--acu-highlight-bg) !important;
+                color: var(--acu-text-main) !important;
+                font-weight: 500 !important;
+            }
+            ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-card-body .acu-card-row.acu-cell-changed.acu-cell-changed {
+                border: 1px solid var(--acu-highlight) !important;
+                border-radius: 6px !important;
+                background: var(--acu-highlight-bg) !important;
+            }
+            ${R}.acu-hl-row .acu-data-card:not(.acu-card-new, .acu-spec-row) .acu-card-body.view-list .acu-card-row.acu-cell-changed {
+                margin: 3px -7px !important;
+                padding: 6px 8px !important;
+            }
+            ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-cell-changed .acu-card-value { font-weight: 500; }
+            ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) :is(.acu-spec-pill, .acu-spec-pill-accent, .acu-spec-pill-done, .acu-spec-char-intro, .acu-spec-progress-row).acu-highlight-changed,
+            ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-spec-chip-item.acu-cell-changed,
+            ${R}.acu-hl-row .acu-dash-kv-grid:not(.acu-dash-row-new) .acu-dash-kv-cell.acu-highlight-changed,
+            ${R}.acu-hl-row .acu-dash-kv-grid.acu-dash-row-new,
+            ${R}.acu-hl-row .acu-dash-capsule-item.acu-dash-item-changed {
+                border: 1px solid var(--acu-highlight) !important;
+                background: var(--acu-highlight-bg) !important;
+                color: var(--acu-text-main) !important;
+                font-weight: 500 !important;
+            }
+            ${R}.acu-hl-row .acu-spec-progress-row.acu-highlight-changed { padding: 4px 6px; border-radius: 6px; }
+            ${R}.acu-hl-row .acu-dash-kv-grid.acu-dash-row-new { padding: 6px !important; border-radius: 8px !important; }
+            ${R}.acu-hl-row .acu-data-card:not(.acu-card-new) .acu-card-header.acu-cell-changed {
+                background: linear-gradient(var(--acu-highlight-bg), var(--acu-highlight-bg)), var(--acu-table-head) !important;
+                box-shadow: inset 0 0 0 1px var(--acu-highlight) !important;
+                border-radius: 7px 7px 0 0 !important;
+            }
+            .acu-wrapper${R}.acu-hl-row .acu-data-card.acu-card-new:not(.acu-card-selected) {
+                border-color: var(--acu-highlight) !important;
+                background: linear-gradient(var(--acu-highlight-bg), var(--acu-highlight-bg)), var(--acu-card-bg) !important;
+            }
+            .acu-wrapper${R}.acu-hl-row .acu-data-card.acu-card-new > .acu-card-header { background: transparent !important; }
+            ${R}.acu-hl-row .acu-spec-list .acu-data-card.acu-spec-row.acu-spec-row:is(.acu-card-new, .acu-card-changed):not(.acu-card-selected) {
+                margin: 3px 0 !important;
+                border-color: var(--acu-highlight) !important;
+                border-radius: 6px !important;
+                background: var(--acu-highlight-bg) !important;
+            }
+            ${R}.acu-hl-row .acu-spec-row-head.acu-cell-changed {
+                background: var(--acu-highlight-bg);
+                box-shadow: inset 0 0 0 1px var(--acu-highlight);
+            }
+
+            /* 信息卡 */
             .acu-wrapper${R} .acu-spec-avatar {
                 flex: 0 0 24px;
                 width: 24px;
@@ -12412,7 +12668,6 @@
                 background: var(--acu-table-hover);
             }
 
-            /* 4. 物品图鉴格 */
             .acu-wrapper${R} .acu-spec-catalog-header {
                 justify-content: flex-start !important;
                 gap: 7px !important;
@@ -14376,8 +14631,8 @@
             }
             /* ========== 前端设置页：单顶栏（标题 / 搜索 / 关闭）+ 横向分类 + 平铺表单，桌面与手机同一套结构 ========== */
             .acu-edit-overlay${R} .acu-edit-dialog.acu-prefs-dialog {
-                width: min(94vw, 860px) !important;
-                max-width: min(94vw, 860px) !important;
+                width: min(94vw, 680px) !important;
+                max-width: min(94vw, 680px) !important;
                 height: min(88dvh, 760px) !important;
                 max-height: min(88dvh, 760px) !important;
                 border-radius: 12px !important;
@@ -14516,21 +14771,17 @@
                 display: none !important;
             }
 
-            /* 分组：左列组名，右列设置行；组与组之间只用一条细线分隔，不再套卡片 */
+            /* 分组：组名在上并带一条细线，设置行在下；组名加粗、设置名常规字重，层级一眼可分 */
             .acu-edit-overlay${R} .acu-set-section {
-                display: grid !important;
-                grid-template-columns: 124px minmax(0, 1fr) !important;
-                column-gap: 28px !important;
-                padding: 16px 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-set-section + .acu-set-section {
-                border-top: 1px solid color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+                padding-top: 22px !important;
             }
             .acu-edit-overlay${R} .acu-set-section-title {
-                padding-top: 11px !important;
-                font-size: 13px !important;
+                margin-bottom: 4px !important;
+                padding-bottom: 8px !important;
+                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+                font-size: 14px !important;
                 font-weight: 700 !important;
-                line-height: 1.5 !important;
+                line-height: 1.4 !important;
                 color: var(--acu-text-main) !important;
             }
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-set-rows { min-width: 0 !important; }
@@ -14546,7 +14797,7 @@
                 align-items: flex-start !important;
                 gap: 1px !important;
             }
-            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-label { font-size: 13.5px !important; line-height: 1.45 !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-label { font-size: 13.5px !important; font-weight: 400 !important; line-height: 1.45 !important; }
             /* 从属设置：缩进并降低一级，紧跟在上级开关后面 */
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row.is-sub { padding-left: 18px !important; }
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row.is-sub .acu-setting-label { color: var(--acu-text-sub) !important; }
@@ -14627,7 +14878,7 @@
             }
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-item-name,
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-name,
-            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title { font-size: 13.5px !important; font-weight: 500 !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title { font-size: 13.5px !important; font-weight: 400 !important; }
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-item-icon,
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-name i,
             .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title i { width: 18px !important; text-align: center !important; color: var(--acu-text-sub) !important; background: transparent !important; }
@@ -14670,7 +14921,7 @@
                 box-shadow: none !important;
                 color: var(--acu-text-main) !important;
                 font-size: 13.5px !important;
-                font-weight: 500 !important;
+                font-weight: 400 !important;
                 text-align: left !important;
                 cursor: pointer !important;
             }
@@ -14690,7 +14941,7 @@
                 color: var(--acu-text-sub) !important;
             }
             /* 搜索时跨分类显示结果，每个分类前标出所属分类名 */
-            .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-set-section { border-top: none !important; padding: 4px 0 !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-set-section { padding-top: 10px !important; }
             .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-prefs-panel::before {
                 content: attr(data-label);
                 display: block;
@@ -14722,8 +14973,6 @@
                 .acu-edit-overlay${R} .acu-prefs-tabs { gap: 20px !important; padding: 0 16px !important; }
                 .acu-edit-overlay${R} button.acu-prefs-tab { min-height: 44px !important; font-size: 14px !important; }
                 .acu-edit-overlay${R} .acu-settings-pane { padding: 0 16px max(24px, env(safe-area-inset-bottom)) !important; }
-                .acu-edit-overlay${R} .acu-set-section { grid-template-columns: minmax(0, 1fr) !important; padding: 14px 0 !important; }
-                .acu-edit-overlay${R} .acu-set-section-title { padding: 0 0 4px !important; }
                 .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row { min-height: 48px !important; }
                 /* 三项以上的分段选择与主题行在窄屏放到标题下一行，铺满宽度 */
                 .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row:has(.acu-setting-segmented-option:nth-child(3)),
@@ -15484,9 +15733,6 @@
                 .acu-wrapper${R} .acu-spec-catalog-grid {
                     grid-template-columns: minmax(0, 1fr) !important;
                 }
-                .acu-wrapper${R} .acu-spec-timeline-list {
-                    padding-left: 14px !important;
-                }
                 .acu-wrapper${R} .acu-changes-horizontal .acu-changes-group {
                     flex: 0 0 min(86vw, 310px) !important;
                     width: min(86vw, 310px) !important;
@@ -15561,7 +15807,7 @@
         if (v2Root) v2Root.style.removeProperty('color-scheme');
     }
 
-    Object.assign(exports, { STYLE_IDS, getNavigationFontMetrics, computeSmartMobileGridCols, buildCssVarsObject, cssVarsToInlineStyle, resolveEffectiveDbThemeId, softenBubbleAccentColor, buildNoticeBubbleAppearance, syncDatabaseNoticeBubble, discoverNoticeBubbleWhiteBevelSelectors, discoverNoticeBubbleTopHighlightPseudos, discoverNoticeBubbleDotSelectors, buildDatabaseThemeCss, applyDatabaseToastMute, preloadDatabaseStylesFromCache, injectDatabaseStyles, applyConfigStyles, buildMainStylesText, installMainStyles, uninstallAllStyles });
+    Object.assign(exports, { STYLE_IDS, getNavigationFontMetrics, computeSmartMobileGridCols, buildCssVarsObject, cssVarsToInlineStyle, resolveEffectiveDbThemeId, softenBubbleAccentColor, buildNoticeBubbleAppearance, syncDatabaseNoticeBubble, discoverNoticeBubbleWhiteBevelSelectors, discoverNoticeBubbleTopHighlightPseudos, discoverNoticeBubbleDotSelectors, buildDatabaseThemeCss, applyDatabaseToastMute, preloadDatabaseStylesFromCache, injectDatabaseStyles, getRootThemeClass, applyConfigStyles, buildMainStylesText, installMainStyles, uninstallAllStyles });
   },
   './autoUpdate.js': function (exports, __require) {
     /**
@@ -17989,7 +18235,7 @@
         }
 
         return {
-            html: `<div class="acu-dash-kv-grid">${items.join('')}</div>`,
+            html: `<div class="acu-dash-kv-grid ${isRowNew ? 'acu-dash-row-new' : ''}">${items.join('')}</div>`,
             matchCount: items.length,
             isEmptyData: false,
         };
@@ -18379,7 +18625,7 @@
     const { createBookmarkLookup } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { extractOptionEntries } = __require('./optionsPanel.js');
-    const { getSpecializationDef, renderSpecializedRowsHtml, resolveTableSpecialization, } = __require('./specialize.js');
+    const { arrangeSpecRows, getSpecializationDef, isSpecVerticalPanel, renderSpecializedRowsHtml, resolveTableSpecialization, wrapChangedText, } = __require('./specialize.js');
     const { getReverseOrderTables, getTableStyles } = __require('./storage.js');
     const { escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, normalizeDisplayNewlines, } = __require('./utils.js');
 
@@ -18444,7 +18690,7 @@
                 const normalizedOptText = normalizeDisplayNewlines(item.text);
                 const optTextHtml = escapeHtmlWithLineBreaks(item.text);
                 return `
-                    <button type="button" class="acu-opt-btn acu-option-table-row"
+                    <button type="button" class="acu-opt-btn acu-option-table-row ${item.isChanged ? 'acu-cell-changed' : ''}"
                             data-opt-val="${escapeAttr(normalizedOptText)}"
                             data-key="${escapeAttr(table.key)}"
                             data-tname="${attrTableName}"
@@ -18573,7 +18819,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="acu-panel-content ${(specDef && (specDef.baseLayout === 'timeline' || specDef.style?.arrangement === 'timeline' || specDef.style?.arrangement === 'full' || specDef.style?.arrangement === 'grid')) ? 'acu-panel-scroll-y' : ''}">
+                <div class="acu-panel-content ${isSpecVerticalPanel(specDef) ? 'acu-panel-scroll-y' : ''}">
                     <div class="acu-empty-state">
                         <i class="fa-regular fa-folder-open"></i>
                         <span>暂无数据，点击右上角「+」可直接新增记录</span>
@@ -18622,6 +18868,8 @@
                 ? b.row.dataRowIdx - a.row.dataRowIdx
                 : a.row.dataRowIdx - b.row.dataRowIdx;
         });
+
+        if (specDef) processedRows = arrangeSpecRows(specDef, table, processedRows, config);
 
         const totalCount = table.rows.length;
         const displayTotal = processedRows.length;
@@ -18697,7 +18945,7 @@
                     </div>
                 </div>
             </div>
-            <div class="acu-panel-content ${(specDef && (specDef.baseLayout === 'timeline' || specDef.style?.arrangement === 'timeline' || specDef.style?.arrangement === 'full' || specDef.style?.arrangement === 'grid')) ? 'acu-panel-scroll-y' : ''}">
+            <div class="acu-panel-content ${isSpecVerticalPanel(specDef) ? 'acu-panel-scroll-y' : ''}">
         `;
 
         const specializedHtml = (slicedRows.length > 0 && specId !== 'default')
@@ -18725,6 +18973,8 @@
                 const displayTitle = formatCardTitleDisplay(tableName, rawTitle, config);
                 const showDefaultIndex = titleColIndex === (table.visibleColIndices[0] || 1);
                 const isRowNew = Boolean(config.highlightNew && state.diffMap.has(`${table.key}::row::${row.rowId}`));
+                const isTitleChanged = isRowNew
+                    || Boolean(config.highlightNew && state.diffMap.has(`${table.key}::cell::${row.rowId}::${titleColIndex}`));
                 const selfContext = { tableName, dataRowIdx: realIndex };
 
                 const bodyCols = table.visibleColIndices.filter(cIdx => {
@@ -18788,15 +19038,9 @@
 
                     const hideLabelCls = rendered.hideLabel ? 'acu-hide-label' : '';
                     const attrs = `data-key="${escapeAttr(table.key)}" data-tname="${attrTableName}" data-row="${realIndex}" data-rowid="${escapeAttr(row.rowId)}" data-col="${cIdx}"`;
-                    const hasRichChild = rendered.isRichBlock
-                        || rendered.contentHtml.includes('acu-badge')
-                        || rendered.contentHtml.includes('acu-tag-container')
-                        || rendered.contentHtml.includes('acu-num-compound');
-                    const displayValueHtml = (isCellChanged && !hasRichChild)
-                        ? `<span class="acu-hl-inline">${rendered.contentHtml}</span>`
-                        : rendered.contentHtml;
+                    const displayValueHtml = isCellChanged ? wrapChangedText(rendered) : rendered.contentHtml;
                     bodyRowsHtml += `
-                        <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls}" ${attrs}>
+                        <div class="acu-card-row acu-cell ${spanFull ? 'acu-grid-span-full' : ''} ${hideLabelCls} ${lockedCls} ${isCellChanged ? 'acu-cell-changed' : ''}" ${attrs}>
                             <div class="acu-card-label"><span>${escapeHtml(rendered.headerName)}${lockTag}</span></div>
                             <div class="acu-card-value ${highlightCls}">${displayValueHtml}</div>
                         </div>
@@ -18804,12 +19048,12 @@
                 }
 
                 html += `
-                    <div class="acu-data-card ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
+                    <div class="acu-data-card ${isRowNew ? 'acu-card-new' : ''} ${isPendingDelete ? 'acu-card-selected' : ''} ${rowLocked ? 'acu-card-locked' : ''}" data-sheet-key="${escapeAttr(table.key)}" data-row-id="${escapeAttr(row.rowId)}" data-row-idx="${realIndex}" data-tname="${attrTableName}">
                         ${isPendingDelete ? '<div class="acu-badge-pending">已选</div>' : ''}
-                        <div class="acu-card-header">
+                        <div class="acu-card-header ${isTitleChanged ? 'acu-cell-changed' : ''}">
                             ${(showDefaultIndex || rowLocked) ? `<span class="acu-card-index">${showDefaultIndex ? `#${realIndex + 1}` : ''}${rowLocked ? '<i class="fa-solid fa-lock acu-lock-icon" title="此行已锁定"></i>' : ''}</span>` : ''}
                             ${renderCustomIconSlotHtml(tableName, rawTitle, { sizeClass: 'sm' })}
-                            <span class="acu-cell acu-editable-title ${isRowNew ? 'acu-highlight-changed' : ''}"
+                            <span class="acu-cell acu-editable-title ${isTitleChanged ? 'acu-highlight-changed' : ''}"
                                   data-key="${escapeAttr(table.key)}"
                                   data-tname="${attrTableName}"
                                   data-row="${realIndex}"
@@ -21304,6 +21548,10 @@
                 ]),
                 renderSettingSection('更新高亮', [
                     renderSettingRow('高亮表格更新', renderSwitch('cfg-highlight-new', '高亮表格更新', Boolean(config.highlightNew))),
+                    renderSettingRow('高亮样式', renderSegmented('cfg-highlight-style', '高亮样式', [
+                        { value: 'row', label: '整行' },
+                        { value: 'text', label: '文字' },
+                    ], config.highlightStyle === 'text' ? 'text' : 'row'), { id: 'row-highlight-style', sub: true, hidden: !config.highlightNew }),
                     renderSettingRow('高亮色', highlightControlHtml, { id: 'row-highlight-color', sub: true, hidden: !config.highlightNew }),
                 ]),
             ],
@@ -21678,9 +21926,10 @@
         });
 
         bindSwitch('cfg-highlight-new', enabled => {
-            $dialog.find('#row-highlight-color').prop('hidden', !enabled);
+            $dialog.find('#row-highlight-style, #row-highlight-color').prop('hidden', !enabled);
             updateCfg({ highlightNew: enabled }, true);
         });
+        bindSegmented('cfg-highlight-style', val => updateCfg({ highlightStyle: val }, true));
         bindSwitch('cfg-limit-height', enabled => {
             updateCfg({ limitLongText: enabled }, true);
         });
@@ -21955,9 +22204,7 @@
                                         <div class="acu-theme-form-field">
                                             <label>基础骨架</label>
                                             <select id="acu-se-layout" class="acu-setting-select" style="width:100% !important;" ${isEditingBuiltin ? 'disabled' : ''}>
-                                                ${isEditingBuiltin && existingDef.id === 'character'
-                                                    ? '<option value="character" selected>人物档案卡</option>'
-                                                    : SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
+                                                ${SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
                                             </select>
                                         </div>
                                         <div class="acu-theme-form-field">
@@ -22622,7 +22869,7 @@
     const { readLiveVariablesSnapshot, renderVariablesPanelHtml, } = __require('./variablesPanel.js');
     const { getSillyTavernSettingsHandle, getSyncedNamespaceSignature, invalidateAllCaches, registerKeyWriteListener, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
     const { getActiveTabState, getConfig, getFloatingPos, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSnapshotRevision, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveContextSnapshot, saveDashConfig, saveFloatingPos, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
-    const { STYLE_IDS, applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, injectDatabaseStyles, installMainStyles, syncDatabaseNoticeBubble, uninstallAllStyles, } = __require('./styles.js');
+    const { STYLE_IDS, applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, getRootThemeClass, injectDatabaseStyles, installMainStyles, syncDatabaseNoticeBubble, uninstallAllStyles, } = __require('./styles.js');
     const { resolveSpecializedOptionTables } = __require('./specialize.js');
     const { renderTablePanelHtml } = __require('./tableView.js');
     const { debounce, deepClone, escapeAttr, escapeHtml, getIconForTableName, rafThrottle, } = __require('./utils.js');
@@ -22670,6 +22917,7 @@
             currentPage: 1,
             searchTerm: '',
             panelScroll: null,
+            specRowOpen: new Map(), // 列表模板中用户手动展开/收起过的行：`${sheetKey}::${rowId}` -> boolean
             tabViews: new Map(), // 页签 -> { page, scroll }：切走或收起后再打开时回到原来的页码与位置
             hideOptionsUntilUpdate: false,
             lastOptionSignature: '',
@@ -22776,6 +23024,7 @@
             state.currentPage = 1;
             state.panelScroll = null;
             state.tabViews.clear();
+            state.specRowOpen.clear();
             state.hideOptionsUntilUpdate = false;
             state.lastOptionSignature = '';
             return true;
@@ -23574,7 +23823,7 @@
                     '--acu-opt-cols': `repeat(${optCols}, minmax(0, 1fr))`,
                 }, { navTabCount: visibleNavKeys.length });
                 const cssVarsInline = cssVarsToInlineStyle(cssVarsObj);
-                const themeClass = `acu-theme-${config.theme}`;
+                const themeClass = getRootThemeClass(config);
                 const layoutClass = `acu-layout-${config.layout === 'vertical' ? 'vertical' : 'horizontal'}`;
 
                 let panelHtml = '';
@@ -25171,6 +25420,24 @@
                 }
             });
 
+            // 列表模板：点击行首展开 / 收起
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-spec-row-head`, function (e) {
+                const $target = $(e.target);
+                const fromToggle = $target.closest('.acu-spec-row-toggle').length > 0;
+                if (state.isMultiSelectMode && !fromToggle) return;
+                if ($target.closest('.acu-cell, .acu-bookmark-btn, .acu-card-checkbox').length) return;
+                e.stopPropagation();
+                const rowKey = String($(this).attr('data-spec-row-key') || '');
+                if (!rowKey) return;
+                state.specRowOpen.set(rowKey, $(this).attr('data-open') !== 'true');
+                renderActiveTablePanelOnly();
+                if (fromToggle) {
+                    // 重绘后把焦点还给同一行的按钮，键盘可以连续操作
+                    const $head = $(`${rootSel} .acu-spec-row-head`).filter((_, el) => $(el).attr('data-spec-row-key') === rowKey);
+                    $head.find('.acu-spec-row-toggle')[0]?.focus({ preventScroll: true });
+                }
+            });
+
             // 单元格点击上下文菜单
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-cell`, function (e) {
                 if (state.isMultiSelectMode) return;
@@ -25642,7 +25909,7 @@
             }
             anchorWrapperIfNeeded();
             const config = getConfig();
-            const themeClass = `acu-theme-${config.theme}`;
+            const themeClass = getRootThemeClass(config);
             const optionItems = extractOptionItems(state.optionTables);
             const cssVarsInline = cssVarsToInlineStyle(buildCssVarsObject(config, {
                 '--acu-opt-cols': `repeat(${computeOptionGridColumns(optionItems.length)}, minmax(0, 1fr))`,

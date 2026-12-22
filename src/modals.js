@@ -2312,6 +2312,10 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             ]),
             renderSettingSection('更新高亮', [
                 renderSettingRow('高亮表格更新', renderSwitch('cfg-highlight-new', '高亮表格更新', Boolean(config.highlightNew))),
+                renderSettingRow('高亮样式', renderSegmented('cfg-highlight-style', '高亮样式', [
+                    { value: 'row', label: '整行' },
+                    { value: 'text', label: '文字' },
+                ], config.highlightStyle === 'text' ? 'text' : 'row'), { id: 'row-highlight-style', sub: true, hidden: !config.highlightNew }),
                 renderSettingRow('高亮色', highlightControlHtml, { id: 'row-highlight-color', sub: true, hidden: !config.highlightNew }),
             ]),
         ],
@@ -2686,9 +2690,10 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
 
     bindSwitch('cfg-highlight-new', enabled => {
-        $dialog.find('#row-highlight-color').prop('hidden', !enabled);
+        $dialog.find('#row-highlight-style, #row-highlight-color').prop('hidden', !enabled);
         updateCfg({ highlightNew: enabled }, true);
     });
+    bindSegmented('cfg-highlight-style', val => updateCfg({ highlightStyle: val }, true));
     bindSwitch('cfg-limit-height', enabled => {
         updateCfg({ limitLongText: enabled }, true);
     });
@@ -2963,9 +2968,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                                     <div class="acu-theme-form-field">
                                         <label>基础骨架</label>
                                         <select id="acu-se-layout" class="acu-setting-select" style="width:100% !important;" ${isEditingBuiltin ? 'disabled' : ''}>
-                                            ${isEditingBuiltin && existingDef.id === 'character'
-                                                ? '<option value="character" selected>人物档案卡</option>'
-                                                : SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
+                                            ${SPEC_BASE_LAYOUTS.map(l => `<option value="${escapeAttr(l.id)}" ${selectedLayout === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
                                         </select>
                                     </div>
                                     <div class="acu-theme-form-field">

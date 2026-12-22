@@ -150,6 +150,9 @@ export function getConfig() {
     if (merged.highlightColor === 'theme') {
         merged.highlightColor = 'cyan';
     }
+    if (!['row', 'text'].includes(merged.highlightStyle)) {
+        merged.highlightStyle = DEFAULT_CONFIG.highlightStyle;
+    }
     if (!merged.optionTable || typeof merged.optionTable !== 'string') {
         merged.optionTable = 'auto';
     }

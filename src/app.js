@@ -137,6 +137,7 @@ import {
     applyConfigStyles,
     buildCssVarsObject,
     cssVarsToInlineStyle,
+    getRootThemeClass,
     injectDatabaseStyles,
     installMainStyles,
     syncDatabaseNoticeBubble,
@@ -196,6 +197,7 @@ export function createVisualizerApp() {
         currentPage: 1,
         searchTerm: '',
         panelScroll: null,
+        specRowOpen: new Map(), // 列表模板中用户手动展开/收起过的行：`${sheetKey}::${rowId}` -> boolean
         tabViews: new Map(), // 页签 -> { page, scroll }：切走或收起后再打开时回到原来的页码与位置
         hideOptionsUntilUpdate: false,
         lastOptionSignature: '',
@@ -302,6 +304,7 @@ export function createVisualizerApp() {
         state.currentPage = 1;
         state.panelScroll = null;
         state.tabViews.clear();
+        state.specRowOpen.clear();
         state.hideOptionsUntilUpdate = false;
         state.lastOptionSignature = '';
         return true;
@@ -1100,7 +1103,7 @@ export function createVisualizerApp() {
                 '--acu-opt-cols': `repeat(${optCols}, minmax(0, 1fr))`,
             }, { navTabCount: visibleNavKeys.length });
             const cssVarsInline = cssVarsToInlineStyle(cssVarsObj);
-            const themeClass = `acu-theme-${config.theme}`;
+            const themeClass = getRootThemeClass(config);
             const layoutClass = `acu-layout-${config.layout === 'vertical' ? 'vertical' : 'horizontal'}`;
 
             let panelHtml = '';
@@ -2697,6 +2700,24 @@ export function createVisualizerApp() {
             }
         });
 
+        // 列表模板：点击行首展开 / 收起
+        $body.on(`click${EVENT_NS}`, `${rootSel} .acu-spec-row-head`, function (e) {
+            const $target = $(e.target);
+            const fromToggle = $target.closest('.acu-spec-row-toggle').length > 0;
+            if (state.isMultiSelectMode && !fromToggle) return;
+            if ($target.closest('.acu-cell, .acu-bookmark-btn, .acu-card-checkbox').length) return;
+            e.stopPropagation();
+            const rowKey = String($(this).attr('data-spec-row-key') || '');
+            if (!rowKey) return;
+            state.specRowOpen.set(rowKey, $(this).attr('data-open') !== 'true');
+            renderActiveTablePanelOnly();
+            if (fromToggle) {
+                // 重绘后把焦点还给同一行的按钮，键盘可以连续操作
+                const $head = $(`${rootSel} .acu-spec-row-head`).filter((_, el) => $(el).attr('data-spec-row-key') === rowKey);
+                $head.find('.acu-spec-row-toggle')[0]?.focus({ preventScroll: true });
+            }
+        });
+
         // 单元格点击上下文菜单
         $body.on(`click${EVENT_NS}`, `${rootSel} .acu-cell`, function (e) {
             if (state.isMultiSelectMode) return;
@@ -3168,7 +3189,7 @@ export function createVisualizerApp() {
         }
         anchorWrapperIfNeeded();
         const config = getConfig();
-        const themeClass = `acu-theme-${config.theme}`;
+        const themeClass = getRootThemeClass(config);
         const optionItems = extractOptionItems(state.optionTables);
         const cssVarsInline = cssVarsToInlineStyle(buildCssVarsObject(config, {
             '--acu-opt-cols': `repeat(${computeOptionGridColumns(optionItems.length)}, minmax(0, 1fr))`,
