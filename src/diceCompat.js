@@ -544,6 +544,38 @@ function renderCharacterChipHtml(labelText, refHit, badgeClass = 'acu-badge-neut
     return `<button type="button" class="acu-badge ${badgeClass} acu-char-ref-link" ${attrs}><i class="fa-solid fa-user"></i><span>${safeText}</span></button>`;
 }
 
+const DIALOGUE_LINE_RE = /^([^：:「」『』“”"，。！？；;\n]{1,12})[：:]\s*([「『“"].*[」』”"])[；;]?$/;
+const DIALOGUE_SEMICOLON_RE = /([」』”"])\s*[；;]\s*(?=[^：:「」『』“”"，。！？；;\n]{1,12}[：:]\s*[「『“"])/g;
+
+/**
+ * 解析对话记录：每句为 人名：「原话」，用换行或分号分隔。
+ * 只要有一句不符合就返回空数组，按普通文本显示
+ */
+export function parseDialogueLines(text) {
+    const lines = normalizeDisplayNewlines(text)
+        .replace(DIALOGUE_SEMICOLON_RE, '$1\n')
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean);
+    const result = [];
+    for (const line of lines) {
+        const match = line.match(DIALOGUE_LINE_RE);
+        if (!match) return [];
+        result.push({ name: match[1].trim(), quote: match[2].trim() });
+    }
+    return result;
+}
+
+/** 对话渲染为「人名列 + 台词列」；不是对话时返回空字符串 */
+export function renderDialogueHtml(text) {
+    const lines = parseDialogueLines(text);
+    if (lines.length === 0) return '';
+    const cells = lines.map(({ name, quote }) =>
+        `<span class="acu-dialogue-name">${escapeHtml(name)}</span><span class="acu-dialogue-text">${escapeHtml(quote)}</span>`
+    ).join('');
+    return `<span class="acu-dialogue">${cells}</span>`;
+}
+
 /**
  * 渲染单元格内容（兼容骰子前端显示）
  * @returns {{ headerName: string, contentHtml: string, hideLabel: boolean, shouldRender: boolean, isRichBlock: boolean }}
@@ -600,6 +632,12 @@ export function renderDiceCellContent({
             shouldRender: true,
             isRichBlock: false,
         };
+    }
+
+    // 0. 对话记录：人名与台词分两列对齐
+    const dialogueHtml = renderDialogueHtml(displayStr);
+    if (dialogueHtml) {
+        return { headerName, contentHtml: dialogueHtml, hideLabel: false, shouldRender: true, isRichBlock: true };
     }
 
     // 1. 人际关系拆分渲染：

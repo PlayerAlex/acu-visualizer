@@ -2657,6 +2657,30 @@ export function buildMainStylesText() {
             border-color: var(--acu-accent) !important;
             color: var(--acu-text-main) !important;
         }
+        /* 对话记录：标签单独一行，人名与台词各占一列，台词左侧对齐 */
+        ${R} .acu-dialogue {
+            display: grid !important;
+            grid-template-columns: fit-content(6.5em) minmax(0, 1fr) !important;
+            gap: 5px 8px !important;
+            align-items: baseline !important;
+            width: 100% !important;
+            white-space: normal !important;
+            text-align: left !important;
+        }
+        ${R} .acu-dialogue-name {
+            color: var(--acu-text-sub) !important;
+            font-weight: 500 !important;
+        }
+        ${R} .acu-dialogue-text {
+            min-width: 0 !important;
+            word-break: break-word !important;
+        }
+        .acu-wrapper${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-dialogue) > .acu-card-label,
+        .acu-preview-overlay${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-dialogue) > .acu-card-label {
+            float: none !important;
+            display: block !important;
+            margin: 0 0 4px !important;
+        }
         ${R} .acu-relation-container {
             display: flex !important;
             flex-direction: column !important;

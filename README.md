@@ -1,4 +1,4 @@
-# 龙血玄黄·数据库 可视化前端（acu-visualizer V15.02）
+# 龙血玄黄·数据库 可视化前端（acu-visualizer V15.03）
 
 面向 SillyTavern 酒馆助手（TavernHelper / JS-Slash-Runner）与 **龙血玄黄·数据库（AlbusKen/shujuku 2.2+ / SP·数据库 VII）** 的现代化模块化可视化前端脚本。
 
@@ -9,11 +9,13 @@
    - 远程直链：`https://cdn.jsdelivr.net/gh/PlayerAlex/acu-visualizer@main/dist/%E5%8F%AF%E8%A7%86%E5%8C%96%E5%89%8D%E7%AB%AF-%E8%87%AA%E5%8A%A8%E6%9B%B4%E6%96%B0%E7%89%88.json`
    - 特性：GitHub + 多 CDN 镜像（`cdn.jsdelivr.net` / `fastly.jsdelivr.net` / `testingcf.jsdelivr.net` / `raw.githubusercontent.com`）自动容灾 + IndexedDB 本地秒启与断网兜底 + 发现新版后台拉取并无缝热更新 + 设置页「工具维护 → 检查与自动更新」随时一键手动拉新。
 2. **离线完整版**（纯离线单文件，无需访问外网）：
-   - 本地产物：[dist/可视化前端-V15.02.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V15.02.json)
+   - 本地产物：[dist/可视化前端-V15.03.json](file:///X:/gongzuoqu/acu-visualizer/dist/可视化前端-V15.03.json)
 
 > 构建产物保留原脚本 `id`（`a718d1f6-9abe-455e-9490-bf448b8308ac`）与全部用户配置键名，从 V13.50 / V14.x 覆盖导入升级自动无缝迁移。
 
-## V14.95 ~ V15.02 核心升级
+## V14.95 ~ V15.03 核心升级
+
+- **对话对齐显示（V15.03）**：整格内容都是 `人名：「原话」` 时，标签单独占一行，人名与台词分两列对齐；换行和分号分隔都支持。
 
 - **气泡按列用途显示（V15.02）**：开启「同列气泡统一优化」时，介绍、身份、外貌、经历、地点、时间等文本列始终用纯文本；类型、状态、程度等标签列（每项 ≤ 8 字）和其余短值列（每项 ≤ 6 字）整列套气泡，有一项超出则整列纯文本。
 

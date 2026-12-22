@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V15.02 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V15.03 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '15.02';
+    const SCRIPT_VERSION = '15.03';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -4704,6 +4704,38 @@
         return `<button type="button" class="acu-badge ${badgeClass} acu-char-ref-link" ${attrs}><i class="fa-solid fa-user"></i><span>${safeText}</span></button>`;
     }
 
+    const DIALOGUE_LINE_RE = /^([^：:「」『』“”"，。！？；;\n]{1,12})[：:]\s*([「『“"].*[」』”"])[；;]?$/;
+    const DIALOGUE_SEMICOLON_RE = /([」』”"])\s*[；;]\s*(?=[^：:「」『』“”"，。！？；;\n]{1,12}[：:]\s*[「『“"])/g;
+
+    /**
+     * 解析对话记录：每句为 人名：「原话」，用换行或分号分隔。
+     * 只要有一句不符合就返回空数组，按普通文本显示
+     */
+    function parseDialogueLines(text) {
+        const lines = normalizeDisplayNewlines(text)
+            .replace(DIALOGUE_SEMICOLON_RE, '$1\n')
+            .split('\n')
+            .map(s => s.trim())
+            .filter(Boolean);
+        const result = [];
+        for (const line of lines) {
+            const match = line.match(DIALOGUE_LINE_RE);
+            if (!match) return [];
+            result.push({ name: match[1].trim(), quote: match[2].trim() });
+        }
+        return result;
+    }
+
+    /** 对话渲染为「人名列 + 台词列」；不是对话时返回空字符串 */
+    function renderDialogueHtml(text) {
+        const lines = parseDialogueLines(text);
+        if (lines.length === 0) return '';
+        const cells = lines.map(({ name, quote }) =>
+            `<span class="acu-dialogue-name">${escapeHtml(name)}</span><span class="acu-dialogue-text">${escapeHtml(quote)}</span>`
+        ).join('');
+        return `<span class="acu-dialogue">${cells}</span>`;
+    }
+
     /**
      * 渲染单元格内容（兼容骰子前端显示）
      * @returns {{ headerName: string, contentHtml: string, hideLabel: boolean, shouldRender: boolean, isRichBlock: boolean }}
@@ -4760,6 +4792,12 @@
                 shouldRender: true,
                 isRichBlock: false,
             };
+        }
+
+        // 0. 对话记录：人名与台词分两列对齐
+        const dialogueHtml = renderDialogueHtml(displayStr);
+        if (dialogueHtml) {
+            return { headerName, contentHtml: dialogueHtml, hideLabel: false, shouldRender: true, isRichBlock: true };
         }
 
         // 1. 人际关系拆分渲染：
@@ -4914,7 +4952,7 @@
         };
     }
 
-    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, isDiceUnifiedBadgeEnabled, getBadgeColumnKind, isConciseShortBadgeCandidate, computeTableBadgeEligibleCols, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, renderDiceCellContent });
+    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, isDiceUnifiedBadgeEnabled, getBadgeColumnKind, isConciseShortBadgeCandidate, computeTableBadgeEligibleCols, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, parseDialogueLines, renderDialogueHtml, renderDiceCellContent });
   },
   './iconPresets.js': function (exports, __require) {
     /**
@@ -6503,7 +6541,7 @@
 
     const { SPECIALIZATION_DEFS } = __require('./constants.js');
     const { isCellLocked, isRowLocked } = __require('./data.js');
-    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, isDiceDisplayCompatEnabled, renderDialogueHtml, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
     const { isRowBookmarked } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { clamp, escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, normalizeDisplayNewlines, } = __require('./utils.js');
@@ -7532,8 +7570,9 @@
                 if (quoteCol > 0) {
                     const qVal = normalizeCellValue(row.cells[quoteCol]).trim();
                     if (qVal && qVal !== 'auto_merged' && qVal !== '无' && qVal !== '暂无') {
+                        const dialogueHtml = isDiceDisplayCompatEnabled(config) ? renderDialogueHtml(qVal) : '';
                         const hlCls = isCellHighlighted(table, row, quoteCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
-                        quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${escapeHtmlWithLineBreaks(qVal)}</span></div>`;
+                        quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${dialogueHtml || escapeHtmlWithLineBreaks(qVal)}</span></div>`;
                     }
                 }
 
@@ -10536,6 +10575,30 @@
                 background: color-mix(in srgb, var(--acu-accent) 20%, var(--acu-badge-bg)) !important;
                 border-color: var(--acu-accent) !important;
                 color: var(--acu-text-main) !important;
+            }
+            /* 对话记录：标签单独一行，人名与台词各占一列，台词左侧对齐 */
+            ${R} .acu-dialogue {
+                display: grid !important;
+                grid-template-columns: fit-content(6.5em) minmax(0, 1fr) !important;
+                gap: 5px 8px !important;
+                align-items: baseline !important;
+                width: 100% !important;
+                white-space: normal !important;
+                text-align: left !important;
+            }
+            ${R} .acu-dialogue-name {
+                color: var(--acu-text-sub) !important;
+                font-weight: 500 !important;
+            }
+            ${R} .acu-dialogue-text {
+                min-width: 0 !important;
+                word-break: break-word !important;
+            }
+            .acu-wrapper${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-dialogue) > .acu-card-label,
+            .acu-preview-overlay${R} .acu-card-body.view-list .acu-card-row:has(> .acu-card-value > .acu-dialogue) > .acu-card-label {
+                float: none !important;
+                display: block !important;
+                margin: 0 0 4px !important;
             }
             ${R} .acu-relation-container {
                 display: flex !important;

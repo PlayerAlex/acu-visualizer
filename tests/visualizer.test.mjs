@@ -151,6 +151,7 @@ import {
 import {
     buildCharacterRefIndex,
     getBadgeColumnKind,
+    parseDialogueLines,
     computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     formatDisplayHeader,
@@ -4711,4 +4712,26 @@ test('V15.02: 同列气泡统一优化按列用途判断（自由文本列始终
     assert.equal(render('一句话介绍', '班主任', config), '班主任', '未传列统计时介绍列也保持纯文本');
     assert.equal(render('一句话介绍', '学生;班长', config).includes('acu-badge'), false, '介绍列不拆成短标签');
     assert.ok(render('一句话介绍', '班主任', { ...config, diceUnifiedBadge: false }).includes('acu-badge'), '关闭开关后保留原版 6 字规则');
+});
+
+test('V15.03: 对话记录按人名与台词分两列显示（换行与旧分号格式均支持，非对话保持原样）', () => {
+    const quoteA = '「建议先做检查，大概……还要半天。」';
+    const quoteB = '「行，我去打电话；你先坐着」';
+    const expected = [{ name: '白辞', quote: quoteA }, { name: '白海丰', quote: quoteB }];
+    assert.deepEqual(parseDialogueLines(`白辞：${quoteA}\n白海丰：${quoteB}`), expected);
+    assert.deepEqual(parseDialogueLines(`白辞：${quoteA}\n白海丰：${quoteB}`), expected, '字面 \n 也应换行');
+    assert.deepEqual(parseDialogueLines(`白辞：${quoteA}；白海丰：${quoteB}`), expected, '旧分号格式也应拆开，台词内的分号不拆');
+    assert.deepEqual(parseDialogueLines('暂无'), []);
+    assert.deepEqual(parseDialogueLines(`白辞：${quoteA}\n两人随后离开。`), [], '混有叙述句时按普通文本显示');
+
+    const rendered = renderDiceCellContent({ rawHeaderName: '重要对话', cell: `<b>：${quoteA}\n白海丰：${quoteB}`, config: DEFAULT_CONFIG });
+    assert.equal(rendered.isRichBlock, true);
+    assert.equal(rendered.hideLabel, false);
+    assert.equal((rendered.contentHtml.match(/acu-dialogue-name/g) || []).length, 2);
+    assert.ok(rendered.contentHtml.includes('&lt;b&gt;'), '人名必须转义');
+    assert.equal(
+        renderDiceCellContent({ rawHeaderName: '重要对话', cell: `白辞：${quoteA}`, config: { ...DEFAULT_CONFIG, diceDisplayCompat: false } }).contentHtml.includes('acu-dialogue'),
+        false,
+        '关闭兼容显示时保持原文'
+    );
 });

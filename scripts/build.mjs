@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '同列气泡统一优化改为按列用途判断：介绍、外貌、经历、地点、时间等文本列不再套气泡，类型、状态、程度等标签列和短值列才使用气泡，避免长文字气泡折成两行';
+const LATEST_CHANGELOG = '重要对话改为人名与台词分两列对齐显示，标签单独占一行，换行或分号分隔的对话都支持';
 
 const SCRIPT_META = {
     type: 'script',

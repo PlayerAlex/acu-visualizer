@@ -1,10 +1,10 @@
 {
-  "version": "15.02",
-  "tag": "v15.02",
+  "version": "15.03",
+  "tag": "v15.03",
   "repo": "PlayerAlex/acu-visualizer",
   "branch": "main",
   "bundleFile": "dist/acu-visualizer.js",
-  "sha256": "ef14e10960855f4a0ab86f24ee3b1dc33605f72538a0d620d5586119d4c43403",
-  "size": 1276103,
-  "changelog": "同列气泡统一优化改为按列用途判断：介绍、外貌、经历、地点、时间等文本列不再套气泡，类型、状态、程度等标签列和短值列才使用气泡，避免长文字气泡折成两行"
+  "sha256": "8c57ff9c5aa8ecb7f7209279f40aad398791da41e4431aed5d1f4fdead444ec6",
+  "size": 1279246,
+  "changelog": "重要对话改为人名与台词分两列对齐显示，标签单独占一行，换行或分号分隔的对话都支持"
 }
