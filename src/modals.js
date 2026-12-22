@@ -2542,6 +2542,16 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
                             </div>
 
                             <div class="acu-set-section">
+                                <div class="acu-set-section-title">内容排版</div>
+                                <div class="acu-set-card">
+                                    <div class="acu-setting-row" id="row-spec-dialogue-align">
+                                        <div class="acu-setting-info"><span class="acu-setting-label">对话分列对齐</span></div>
+                                        ${renderSwitch('cfg-spec-dialogue-align', '对话分列对齐', config.specDialogueAlign === true)}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="acu-set-section">
                                 <div class="acu-set-section-title">
                                     <span>特化模板管理（默认仅启用选项列表）</span>
                                 </div>
@@ -3576,7 +3586,8 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
             openSpecEditorModal(editSpec || null, tName);
         });
     $dialog.find('#btn-reset-specializations').on('click', () => {
-        updateCfg({ specializations: createDefaultSpecializationsClone(), optionTable: 'auto' }, true);
+        updateCfg({ specializations: createDefaultSpecializationsClone(), specDialogueAlign: false, optionTable: 'auto' }, true);
+        $dialog.find('#cfg-spec-dialogue-align').removeClass('is-on').attr('aria-checked', 'false').attr('data-value', 'disabled');
         refreshSpecializeRulesList();
         refreshSpecializeOverridesList();
         showToast('info', '已恢复默认表格特化规则');
@@ -3654,6 +3665,7 @@ export function showSettingsModal(allTableNames, { tablesByName = null, onRender
     });
     bindSwitch('cfg-dice-char-preview', enabled => updateCfg({ diceCharPreview: enabled }, true));
     bindSwitch('cfg-dice-numeric-badge', enabled => updateCfg({ diceNumericBadge: enabled }, true));
+    bindSwitch('cfg-spec-dialogue-align', enabled => updateCfg({ specDialogueAlign: enabled }, true));
     bindSwitch('cfg-dice-unified-badge', enabled => updateCfg({ diceUnifiedBadge: enabled }, true));
     bindSwitch('cfg-actions-bottom-right', enabled => {
         $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);

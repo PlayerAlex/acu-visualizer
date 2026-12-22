@@ -4,7 +4,7 @@
   "repo": "PlayerAlex/acu-visualizer",
   "branch": "main",
   "bundleFile": "dist/acu-visualizer.js",
-  "sha256": "8c57ff9c5aa8ecb7f7209279f40aad398791da41e4431aed5d1f4fdead444ec6",
-  "size": 1279246,
-  "changelog": "重要对话改为人名与台词分两列对齐显示，标签单独占一行，换行或分号分隔的对话都支持"
+  "sha256": "50b43fc588015a42915263f8e661f3414c82daddcbdb810e3c3ad78a9d669f35",
+  "size": 1280557,
+  "changelog": "表格特化新增「对话分列对齐」开关（默认关闭）：开启后，对话的标签单独占一行，人名与台词分两列对齐，换行或分号分隔的对话都支持"
 }

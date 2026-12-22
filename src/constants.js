@@ -134,6 +134,7 @@ export const DEFAULT_CONFIG = {
     optionPanelPosition: 'message',
     optionTable: 'auto',
     specializations: DEFAULT_SPECIALIZATIONS,
+    specDialogueAlign: false,
     clickOptionToAutoSend: false,
     collapseStyle: 'bar',
     collapsePosition: 'center',

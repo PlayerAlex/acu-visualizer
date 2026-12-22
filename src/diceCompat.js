@@ -566,6 +566,10 @@ export function parseDialogueLines(text) {
     return result;
 }
 
+export function isDialogueAlignEnabled(config) {
+    return config?.specDialogueAlign === true;
+}
+
 /** 对话渲染为「人名列 + 台词列」；不是对话时返回空字符串 */
 export function renderDialogueHtml(text) {
     const lines = parseDialogueLines(text);
@@ -601,6 +605,14 @@ export function renderDiceCellContent({
     const headerName = formatDisplayHeader(rawHeader, diceCompat);
     const rawText = normalizeDisplayNewlines(normalizeCellValue(cell)).trim();
 
+    // 表格特化「对话分列对齐」：独立于骰子兼容开关，默认关闭
+    if (isDialogueAlignEnabled(config)) {
+        const dialogueHtml = renderDialogueHtml(diceCompat ? replaceUserPlaceholders(rawText, playerName) : rawText);
+        if (dialogueHtml) {
+            return { headerName, contentHtml: dialogueHtml, hideLabel: false, shouldRender: true, isRichBlock: true };
+        }
+    }
+
     if (!diceCompat) {
         return {
             headerName: rawHeader,
@@ -632,12 +644,6 @@ export function renderDiceCellContent({
             shouldRender: true,
             isRichBlock: false,
         };
-    }
-
-    // 0. 对话记录：人名与台词分两列对齐
-    const dialogueHtml = renderDialogueHtml(displayStr);
-    if (dialogueHtml) {
-        return { headerName, contentHtml: dialogueHtml, hideLabel: false, shouldRender: true, isRichBlock: true };
     }
 
     // 1. 人际关系拆分渲染：

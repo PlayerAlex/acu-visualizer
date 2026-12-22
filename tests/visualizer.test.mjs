@@ -4724,14 +4724,21 @@ test('V15.03: 对话记录按人名与台词分两列显示（换行与旧分号
     assert.deepEqual(parseDialogueLines('暂无'), []);
     assert.deepEqual(parseDialogueLines(`白辞：${quoteA}\n两人随后离开。`), [], '混有叙述句时按普通文本显示');
 
-    const rendered = renderDiceCellContent({ rawHeaderName: '重要对话', cell: `<b>：${quoteA}\n白海丰：${quoteB}`, config: DEFAULT_CONFIG });
-    assert.equal(rendered.isRichBlock, true);
-    assert.equal(rendered.hideLabel, false);
-    assert.equal((rendered.contentHtml.match(/acu-dialogue-name/g) || []).length, 2);
-    assert.ok(rendered.contentHtml.includes('&lt;b&gt;'), '人名必须转义');
-    assert.equal(
-        renderDiceCellContent({ rawHeaderName: '重要对话', cell: `白辞：${quoteA}`, config: { ...DEFAULT_CONFIG, diceDisplayCompat: false } }).contentHtml.includes('acu-dialogue'),
-        false,
-        '关闭兼容显示时保持原文'
+    const cell = [`<b>：${quoteA}`, `白海丰：${quoteB}`].join('\n');
+    const render = config => renderDiceCellContent({ rawHeaderName: '重要对话', cell, config });
+    assert.equal(DEFAULT_CONFIG.specDialogueAlign, false, '默认关闭');
+    assert.equal(render(DEFAULT_CONFIG).contentHtml.includes('acu-dialogue'), false, '默认按原样显示');
+    for (const diceDisplayCompat of [true, false]) {
+        const rendered = render({ ...DEFAULT_CONFIG, diceDisplayCompat, specDialogueAlign: true });
+        assert.equal(rendered.isRichBlock, true);
+        assert.equal(rendered.hideLabel, false);
+        assert.equal((rendered.contentHtml.match(/acu-dialogue-name/g) || []).length, 2, '不受骰子兼容开关影响');
+        assert.ok(rendered.contentHtml.includes('&lt;b&gt;'), '人名必须转义');
+    }
+    const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
+    const switchIdx = modalSrc.indexOf('id="row-spec-dialogue-align"');
+    assert.ok(
+        switchIdx > modalSrc.indexOf('data-settings-panel="specialize"') && switchIdx < modalSrc.indexOf('data-settings-panel="compat"'),
+        '开关应位于表格特化页'
     );
 });

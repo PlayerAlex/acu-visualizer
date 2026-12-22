@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '重要对话改为人名与台词分两列对齐显示，标签单独占一行，换行或分号分隔的对话都支持';
+const LATEST_CHANGELOG = '表格特化新增「对话分列对齐」开关（默认关闭）：开启后，对话的标签单独占一行，人名与台词分两列对齐，换行或分号分隔的对话都支持';
 
 const SCRIPT_META = {
     type: 'script',

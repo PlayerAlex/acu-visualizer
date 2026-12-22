@@ -139,6 +139,7 @@
         optionPanelPosition: 'message',
         optionTable: 'auto',
         specializations: DEFAULT_SPECIALIZATIONS,
+        specDialogueAlign: false,
         clickOptionToAutoSend: false,
         collapseStyle: 'bar',
         collapsePosition: 'center',
@@ -4726,6 +4727,10 @@
         return result;
     }
 
+    function isDialogueAlignEnabled(config) {
+        return config?.specDialogueAlign === true;
+    }
+
     /** 对话渲染为「人名列 + 台词列」；不是对话时返回空字符串 */
     function renderDialogueHtml(text) {
         const lines = parseDialogueLines(text);
@@ -4761,6 +4766,14 @@
         const headerName = formatDisplayHeader(rawHeader, diceCompat);
         const rawText = normalizeDisplayNewlines(normalizeCellValue(cell)).trim();
 
+        // 表格特化「对话分列对齐」：独立于骰子兼容开关，默认关闭
+        if (isDialogueAlignEnabled(config)) {
+            const dialogueHtml = renderDialogueHtml(diceCompat ? replaceUserPlaceholders(rawText, playerName) : rawText);
+            if (dialogueHtml) {
+                return { headerName, contentHtml: dialogueHtml, hideLabel: false, shouldRender: true, isRichBlock: true };
+            }
+        }
+
         if (!diceCompat) {
             return {
                 headerName: rawHeader,
@@ -4792,12 +4805,6 @@
                 shouldRender: true,
                 isRichBlock: false,
             };
-        }
-
-        // 0. 对话记录：人名与台词分两列对齐
-        const dialogueHtml = renderDialogueHtml(displayStr);
-        if (dialogueHtml) {
-            return { headerName, contentHtml: dialogueHtml, hideLabel: false, shouldRender: true, isRichBlock: true };
         }
 
         // 1. 人际关系拆分渲染：
@@ -4952,7 +4959,7 @@
         };
     }
 
-    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, isDiceUnifiedBadgeEnabled, getBadgeColumnKind, isConciseShortBadgeCandidate, computeTableBadgeEligibleCols, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, parseDialogueLines, renderDialogueHtml, renderDiceCellContent });
+    Object.assign(exports, { isDiceDisplayCompatEnabled, isDiceCharPreviewEnabled, isDiceNumericBadgeEnabled, isDiceUnifiedBadgeEnabled, getBadgeColumnKind, isConciseShortBadgeCandidate, computeTableBadgeEligibleCols, isDiceInvalidValue, formatDisplayHeader, replaceUserPlaceholders, isCharacterTableName, parseCharacterName, formatCardTitleDisplay, buildCharacterRefIndex, lookupCharacterRef, getDiceBadgeStyle, parseNumericCompoundValue, parseRelationshipString, parseAttributeString, parseDialogueLines, isDialogueAlignEnabled, renderDialogueHtml, renderDiceCellContent });
   },
   './iconPresets.js': function (exports, __require) {
     /**
@@ -6541,7 +6548,7 @@
 
     const { SPECIALIZATION_DEFS } = __require('./constants.js');
     const { isCellLocked, isRowLocked } = __require('./data.js');
-    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, isDiceDisplayCompatEnabled, renderDialogueHtml, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDialogueAlignEnabled, isDiceCharPreviewEnabled, renderDialogueHtml, renderDiceCellContent, } = __require('./diceCompat.js');
     const { isRowBookmarked } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { clamp, escapeAttr, escapeHtml, escapeHtmlWithLineBreaks, getIconForTableName, normalizeCellValue, normalizeDisplayNewlines, } = __require('./utils.js');
@@ -7570,7 +7577,7 @@
                 if (quoteCol > 0) {
                     const qVal = normalizeCellValue(row.cells[quoteCol]).trim();
                     if (qVal && qVal !== 'auto_merged' && qVal !== '无' && qVal !== '暂无') {
-                        const dialogueHtml = isDiceDisplayCompatEnabled(config) ? renderDialogueHtml(qVal) : '';
+                        const dialogueHtml = isDialogueAlignEnabled(config) ? renderDialogueHtml(qVal) : '';
                         const hlCls = isCellHighlighted(table, row, quoteCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
                         quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${dialogueHtml || escapeHtmlWithLineBreaks(qVal)}</span></div>`;
                     }
@@ -21518,6 +21525,16 @@
                                 </div>
 
                                 <div class="acu-set-section">
+                                    <div class="acu-set-section-title">内容排版</div>
+                                    <div class="acu-set-card">
+                                        <div class="acu-setting-row" id="row-spec-dialogue-align">
+                                            <div class="acu-setting-info"><span class="acu-setting-label">对话分列对齐</span></div>
+                                            ${renderSwitch('cfg-spec-dialogue-align', '对话分列对齐', config.specDialogueAlign === true)}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="acu-set-section">
                                     <div class="acu-set-section-title">
                                         <span>特化模板管理（默认仅启用选项列表）</span>
                                     </div>
@@ -22552,7 +22569,8 @@
                 openSpecEditorModal(editSpec || null, tName);
             });
         $dialog.find('#btn-reset-specializations').on('click', () => {
-            updateCfg({ specializations: createDefaultSpecializationsClone(), optionTable: 'auto' }, true);
+            updateCfg({ specializations: createDefaultSpecializationsClone(), specDialogueAlign: false, optionTable: 'auto' }, true);
+            $dialog.find('#cfg-spec-dialogue-align').removeClass('is-on').attr('aria-checked', 'false').attr('data-value', 'disabled');
             refreshSpecializeRulesList();
             refreshSpecializeOverridesList();
             showToast('info', '已恢复默认表格特化规则');
@@ -22630,6 +22648,7 @@
         });
         bindSwitch('cfg-dice-char-preview', enabled => updateCfg({ diceCharPreview: enabled }, true));
         bindSwitch('cfg-dice-numeric-badge', enabled => updateCfg({ diceNumericBadge: enabled }, true));
+        bindSwitch('cfg-spec-dialogue-align', enabled => updateCfg({ specDialogueAlign: enabled }, true));
         bindSwitch('cfg-dice-unified-badge', enabled => updateCfg({ diceUnifiedBadge: enabled }, true));
         bindSwitch('cfg-actions-bottom-right', enabled => {
             $dialog.find('#row-dice-nav-aligned').prop('hidden', !enabled);

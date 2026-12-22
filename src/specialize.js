@@ -14,10 +14,10 @@ import { isCellLocked, isRowLocked } from './data.js';
 import {
     buildCharacterRefIndex,
     computeTableBadgeEligibleCols,
-    isDiceDisplayCompatEnabled,
-    renderDialogueHtml,
     formatCardTitleDisplay,
+    isDialogueAlignEnabled,
     isDiceCharPreviewEnabled,
+    renderDialogueHtml,
     renderDiceCellContent,
 } from './diceCompat.js';
 import { isRowBookmarked } from './favorites.js';
@@ -1056,7 +1056,7 @@ function renderBySpecDef(specDef, table, slicedRows, state, config) {
             if (quoteCol > 0) {
                 const qVal = normalizeCellValue(row.cells[quoteCol]).trim();
                 if (qVal && qVal !== 'auto_merged' && qVal !== '无' && qVal !== '暂无') {
-                    const dialogueHtml = isDiceDisplayCompatEnabled(config) ? renderDialogueHtml(qVal) : '';
+                    const dialogueHtml = isDialogueAlignEnabled(config) ? renderDialogueHtml(qVal) : '';
                     const hlCls = isCellHighlighted(table, row, quoteCol, state, config, isRowNew) ? 'acu-highlight-changed' : '';
                     quoteHtml = `<div class="acu-cell acu-spec-tl-quote ${hlCls}" ${buildCellAttrs(table, row, quoteCol)}><i class="fa-solid fa-quote-left"></i><span>${dialogueHtml || escapeHtmlWithLineBreaks(qVal)}</span></div>`;
                 }
