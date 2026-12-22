@@ -841,7 +841,7 @@ function renderStandardFieldRows(table, row, colIndices, state, config, charRefI
 }
 
 function renderBookmarkButton(table, row, titleText) {
-    const isBookmarked = isRowBookmarked(table.name, row.rowId);
+    const isBookmarked = isRowBookmarked(table, row);
     return `
         <button type="button" class="acu-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}"
                 data-sheet-key="${escapeAttr(table.key)}"

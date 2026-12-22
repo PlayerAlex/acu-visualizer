@@ -92,7 +92,12 @@ import {
     resetDefaultRegexPreset,
 } from '../src/tableRegex.js';
 import {
+    adoptLegacyBookmarks,
     addTagToFavorite,
+    findTablesForFavorite,
+    getFavorite,
+    syncFavoritesWithTables,
+    updateFavoriteCells,
     clearBookmarksCacheForTests,
     clearFavoritesCacheForTests,
     createGlobalFavoriteTag,
@@ -1054,7 +1059,6 @@ test('crudService & 表锁: 严守锁定规则、绝不误降级 importTableAsJs
             rowIndex: 3,
             skipNotify: true,
             skipRefresh: true,
-            skipChatSave: true,
             awaitFrontendReadback: false,
         }],
         ['refreshDataAndWorldbook'],
@@ -1182,7 +1186,7 @@ test('样式生成: 极夜深空、数据库官方玄墨深色/素笺浅色、�
     assert.equal(mainCss.includes('.acu-cell-menu-item.is-warn'), false, '单元格菜单不应出现橙色锁定项');
     assert.ok(mainCss.includes('color: var(--acu-menu-text, var(--acu-text-main)) !important;'), '单元格菜单常规项颜色应带 !important 隔离外部污染');
     assert.ok(mainCss.includes('scrollbar-width: none !important') && mainCss.includes('::-webkit-scrollbar'), '应隐藏卡片与面板内的浏览器原生滚动条');
-    assert.ok(mainCss.includes('.acu-settings-workspace') && mainCss.includes('.acu-settings-sidebar') && mainCss.includes('.acu-set-subpanel'), '应包含全新双栏设置工作区与内嵌子面板样式');
+    assert.ok(mainCss.includes('.acu-prefs-tabs') && mainCss.includes('.acu-prefs-search') && mainCss.includes('.acu-setting-row.is-sub'), '设置页应为单顶栏 + 横向分类 + 平铺表单结构');
     assert.equal(/border-left:\s*[23]px\s+solid/i.test(mainCss), false, '应彻底清除 2px/3px 厚重彩色左描边');
     assert.equal(/border-left-width:\s*3px/i.test(mainCss), false, '审核卡片应去除 3px 粗左描边');
     assert.ok(mainCss.includes('.acu-panel-content.acu-panel-scroll-y') && mainCss.includes('overflow-y: auto !important'), '更新审核/时间线等纵向列表面板在横向布局下也应支持鼠标滚轮滚动');
@@ -1294,7 +1298,8 @@ test('showSettingsModal: 可零异常打开并挂载 380px 骰子风格设置弹
         assert.equal(appended.length, 1, '设置弹窗应成功挂载到 body');
         const html = appended[0].htmlStr;
         assert.ok(html.startsWith('<div class="acu-edit-overlay'), 'HTML 应已 trim，确保 jQuery 单根节点');
-        assert.ok(html.includes('acu-settings-dialog') && html.includes('acu-settings-workspace') && html.includes('acu-settings-sidebar'), '应采用全新双栏分类设置工作区');
+        assert.ok(html.includes('acu-prefs-dialog') && html.includes('acu-prefs-tabs') && html.includes('id="acu-prefs-search-input"'), '设置页应提供横向分类与搜索');
+        assert.equal((html.match(/acu-settings-close-trigger/g) || []).length, 1, '桌面与手机共用一条顶栏，只能有一个关闭按钮');
         assert.ok(html.includes(`>v${SCRIPT_VERSION}<`), '设置页顶部版本徽章应同步当前 SCRIPT_VERSION');
         for (const tabId of ['appearance', 'layout', 'tables', 'specialize', 'compat', 'tools']) {
             assert.ok(html.includes(`data-settings-tab="${tabId}"`) && html.includes(`data-settings-panel="${tabId}"`), `设置侧栏与内容区应包含分类 ${tabId}`);
@@ -1520,8 +1525,8 @@ test('端到端打包产物: IIFE 语法合法、可干净挂载、支持设置/
         { preventDefault() {}, stopPropagation() {} }
     );
     assert.ok(
-        bodyAppends.some(node => typeof node.selectorOrHtml === 'string' && node.selectorOrHtml.includes('acu-settings-dialog')),
-        '点击设置按钮必须成功挂载 .acu-settings-dialog'
+        bodyAppends.some(node => typeof node.selectorOrHtml === 'string' && node.selectorOrHtml.includes('acu-prefs-dialog')),
+        '点击设置按钮必须成功打开设置页'
     );
 
     const inst = mockWindow.__ACU_VISUALIZER_FRONTEND_INSTANCE__;
@@ -1757,23 +1762,22 @@ test('收藏夹与标签 + 审核面板 + 变量面板 + Debug控制台 + 配置
         assert.equal(styles.has(STYLE_IDS.DB_TOAST_MUTE), false, '重新启用数据库弹窗后应移除静音样式');
 
         // 2. 收藏夹与标签
-        const favToggle = toggleFavoriteRow({ sheetKey: 'sheet_a', tableName: '物品表', rowId: '1', title: '旧钥匙' });
+        const favTable = {
+            key: 'sheet_a',
+            name: '物品表',
+            headers: ['row_id', '物品名', '说明'],
+            visibleColIndices: [1, 2],
+            rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '旧钥匙', '生锈的铁钥匙\\n刻有数字7'] }],
+        };
+        const favToggle = toggleFavoriteRow(favTable, favTable.rows[0]);
         assert.equal(favToggle.favorited, true);
-        assert.equal(isRowFavorited('物品表', '1'), true);
+        assert.equal(isRowFavorited(favTable, favTable.rows[0]), true);
         assert.equal(createGlobalFavoriteTag('主线线索'), true);
         assert.equal(addTagToFavorite(favToggle.id, '主线线索'), true);
         assert.equal(renameGlobalFavoriteTag('主线线索', '核心线索'), true);
         assert.ok(getAllFavoriteTags().includes('核心线索'));
 
-        const favTables = {
-            '物品表': {
-                key: 'sheet_a',
-                name: '物品表',
-                headers: ['row_id', '物品名', '说明'],
-                visibleColIndices: [1, 2],
-                rows: [{ rowId: '1', dataRowIdx: 0, cells: ['1', '旧钥匙', '生锈的铁钥匙\\n刻有数字7'] }],
-            },
-        };
+        const favTables = { '物品表': favTable };
         const favHtml = renderFavoritesPanelHtml(favTables, { config: DEFAULT_CONFIG, activeTag: '核心线索' });
         assert.ok(favHtml.includes('旧钥匙') && favHtml.includes('核心线索') && favHtml.includes('生锈的铁钥匙<br>刻有数字7'));
         removeTagFromFavorite(favToggle.id, '核心线索');
@@ -2351,9 +2355,11 @@ test('V14.85 深度修复: 书签置顶与收藏夹分离、审核基线持久�
             regularTables: tablesByName,
         };
 
-        const bmRes = toggleBookmarkRow('物品表', 'r3');
+        const bmTable = tablesByName['物品表'];
+        const bmRow = id => bmTable.rows.find(r => r.rowId === id);
+        const bmRes = toggleBookmarkRow(bmTable, bmRow('r3'));
         assert.equal(bmRes.bookmarked, true);
-        assert.equal(isRowBookmarked('物品表', 'r3'), true);
+        assert.equal(isRowBookmarked(bmTable, bmRow('r3')), true);
         assert.equal(getAllFavorites().length, 0, '点击书签只置顶条目，绝不应混入收藏夹');
 
         const pinnedHtml = renderTablePanelHtml(tablesByName['物品表'], state, DEFAULT_CONFIG);
@@ -2363,7 +2369,7 @@ test('V14.85 深度修复: 书签置顶与收藏夹分离、审核基线持久�
         const posR4 = pinnedHtml.indexOf('data-row-id="r4"');
         assert.ok(posR3 > 0 && posR3 < posR1 && posR1 < posR2 && posR2 < posR4, '加书签的条目 #3 必须置顶排在最前面，其余条目保持 1→2→4 原序');
 
-        toggleBookmarkRow('物品表', 'r3');
+        toggleBookmarkRow(bmTable, bmRow('r3'));
         const restoredHtml = renderTablePanelHtml(tablesByName['物品表'], state, DEFAULT_CONFIG);
         assert.ok(restoredHtml.indexOf('data-row-id="r1"') < restoredHtml.indexOf('data-row-id="r3"'), '取消书签后应恢复自然顺序');
 
@@ -2383,8 +2389,8 @@ test('V14.85 深度修复: 书签置顶与收藏夹分离、审核基线持久�
         assert.ok(menuNode && menuNode.htmlStr.includes('id="acu-fe-act-copy"') && menuNode.htmlStr.includes('id="acu-fe-act-favorite"'), '菜单应包含复制内容与收藏此行');
         assert.equal(typeof clickMap.get('#acu-fe-act-favorite'), 'function');
         clickMap.get('#acu-fe-act-favorite')();
-        assert.equal(isRowFavorited('物品表', 'r2'), true, '点击「收藏此行」应加入收藏夹');
-        assert.equal(isRowBookmarked('物品表', 'r2'), false, '收藏不应同时触发书签置顶');
+        assert.equal(isRowFavorited(bmTable, bmRow('r2')), true, '点击「收藏此行」应加入收藏夹');
+        assert.equal(isRowBookmarked(bmTable, bmRow('r2')), false, '收藏不应同时触发书签置顶');
 
         // 3. 审核快照持久化至 localStorage + 表名回退匹配（sheetKey 变化仍精确检出差异）
         saveContextSnapshot('chat_persist_test', sampleRaw);
@@ -2635,17 +2641,19 @@ test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、�
         assert.equal(BACKUP_KEYS.includes(STORAGE_KEYS.REVIEW_SNAPSHOT), false, '配置备份/方案绝不应夹带超大 REVIEW_SNAPSHOT 污染 settings.json');
         assert.equal(BACKUP_KEYS.includes(STORAGE_KEYS.UI_COLLAPSE), false, '配置备份不应夹带本机瞬时折叠态');
         assert.equal(BACKUP_KEYS.includes(STORAGE_KEYS.BOOKMARKS), true, '配置备份应包含书签置顶');
-        toggleBookmarkRow('物品表', 'r1');
+        const bmTable = { name: '物品表', headers: ['row_id', '名称'], visibleColIndices: [1] };
+        const bmRow = { rowId: 'r1', cells: ['r1', '手电筒'] };
+        toggleBookmarkRow(bmTable, bmRow);
         const backup = exportFullConfigBackup();
         assert.equal(Object.prototype.hasOwnProperty.call(backup.data, STORAGE_KEYS.REVIEW_SNAPSHOT), false);
         assert.equal(downloadJsonFile('test-backup.json', backup), true, 'downloadJsonFile 必须正常使用 getHostWindow，不再报 ReferenceError');
 
-        toggleBookmarkRow('物品表', 'r1'); // 取消后验证导入备份恢复书签且书签缓存同步刷新
-        assert.equal(isRowBookmarked('物品表', 'r1'), false);
+        toggleBookmarkRow(bmTable, bmRow); // 取消后验证导入备份恢复书签且书签缓存同步刷新
+        assert.equal(isRowBookmarked(bmTable, bmRow), false);
         const beforeImportSaves = serverSaveCalls;
         importFullConfigBackup(backup);
         assert.equal(serverSaveCalls - beforeImportSaves, 1, 'importFullConfigBackup 应经 runKvBatch 合并为单次 saveSettingsDebounced 落盘');
-        assert.equal(isRowBookmarked('物品表', 'r1'), true, '导入备份后必须通过统一 invalidateAllCaches 刷新书签缓存');
+        assert.equal(isRowBookmarked(bmTable, bmRow), true, '导入备份后必须通过统一 invalidateAllCaches 刷新书签缓存');
 
         // 3. host.js SillyTavern 上下文键回退 + 数据库能力矩阵探测 + 历史楼层只读快照读取
         assert.equal(getHistoryContextKey(), 'st::st_chat_99::7::', '无 getTableHistoryContext 时应回退 SillyTavern.getContext 隔离不同聊天');
@@ -2708,7 +2716,7 @@ test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、�
         const histSnap = await readHistoricalTableSnapshot(mockWin.AutoCardUpdaterAPI, 2);
         assert.equal(histSnap?.sheet_items?.content?.[1]?.[2], '1', '应能正确读取 exportTableSnapshotsAtMessages 返回的历史快照');
 
-        // 4. 批量表格正则 & 批量审核还原均启用 skipNotify/skipRefresh/skipChatSave + 批末单次 refreshDataAndWorldbook
+        // 4. 批量表格正则 & 批量审核还原均启用 skipNotify/skipRefresh（但必须落盘，不得 skipChatSave）+ 批末单次 refreshDataAndWorldbook
         const multiRegexRaw = {
             sheet_memo: {
                 uid: 'sheet_memo',
@@ -2726,7 +2734,7 @@ test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、�
         batchUpdateCalls.length = 0;
         const regexRes = await applyActiveRegexPresetToDatabase(mockWin.AutoCardUpdaterAPI, regexTables);
         assert.equal(regexRes.updated, 2);
-        assert.equal(batchUpdateCalls.every(c => c.skipNotify && c.skipRefresh && c.skipChatSave && c.awaitFrontendReadback === false), true, '多单元格正则批写必须开启静默标志');
+        assert.equal(batchUpdateCalls.every(c => c.skipNotify && c.skipRefresh && !c.skipChatSave && c.awaitFrontendReadback === false), true, '多单元格正则批写必须静默但照常落盘');
         assert.equal(worldbookRefreshCalls, 1, '多单元格正则批写批末仅应调用 1 次 refreshDataAndWorldbook');
 
         const { tablesByKey: revertTables } = processJsonData(currRaw, mockWin.AutoCardUpdaterAPI);
@@ -2737,8 +2745,8 @@ test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、�
         const revBatch = await revertChangeBatch(mockWin.AutoCardUpdaterAPI, batchChanges, revertTables);
         assert.equal(revBatch.ok, true);
         assert.equal(revBatch.reverted, 2);
-        assert.equal(batchUpdateCalls[0].skipChatSave, true);
-        assert.equal(batchDeleteCalls[0].skipChatSave, true);
+        assert.ok(!batchUpdateCalls[0].skipChatSave, '批量还原单元格必须落盘，否则批末刷新会被聊天回放撤销');
+        assert.ok(!batchDeleteCalls[0].skipChatSave, '批量撤回新增行必须落盘，否则批末刷新后会复活');
         assert.equal(worldbookRefreshCalls, 1, '批量审核还原批末仅应调用 1 次 refreshDataAndWorldbook');
 
         // 5. dataRevision 记忆化（UI 仅重绘不重复打 28 次 getTableLockState）+ 历史基线自动恢复 + 书签点击静默无弹窗 + 浮球视口兜底展开
@@ -2779,7 +2787,6 @@ test('V14.86 统一缓存治理、最新数据库批写与历史快照接口、�
         assert.ok(diag.storage.registeredCaches.includes('bookmarks') && diag.storage.registeredCaches.includes('storage'));
         assert.ok(getStorageTelemetry().registeredCaches.length >= 6);
         const cssText = buildMainStylesText();
-        assert.ok(cssText.includes('.acu-spec-section-header') && cssText.includes('grid-template-columns: repeat(2, minmax(0, 1fr)) !important;'), '手机端特化顶栏应采用独立标题行 + 对称 2x2 工具栏按钮网格');
         assert.ok(cssText.includes('@keyframes acuNavExpandPop') && cssText.includes('.acu-floating-expanded'), '浮球展开应具备显眼动效与悬浮层样式');
 
         app.dispose();
@@ -4262,9 +4269,9 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
 
     // 6. 设置弹窗必须包含「检查与自动更新」入口以及简洁的「同列气泡统一优化（启用/禁用）」子选项
     const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
-    assert.ok(modalSrc.includes('id="cfg-open-auto-update"'), '设置→工具维护必须内置「检查与自动更新」入口');
+    assert.ok(modalSrc.includes("renderSettingLink('cfg-open-auto-update'"), '设置→工具维护必须内置「检查与自动更新」入口');
     assert.ok(
-        modalSrc.includes('id="row-dice-unified-badge"') && modalSrc.includes("'cfg-dice-unified-badge'"),
+        modalSrc.includes("id: 'row-dice-unified-badge'") && modalSrc.includes("'cfg-dice-unified-badge'"),
         '设置→兼容选项必须内置简洁的「同列气泡统一优化」启用/禁用子选项'
     );
 });
@@ -4360,10 +4367,6 @@ test('V14.97: 根治 NoticeBubble.vue is-anchored 白边与圆点光环 + 0ms �
     assert.ok(mainCss.includes('button.acu-setting-switch') && mainCss.includes('.acu-switch-thumb'), '设置页应升级为现代胶囊拨动开关');
     assert.ok(mainCss.includes('.acu-theme-live-orb'), '背景主题行应具备紧凑的实时双色预览圆点');
     assert.ok(mainCss.includes('background-size: 12px 12px !important;'), '下拉箭头 SVG 必须显式指定 12px 尺寸，防止被宿主压缩成小点');
-    const hdrIdx = mainCss.indexOf('.acu-settings-header {');
-    const mobileHideIdx = mainCss.indexOf('.acu-settings-header.acu-settings-mobile-header {');
-    assert.ok(hdrIdx > 0 && mobileHideIdx > hdrIdx, '桌面端隐藏移动顶栏规则必须排在 .acu-settings-header 之后且优先级更高，杜绝双标题/双×重叠');
-    assert.ok(mainCss.includes('.acu-settings-brand') && mainCss.includes('.acu-settings-pane-header'), '桌面设置页应采用全高侧栏品牌区与右侧粘性标题栏');
     assert.ok(mainCss.includes('backdrop-filter: blur(6px);'), '设置遮罩应具备柔和背景毛玻璃质感');
 
     const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
@@ -4487,7 +4490,13 @@ test('V15.01: 一键即时删行（取消二次同意）、手动删除自动记
             ],
         },
     };
+    // 与真实数据库一致：liveRaw 为内存运行时，savedRaw 为聊天记录；刷新时以聊天记录回放覆盖运行时
     let liveRaw = JSON.parse(JSON.stringify(initialRaw));
+    let savedRaw = JSON.parse(JSON.stringify(initialRaw));
+    let ignoreDeletes = false;
+    const persistUnlessSkipped = payload => {
+        if (!payload?.skipChatSave) savedRaw = JSON.parse(JSON.stringify(liveRaw));
+    };
     let nextRowId = 100;
     const apiLog = [];
 
@@ -4512,7 +4521,9 @@ test('V15.01: 一键即时删行（取消二次同意）、手动删除自动记
                 const sheet = Object.values(liveRaw).find(s => s && s.name === tableName);
                 if (!sheet || !Array.isArray(sheet.content)) return false;
                 if (!Number.isInteger(rowIndex) || rowIndex <= 0 || rowIndex >= sheet.content.length) return false;
+                if (ignoreDeletes) return true;
                 sheet.content.splice(rowIndex, 1);
+                persistUnlessSkipped(payload);
                 return true;
             },
             insertRow: async payload => {
@@ -4523,10 +4534,12 @@ test('V15.01: 一键即时删行（取消二次同意）、手动删除自动记
                 const headers = sheet.content[0];
                 const newRow = headers.map((h, i) => (i === 0 ? `r${++nextRowId}` : (data?.[h] ?? '')));
                 sheet.content.push(newRow);
+                persistUnlessSkipped(payload);
                 return sheet.content.length - 1;
             },
             refreshDataAndWorldbook: async () => {
                 apiLog.push({ op: 'refreshDataAndWorldbook' });
+                liveRaw = JSON.parse(JSON.stringify(savedRaw));
                 return true;
             },
         },
@@ -4622,12 +4635,17 @@ test('V15.01: 一键即时删行（取消二次同意）、手动删除自动记
         app.mount();
         // 模拟 r1 数值被 AI 修改，产生 1 条 [更] 审核记录
         liveRaw.sheet_items.content[1][2] = '9';
+        savedRaw = JSON.parse(JSON.stringify(liveRaw));
         app.renderInterface(true);
         assert.equal(app.state.changesList.length, 1);
         assert.equal(app.state.changesList[0].type, 'cell_modified');
         const modChangeId = app.state.changesList[0].id;
 
         // 4a. 在审核中直接点击 .acu-action-delete-row 删除 r1（一步到位无需二次同意）
+        const swipeHandler = delegatedHandlers.find(h => h.ev.includes('swiped-left') && h.ev.includes('swiped-right'));
+        let swipeStopped = false;
+        swipeHandler.fn({ stopPropagation() { swipeStopped = true; } });
+        assert.ok(swipeStopped, '面板内横滑不得传到酒馆，否则会切换或重新生成回复');
         const delInReviewHandler = delegatedHandlers.find(h => h.ev.startsWith('click') && h.sel.includes('.acu-action-delete-row'));
         assert.ok(delInReviewHandler, '必须注册审核面板 .acu-action-delete-row 点击处理器');
         await delInReviewHandler.fn.call({ attrs: { 'data-change-ids': modChangeId } }, { stopPropagation() {} });
@@ -4666,6 +4684,16 @@ test('V15.01: 一键即时删行（取消二次同意）、手动删除自动记
         assert.equal(app.state.changesList.length, 1, '多选删除记录同样记入审核面板');
         assert.equal(app.state.changesList[0].type, 'row_deleted');
         assert.equal(app.state.changesList[0].title, '干粮');
+        assert.equal(savedRaw.sheet_items.content.some(r => r[0] === 'r2'), false, '删除必须写入聊天记录，刷新后不得复活');
+
+        // 4e. 数据库声称成功但行仍在时，不得提示「已删除」
+        ignoreDeletes = true;
+        toasts.length = 0;
+        app.state.isMultiSelectMode = true;
+        app.state.pendingDeletes.set('sheet_items::r3', { sheetKey: 'sheet_items', tableName: '物品表', rowId: 'r3' });
+        await batchDelHandler.fn.call({}, { stopPropagation() {} });
+        assert.equal(toasts.some(t => t.type === 'success'), false, '行仍存在时不得提示删除成功');
+        assert.ok(toasts.some(t => t.type === 'error' && t.m.includes('仍在')), '行仍存在时应如实报错');
 
         app.dispose();
     } finally {
@@ -4736,9 +4764,189 @@ test('V15.03: 对话记录按人名与台词分两列显示（换行与旧分号
         assert.ok(rendered.contentHtml.includes('&lt;b&gt;'), '人名必须转义');
     }
     const modalSrc = fs.readFileSync(path.resolve(__dirname, '../src/modals.js'), 'utf8');
-    const switchIdx = modalSrc.indexOf('id="row-spec-dialogue-align"');
+    const switchIdx = modalSrc.indexOf("id: 'row-spec-dialogue-align'");
     assert.ok(
-        switchIdx > modalSrc.indexOf('data-settings-panel="specialize"') && switchIdx < modalSrc.indexOf('data-settings-panel="compat"'),
+        switchIdx > modalSrc.indexOf('        specialize: [') && switchIdx < modalSrc.indexOf('        compat: ['),
         '开关应位于表格特化页'
     );
+});
+
+test('V15.05: 批量改单元格按行合并写入，整行被拒时退回逐格', async () => {
+    const calls = [];
+    let rejectRow = false;
+    const api = {
+        updateRow: async o => { calls.push(['row', o.rowIndex, o.data, o]); return !rejectRow; },
+        updateCell: async o => { calls.push(['cell', o.rowIndex, o.colIdentifier, o]); return o.colIdentifier !== '数量'; },
+    };
+    const mk = (dataRowIdx, contentColIdx, headerName, newValue) => ({ tableName: '物品表', dataRowIdx, contentColIdx, headerName, newValue });
+    const edits = [mk(0, 1, '名称', 'a'), mk(1, 1, '名称', 'c'), mk(0, 2, '数量', 'b')];
+
+    const merged = await crudService.updateCellsBatch(api, edits);
+    assert.deepEqual(calls.map(c => c.slice(0, 3)), [['row', 1, { 名称: 'a', 数量: 'b' }], ['cell', 2, '名称']], '同一行多格应只写一次');
+    assert.ok(calls.every(c => c[3].skipNotify && c[3].skipRefresh && !c[3].skipChatSave), '批写静默但必须落盘');
+    assert.deepEqual(merged.map(r => r.ok), [true, true, true]);
+
+    calls.length = 0;
+    rejectRow = true;
+    const fallback = await crudService.updateCellsBatch(api, edits);
+    assert.deepEqual(calls.map(c => c[0]), ['row', 'cell', 'cell', 'cell']);
+    assert.deepEqual(fallback.map(r => r.ok), [true, true, false], '结果应与传入顺序对应，仅失败的那格报错');
+});
+
+test('V15.05: 样式扫描只在内容变化时重新解析', () => {
+    let serialized = 0;
+    const mkRule = text => ({ get cssText() { serialized++; return text; } });
+    const rules = [mkRule('.acu-pet-bubble { box-shadow: inset 0 1px 0 #fff; }'), mkRule('.unrelated { color: red; }')];
+    const styleNode = { id: 'x', textContent: '.acu-notice-bubble__dot{box-shadow:0 0 8px #fff;}' };
+    const doc = { querySelectorAll: () => [styleNode], styleSheets: [{ cssRules: rules }] };
+
+    assert.deepEqual(discoverNoticeBubbleWhiteBevelSelectors(doc), ['.acu-pet-bubble']);
+    assert.deepEqual(discoverNoticeBubbleDotSelectors(doc), ['.acu-notice-bubble__dot']);
+    assert.equal(serialized, 2, '未变化的样式表不应重复序列化');
+
+    rules.push(mkRule('.acu-toast-bubble { box-shadow: inset 0 1px 0 #fff; }'));
+    styleNode.textContent = '.acu-new-bubble__dot{box-shadow:0 0 8px #fff;}';
+    assert.deepEqual(discoverNoticeBubbleWhiteBevelSelectors(doc), ['.acu-pet-bubble', '.acu-toast-bubble'], '新增规则应被重新扫描');
+    assert.deepEqual(discoverNoticeBubbleDotSelectors(doc), ['.acu-new-bubble__dot'], '样式文本变化应被重新扫描');
+});
+
+test('V15.06: 书签按聊天隔离、以名称识别行，旧版书签只归入首个打开的聊天', () => {
+    const prevWin = globalThis.window;
+    const store = new Map();
+    let chatId = 'chat-a';
+    const win = {
+        document: {},
+        localStorage: {
+            getItem: k => (store.has(k) ? store.get(k) : null),
+            setItem: (k, v) => store.set(k, String(v)),
+            removeItem: k => store.delete(k),
+        },
+        SillyTavern: { getContext: () => ({ chatId }) },
+    };
+    win.parent = win;
+    win.top = win;
+    globalThis.window = win;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+    clearBookmarksCacheForTests();
+    try {
+        const table = (...rows) => ({ name: '物品表', headers: ['row_id', '名称'], visibleColIndices: [1], rows: rows.map(cells => ({ rowId: cells[0], cells })) });
+        store.set(STORAGE_KEYS.BOOKMARKS, JSON.stringify(['物品表::2']));
+        const inA = table(['1', '手电筒'], ['2', '怀表']);
+        adoptLegacyBookmarks({ 物品表: inA });
+        assert.deepEqual(inA.rows.map(r => isRowBookmarked(inA, r)), [false, true], '旧书签应归入首个打开的聊天');
+
+        chatId = 'chat-b';
+        const inB = table(['1', '长剑'], ['2', '盾牌']);
+        adoptLegacyBookmarks({ 物品表: inB });
+        assert.deepEqual(inB.rows.map(r => isRowBookmarked(inB, r)), [false, false], '书签不得串到其他聊天');
+        toggleBookmarkRow(inB, inB.rows[0]);
+
+        chatId = 'chat-a';
+        clearBookmarksCacheForTests();
+        const renumbered = table(['7', '怀表'], ['8', '手电筒']);
+        assert.deepEqual(renumbered.rows.map(r => isRowBookmarked(renumbered, r)), [true, false], 'row_id 变化后仍应按名称识别');
+
+        for (let i = 0; i < 25; i++) {
+            chatId = `many-${i}`;
+            toggleBookmarkRow(inB, inB.rows[1]);
+        }
+        assert.equal(Object.keys(JSON.parse(store.get(STORAGE_KEYS.BOOKMARKS)).chats).length, 20, '最多保留 20 个聊天的书签');
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        clearBookmarksCacheForTests();
+    }
+});
+
+test('V15.06: 选项表更新高亮与其他表一致，只紧贴更新的文字', () => {
+    const raw = { sheet_o: { uid: 'sheet_o', name: '行动选项', orderNo: 0, content: [['row_id', '选项一', '选项二'], ['1', '推门', '离开']] } };
+    const { tablesByName } = processJsonData(raw, null);
+    const html = renderTablePanelHtml(tablesByName['行动选项'], {
+        currentPage: 1, searchTerm: '', pendingDeletes: new Map(), isMultiSelectMode: false, regularTables: tablesByName,
+        diffMap: new Set(['sheet_o::cell::1::1']),
+    }, { ...DEFAULT_CONFIG, highlightNew: true });
+    assert.ok(html.includes('<span class="acu-hl-inline">推门</span>'));
+    assert.equal(html.includes('<span class="acu-hl-inline">离开</span>'), false);
+    assert.equal(html.includes('acu-highlight-changed'), false, '不应再整行涂色');
+});
+
+test('V15.07: 收藏夹保存完整内容、按聊天归属、跟随原行更新，可编辑并匹配目标表', () => {
+    const prevWin = globalThis.window;
+    const store = new Map();
+    let chatId = 'chat-a';
+    const win = {
+        document: {},
+        localStorage: {
+            getItem: k => (store.has(k) ? store.get(k) : null),
+            setItem: (k, v) => store.set(k, String(v)),
+            removeItem: k => store.delete(k),
+        },
+        SillyTavern: { getContext: () => ({ chatId }) },
+    };
+    win.parent = win;
+    win.top = win;
+    globalThis.window = win;
+    resetHostCacheForTests();
+    clearStorageCacheForTests();
+    clearFavoritesCacheForTests();
+    try {
+        const tables = (name, headers, ...rows) => ({ [name]: { key: 's', name, headers: ['row_id', ...headers], visibleColIndices: headers.map((_, i) => i + 1), rows: rows.map((cells, i) => ({ rowId: cells[0], dataRowIdx: i, cells })) } });
+        const cellsOf = id => getFavorite(id).cells;
+        const a = tables('物品表', ['名称', '说明'], ['1', '怀表', '走时不准']);
+        const { id } = toggleFavoriteRow(a.物品表, a.物品表.rows[0]);
+
+        // 切换聊天的瞬间不得用别的聊天的同名行覆盖；数据库通知更新后跟随原行
+        const updated = tables('物品表', ['名称', '说明'], ['1', '怀表', '已经修好']);
+        syncFavoritesWithTables(updated);
+        assert.deepEqual(cellsOf(id), ['怀表', '走时不准']);
+        syncFavoritesWithTables(updated, { followSource: true });
+        assert.deepEqual(cellsOf(id), ['怀表', '已经修好']);
+        syncFavoritesWithTables(tables('物品表', ['名称', '说明']), { followSource: true });
+        assert.deepEqual(cellsOf(id), ['怀表', '已经修好'], '原行删除后内容仍在');
+
+        chatId = 'chat-b';
+        const b = tables('物品表', ['名称', '说明'], ['1', '怀表', '另一块表']);
+        assert.equal(isRowFavorited(b.物品表, b.物品表.rows[0]), false, '收藏不得串到其他聊天');
+        syncFavoritesWithTables(b, { followSource: true });
+        assert.deepEqual(cellsOf(id), ['怀表', '已经修好']);
+        const html = renderFavoritesPanelHtml(b, { config: DEFAULT_CONFIG });
+        assert.ok(html.includes('已经修好') && !html.includes('另一块表') && html.includes('acu-fav-send-btn'), '在其他聊天也能看到收藏的完整内容');
+
+        // 编辑后不再被原行覆盖
+        chatId = 'chat-a';
+        assert.equal(updateFavoriteCells(id, { 说明: '我改过的说明' }), true);
+        syncFavoritesWithTables(a, { followSource: true });
+        assert.deepEqual(cellsOf(id), ['怀表', '我改过的说明']);
+
+        // 目标表按列名匹配，忽略列名括号注释；没有相同列的表不列出
+        const targets = findTablesForFavorite(getFavorite(id), {
+            ...tables('任务表', ['目标']),
+            ...tables('装备表', ['名称', '部位']),
+            ...tables('道具表', ['名称', '说明（一句话）']),
+        });
+        assert.deepEqual(targets.map(c => [c.table.name, c.values]), [
+            ['道具表', { 名称: '怀表', '说明（一句话）': '我改过的说明' }],
+            ['装备表', { 名称: '怀表' }],
+        ]);
+
+        // 旧版收藏：行号与标题都对得上才补全，标签保留
+        store.set(STORAGE_KEYS.FAVORITES, JSON.stringify({ items: [{ id: '物品表::1', tableName: '物品表', rowId: '1', title: '怀表', tags: ['线索'] }], allTags: ['线索'] }));
+        clearFavoritesCacheForTests();
+        syncFavoritesWithTables(tables('物品表', ['名称', '说明'], ['1', '长剑', '别的东西']));
+        assert.equal(getFavorite('物品表::1').cells, undefined, '标题不符说明不是同一行，不得误认');
+        assert.ok(renderFavoritesPanelHtml({}, { config: DEFAULT_CONFIG }).includes('怀表'));
+        syncFavoritesWithTables(a);
+        assert.deepEqual([cellsOf('物品表::1'), getFavorite('物品表::1').tags], [['怀表', '走时不准'], ['线索']]);
+
+        // 超出同步上限时拒绝写入，原有内容不受影响
+        assert.equal(updateFavoriteCells('物品表::1', { 说明: 'x'.repeat(1500000) }), false);
+        assert.deepEqual(cellsOf('物品表::1'), ['怀表', '走时不准']);
+    } finally {
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+        clearStorageCacheForTests();
+        clearFavoritesCacheForTests();
+    }
 });

@@ -11,7 +11,7 @@ import { STORAGE_KEYS } from './constants.js';
 import { collectAccessibleWindows, getHostWindow } from './host.js';
 
 export const EXTENSION_SETTINGS_NAMESPACE = 'acu_visualizer_frontend_v1';
-const MAX_SYNCED_VALUE_LENGTH = 1500000;
+export const MAX_SYNCED_VALUE_LENGTH = 1500000;
 
 export const SYNCED_STORAGE_KEY_SET = new Set([
     STORAGE_KEYS.UI_CONFIG,

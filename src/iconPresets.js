@@ -9,7 +9,7 @@
 import { STORAGE_KEYS } from './constants.js';
 import { getHostWindow } from './host.js';
 import { kvGetItem, kvSetItem, registerCacheInvalidator } from './kvStore.js';
-import { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } from './utils.js';
+import { escapeAttr, getIconForTableName, normalizeCellValue } from './utils.js';
 
 export const ICON_PACK_SCHEMA_VERSION = 1;
 export const MAX_LOCAL_ICON_BYTES = 1024 * 1024;
@@ -522,10 +522,6 @@ export function hydrateCustomIconsIn(rootEl) {
     });
 }
 
-export function formatIconSummaryCount() {
-    return getAllIconPresets().length;
-}
-
 export function safeFileReadAsDataUrl(file) {
     return new Promise((resolve, reject) => {
         if (typeof FileReader === 'undefined') {
@@ -550,16 +546,4 @@ export function safeFileReadAsText(file) {
         reader.onerror = () => reject(new Error('文件读取失败'));
         reader.readAsText(file, 'utf-8');
     });
-}
-
-export function getCustomIconSlotPreviewHtml(assetUrl, tableName) {
-    if (assetUrl) {
-        return `<div class="acu-icon-preview-box has-image" style="background-image:url('${escapeAttr(assetUrl)}');"></div>`;
-    }
-    const iconCls = getIconForTableName(tableName);
-    return `<div class="acu-icon-preview-box"><i class="fa-solid ${escapeAttr(iconCls)}"></i></div>`;
-}
-
-export function formatCandidateSubtitle(candidate) {
-    return escapeHtml(candidate?.contextLabel || candidate?.tableName || '');
 }

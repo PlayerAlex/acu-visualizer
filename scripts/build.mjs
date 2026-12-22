@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '表格特化新增「对话分列对齐」开关（默认关闭）：开启后，对话的标签单独占一行，人名与台词分两列对齐，换行或分号分隔的对话都支持';
+const LATEST_CHANGELOG = '收藏夹保存完整内容，跨聊天可用，可编辑并发送到表格；设置页重做并支持搜索；修复删除的行又回来；书签按聊天分开保存；手机横滑面板不再误触酒馆的切换/重新生成；刷新后保持页码与滚动位置；后台刷新大幅提速';
 
 const SCRIPT_META = {
     type: 'script',
@@ -67,6 +67,7 @@ const SCRIPT_META = {
         '原作者:夏休期',
         '二改作者:a1185673398',
         '三改作者:星火（已休眠）',
+        '四改作者:室崎美夜',
         '思路借鉴：九颜、Zaria',
         `${VERSION_TAG} ${LATEST_CHANGELOG}`,
     ].join('\n'),
@@ -538,6 +539,7 @@ export function buildBundle() {
             '原作者:夏休期',
             '二改作者:a1185673398',
             '三改作者:星火（已休眠）',
+            '四改作者:室崎美夜',
             '思路借鉴：九颜、Zaria',
             `自动更新引导版（只需导入一次，自动从 GitHub ${AUTO_UPDATE_REPO} + 多 CDN 镜像同步最新版，本地秒启且支持断网兜底；当前发布 ${VERSION_TAG}）`,
         ].join('\n'),

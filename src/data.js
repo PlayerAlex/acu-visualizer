@@ -444,7 +444,9 @@ export function computeDiffMap(prevRaw, currentRaw) {
  * 2.2+ 安全 CRUD 服务：
  * - 全量适配 AlbusKen/shujuku SQLite + V2 增量存储帧，绝不误退回破坏性的 importTableAsJson 全量覆盖
  * - 使用 awaitFrontendReadback: false 消除 800ms 人工卡顿
- * - 批量写入（批量删除、表格正则、批量审核还原）统一使用 skipNotify + skipRefresh + skipChatSave，批末单次 refreshDataAndWorldbook
+ * - 批量写入（批量删除、表格正则、批量审核还原）统一使用 skipNotify + skipRefresh，批末单次 refreshDataAndWorldbook
+ * - 严禁传 skipChatSave：它只改内存运行时，而 refreshDataAndWorldbook 会以聊天记录回放覆盖运行时，
+ *   未落盘的删除/修改会被整批撤销（表现为「删掉的行又回来了」）
  */
 export const crudService = {
     async refreshWorldbook(api) {
@@ -482,7 +484,6 @@ export const crudService = {
         if (silent) {
             payload.skipNotify = true;
             payload.skipRefresh = true;
-            payload.skipChatSave = true;
         }
         try {
             const ok = await api.updateCell(payload);
@@ -524,7 +525,6 @@ export const crudService = {
         if (silent) {
             payload.skipNotify = true;
             payload.skipRefresh = true;
-            payload.skipChatSave = true;
         }
         try {
             const ok = await api.updateRow(payload);
@@ -536,6 +536,37 @@ export const crudService = {
             console.error('[ACU-FE] updateRow 异常:', err);
             return { ok: false, reason: 'error', message: err?.message || '整行保存失败' };
         }
+    },
+
+    /**
+     * 批量修改单元格（静默写入，由调用方批末统一刷新）：每次写入都会保存聊天，因此同一行的多格合并为一次 updateRow；
+     * 整行被拒时（如其中一格违反约束）退回逐格写入，保证其余单元格照常生效
+     * @returns {Promise<Array<{ok: boolean, message?: string}>>} 与 edits 一一对应的结果
+     */
+    async updateCellsBatch(api, edits) {
+        const results = new Array(edits.length);
+        const byRow = new Map();
+        edits.forEach((edit, idx) => {
+            const rowKey = `${edit.tableName}::${edit.dataRowIdx}`;
+            if (!byRow.has(rowKey)) byRow.set(rowKey, []);
+            byRow.get(rowKey).push(idx);
+        });
+        for (const indices of byRow.values()) {
+            const { table, tableName, dataRowIdx } = edits[indices[0]];
+            const headerNames = new Set(indices.map(i => edits[i].headerName).filter(Boolean));
+            if (indices.length > 1 && headerNames.size === indices.length && typeof api?.updateRow === 'function') {
+                const updateObj = Object.fromEntries(indices.map(i => [edits[i].headerName, edits[i].newValue]));
+                const res = await crudService.updateRow(api, { table, tableName, dataRowIdx, updateObj, silent: true });
+                if (res.ok) {
+                    for (const i of indices) results[i] = res;
+                    continue;
+                }
+            }
+            for (const i of indices) {
+                results[i] = await crudService.updateCell(api, { ...edits[i], silent: true });
+            }
+        }
+        return results;
     },
 
     async insertRow(api, { tableName, dataObj, silent = false }) {
@@ -550,7 +581,6 @@ export const crudService = {
         if (silent) {
             payload.skipNotify = true;
             payload.skipRefresh = true;
-            payload.skipChatSave = true;
         }
         try {
             const newRowIndex = await api.insertRow(payload);
@@ -610,7 +640,6 @@ export const crudService = {
                         rowIndex: apiRowIndex,
                         skipNotify: true,
                         skipRefresh: true,
-                        skipChatSave: true,
                         awaitFrontendReadback: false,
                     });
                     if (ok !== false) deleted++;

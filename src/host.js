@@ -207,6 +207,25 @@ export function getHistoryContextKey() {
 }
 
 /**
+ * 当前聊天的唯一标识（仅聊天本身，不含会随角色列表变动的角色序号），用于按聊天保存的本地数据
+ */
+export function getCurrentChatId() {
+    for (const w of collectAccessibleWindows()) {
+        try {
+            const st = w.SillyTavern;
+            if (!st) continue;
+            const id = typeof st.getCurrentChatId === 'function'
+                ? st.getCurrentChatId()
+                : (typeof st.getContext === 'function' ? st.getContext()?.chatId : null);
+            if (id) return String(id);
+        } catch {
+            // ignore
+        }
+    }
+    return getHistoryContextKey();
+}
+
+/**
  * 只读探测当前聊天的楼层索引信息（配合 2.2+ exportTableSnapshotsAtMessages 恢复首屏审核基线）
  */
 export function getLatestHistoryFloorForBaseline() {

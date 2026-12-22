@@ -209,10 +209,6 @@ function writeRegexStore(nextStore) {
     }
 }
 
-export function getRegexStoreSnapshot() {
-    return deepClone(readRegexStore());
-}
-
 export function getAllRegexPresets() {
     return readRegexStore().presets;
 }
@@ -538,11 +534,10 @@ export async function applyActiveRegexPresetToDatabase(api, tablesByName, rulesO
     let updated = 0;
     let errors = 0;
 
-    for (const edit of pendingEdits) {
-        const res = await crudService.updateCell(api, {
-            ...edit,
-            silent: isBatch,
-        });
+    const results = isBatch
+        ? await crudService.updateCellsBatch(api, pendingEdits)
+        : [await crudService.updateCell(api, pendingEdits[0])];
+    for (const res of results) {
         if (res.ok) updated++;
         else errors++;
     }

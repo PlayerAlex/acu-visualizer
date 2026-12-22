@@ -6,7 +6,6 @@
 
 import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } from './constants.js';
 import { isValidThemeId } from './customThemes.js';
-import { getHostWindow } from './host.js';
 import {
     kvClearAllFrontendKeys,
     kvGetItem,
@@ -285,15 +284,6 @@ export function saveDashConfig(cfg) {
     writeJson(STORAGE_KEYS.DASH_CONFIG, cfg || {});
 }
 
-export function getSettingsExpandedGroups() {
-    const val = readJson(STORAGE_KEYS.SETTINGS_GROUPS, ['appearance']);
-    return Array.isArray(val) ? val : ['appearance'];
-}
-
-export function saveSettingsExpandedGroups(groups) {
-    writeJson(STORAGE_KEYS.SETTINGS_GROUPS, Array.isArray(groups) ? groups : ['appearance']);
-}
-
 export function getSettingsActiveTab() {
     const val = readRaw(STORAGE_KEYS.SETTINGS_TAB);
     const valid = ['appearance', 'layout', 'tables', 'specialize', 'compat', 'tools'];
@@ -450,23 +440,6 @@ export function saveContextSnapshot(contextKey, rawTableData) {
     }
     snapshotRevision++;
     persistSnapshotEntry(contextKey, cloned);
-}
-
-export function clearContextSnapshot(contextKey) {
-    if (!contextKey) return;
-    if (snapshotByContext.delete(contextKey)) {
-        snapshotRevision++;
-    }
-    try {
-        const store = readPersistedSnapshotMap();
-        if (Object.prototype.hasOwnProperty.call(store, contextKey)) {
-            delete store[contextKey];
-            kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(store));
-            snapshotRevision++;
-        }
-    } catch {
-        // ignore
-    }
 }
 
 /**

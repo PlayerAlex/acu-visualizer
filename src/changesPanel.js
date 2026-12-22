@@ -347,13 +347,36 @@ export async function revertChangeBatch(api, changes, tablesByKey) {
     let skipped = 0;
     let lastError = '';
 
-    for (const item of otherItems) {
-        const res = await revertSingleChange(api, item, tablesByKey, { silent: true });
+    const tally = res => {
         if (res.ok) reverted++;
         else {
             skipped++;
             if (res.message) lastError = res.message;
         }
+    };
+
+    const cellEdits = [];
+    const singleItems = [];
+    for (const item of otherItems) {
+        const table = item.type === 'cell_modified' ? tablesByKey?.[item.sheetKey] : null;
+        const row = table?.rows.find(r => String(r.rowId) === String(item.rowId));
+        if (row && !isCellLocked(table, row.dataRowIdx, item.colIdx)) {
+            cellEdits.push({
+                table,
+                tableName: item.tableName,
+                dataRowIdx: row.dataRowIdx,
+                contentColIdx: item.colIdx,
+                headerName: item.header,
+                newValue: item.oldValue,
+            });
+        } else {
+            singleItems.push(item);
+        }
+    }
+    // 先按现有行号改单元格，再恢复已删行（会新增行）；表/行不存在或已锁定的失败原因也由单条还原给出
+    (await crudService.updateCellsBatch(api, cellEdits)).forEach(tally);
+    for (const item of singleItems) {
+        tally(await revertSingleChange(api, item, tablesByKey, { silent: true }));
     }
 
     if (rowAddedItems.length > 0) {

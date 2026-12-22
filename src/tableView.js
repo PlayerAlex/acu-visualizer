@@ -15,7 +15,7 @@ import {
     isDiceCharPreviewEnabled,
     renderDiceCellContent,
 } from './diceCompat.js';
-import { isRowBookmarked } from './favorites.js';
+import { createBookmarkLookup } from './favorites.js';
 import { renderCustomIconSlotHtml } from './iconPresets.js';
 import { extractOptionEntries } from './optionsPanel.js';
 import {
@@ -91,10 +91,10 @@ function renderOptionTablePanelHtml(table, state, config) {
     const rowsHtml = sliced.length > 0
         ? sliced.map((item, idx) => {
             const displayIndex = startIdx + idx + 1;
-            const hlCls = item.isChanged ? 'acu-highlight-changed' : '';
             const normalizedOptText = normalizeDisplayNewlines(item.text);
+            const optTextHtml = escapeHtmlWithLineBreaks(item.text);
             return `
-                <button type="button" class="acu-opt-btn acu-option-table-row ${hlCls}"
+                <button type="button" class="acu-opt-btn acu-option-table-row"
                         data-opt-val="${escapeAttr(normalizedOptText)}"
                         data-key="${escapeAttr(table.key)}"
                         data-tname="${attrTableName}"
@@ -102,7 +102,7 @@ function renderOptionTablePanelHtml(table, state, config) {
                         data-col="${item.colIdx}"
                         title="${escapeAttr(item.header)}">
                     <span class="acu-option-table-index">#${displayIndex}</span>
-                    <span class="acu-option-table-text">${escapeHtmlWithLineBreaks(item.text)}</span>
+                    <span class="acu-option-table-text">${item.isChanged ? `<span class="acu-hl-inline">${optTextHtml}</span>` : optTextHtml}</span>
                 </button>
             `;
         }).join('')
@@ -249,10 +249,11 @@ export function renderTablePanelHtml(table, state, config) {
         return false;
     };
 
+    const isBookmarkedRow = createBookmarkLookup(table);
     let processedRows = table.rows.map(row => ({
         row,
         hasChange: checkRowChanged(row),
-        isBookmarked: isRowBookmarked(tableName, row.rowId),
+        isBookmarked: isBookmarkedRow(row),
     }));
 
     const searchTerm = (state.searchTerm || '').trim().toLowerCase();

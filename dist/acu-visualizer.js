@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V15.03 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V15.07 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '15.03';
+    const SCRIPT_VERSION = '15.07';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -1201,51 +1201,7 @@
         return wrapped;
     }
 
-    function isOptionTableName(name) {
-        return typeof name === 'string' && name.includes('选项');
-    }
-
-    function getOptionTableBinding(config) {
-        const raw = config?.optionTable;
-        if (typeof raw === 'string' && raw.trim()) return raw.trim();
-        return 'auto';
-    }
-
-    function autoMatchOptionTable(tablesByName, orderedNames = null) {
-        const tables = tablesByName || {};
-        const names = Array.isArray(orderedNames) ? orderedNames : Object.keys(tables);
-        for (const name of names) {
-            if (tables[name] && isOptionTableName(name)) return tables[name];
-        }
-        return null;
-    }
-
-    function isTableSpecializedAsOption(tableName, config = null) {
-        if (!tableName) return false;
-        const binding = getOptionTableBinding(config);
-        if (binding === 'none') return false;
-        if (binding !== 'auto') return tableName === binding;
-        return isOptionTableName(tableName);
-    }
-
-    function resolveOptionTables(tablesByName, orderedNames, config = null) {
-        const tables = tablesByName || {};
-        const names = Array.isArray(orderedNames) ? orderedNames : Object.keys(tables);
-        const binding = getOptionTableBinding(config);
-        if (binding === 'none') return [];
-        if (binding !== 'auto') {
-            return tables[binding] ? [tables[binding]] : [];
-        }
-        const matched = [];
-        for (const name of names) {
-            if (tables[name] && isOptionTableName(name)) {
-                matched.push(tables[name]);
-            }
-        }
-        return matched;
-    }
-
-    Object.assign(exports, { escapeHtml, escapeAttr, normalizeDisplayNewlines, escapeHtmlWithLineBreaks, normalizeCellValue, deepClone, clamp, resolveColor, resolveTitleColor, getIconForTableName, debounce, rafThrottle, isOptionTableName, getOptionTableBinding, autoMatchOptionTable, isTableSpecializedAsOption, resolveOptionTables });
+    Object.assign(exports, { escapeHtml, escapeAttr, normalizeDisplayNewlines, escapeHtmlWithLineBreaks, normalizeCellValue, deepClone, clamp, resolveColor, resolveTitleColor, getIconForTableName, debounce, rafThrottle });
   },
   './host.js': function (exports, __require) {
     /**
@@ -1454,6 +1410,25 @@
             }
         }
         return 'default';
+    }
+
+    /**
+     * 当前聊天的唯一标识（仅聊天本身，不含会随角色列表变动的角色序号），用于按聊天保存的本地数据
+     */
+    function getCurrentChatId() {
+        for (const w of collectAccessibleWindows()) {
+            try {
+                const st = w.SillyTavern;
+                if (!st) continue;
+                const id = typeof st.getCurrentChatId === 'function'
+                    ? st.getCurrentChatId()
+                    : (typeof st.getContext === 'function' ? st.getContext()?.chatId : null);
+                if (id) return String(id);
+            } catch {
+                // ignore
+            }
+        }
+        return getHistoryContextKey();
     }
 
     /**
@@ -1677,7 +1652,7 @@
         return true;
     }
 
-    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, getLatestHistoryFloorForBaseline, inspectDatabaseCapabilities, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
+    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, getCurrentChatId, getLatestHistoryFloorForBaseline, inspectDatabaseCapabilities, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
   },
   './kvStore.js': function (exports, __require) {
     /**
@@ -2158,7 +2133,7 @@
         batchDirtyHandle = null;
     }
 
-    Object.assign(exports, { EXTENSION_SETTINGS_NAMESPACE, SYNCED_STORAGE_KEY_SET, registerCacheInvalidator, registerKeyWriteListener, invalidateAllCaches, runKvBatch, getSillyTavernSettingsHandle, isServerSettingsAvailable, getStorageModeLabel, getSyncedNamespaceSignature, syncLegacyLocalStorageToServer, kvGetItem, kvSetItem, kvRemoveItem, getStorageTelemetry, kvClearAllFrontendKeys, resetKvStoreForTests });
+    Object.assign(exports, { EXTENSION_SETTINGS_NAMESPACE, MAX_SYNCED_VALUE_LENGTH, SYNCED_STORAGE_KEY_SET, registerCacheInvalidator, registerKeyWriteListener, invalidateAllCaches, runKvBatch, getSillyTavernSettingsHandle, isServerSettingsAvailable, getStorageModeLabel, getSyncedNamespaceSignature, syncLegacyLocalStorageToServer, kvGetItem, kvSetItem, kvRemoveItem, getStorageTelemetry, kvClearAllFrontendKeys, resetKvStoreForTests });
   },
   './customThemes.js': function (exports, __require) {
     /**
@@ -3036,7 +3011,6 @@
 
     const { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } = __require('./constants.js');
     const { isValidThemeId } = __require('./customThemes.js');
-    const { getHostWindow } = __require('./host.js');
     const { kvClearAllFrontendKeys, kvGetItem, kvRemoveItem, kvSetItem, registerCacheInvalidator, registerKeyWriteListener, resetKvStoreForTests, } = __require('./kvStore.js');
     const { deepClone } = __require('./utils.js');
 
@@ -3307,15 +3281,6 @@
         writeJson(STORAGE_KEYS.DASH_CONFIG, cfg || {});
     }
 
-    function getSettingsExpandedGroups() {
-        const val = readJson(STORAGE_KEYS.SETTINGS_GROUPS, ['appearance']);
-        return Array.isArray(val) ? val : ['appearance'];
-    }
-
-    function saveSettingsExpandedGroups(groups) {
-        writeJson(STORAGE_KEYS.SETTINGS_GROUPS, Array.isArray(groups) ? groups : ['appearance']);
-    }
-
     function getSettingsActiveTab() {
         const val = readRaw(STORAGE_KEYS.SETTINGS_TAB);
         const valid = ['appearance', 'layout', 'tables', 'specialize', 'compat', 'tools'];
@@ -3474,23 +3439,6 @@
         persistSnapshotEntry(contextKey, cloned);
     }
 
-    function clearContextSnapshot(contextKey) {
-        if (!contextKey) return;
-        if (snapshotByContext.delete(contextKey)) {
-            snapshotRevision++;
-        }
-        try {
-            const store = readPersistedSnapshotMap();
-            if (Object.prototype.hasOwnProperty.call(store, contextKey)) {
-                delete store[contextKey];
-                kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(store));
-                snapshotRevision++;
-            }
-        } catch {
-            // ignore
-        }
-    }
-
     /**
      * 清空本可视化前端的全部缓存（同步清理酒馆服务端配置与本机缓存，绝不触碰酒馆或数据库数据）
      */
@@ -3502,7 +3450,7 @@
         return res;
     }
 
-    Object.assign(exports, { getSnapshotRevision, getStorageCacheStats, clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getFloatingPos, saveFloatingPos, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsExpandedGroups, saveSettingsExpandedGroups, getSettingsActiveTab, saveSettingsActiveTab, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, getDbBubbleSynced, setDbBubbleSynced, loadContextSnapshot, saveContextSnapshot, clearContextSnapshot, clearLocalFrontendCache });
+    Object.assign(exports, { getSnapshotRevision, getStorageCacheStats, clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getFloatingPos, saveFloatingPos, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsActiveTab, saveSettingsActiveTab, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, getDbBubbleSynced, setDbBubbleSynced, loadContextSnapshot, saveContextSnapshot, clearLocalFrontendCache });
   },
   './data.js': function (exports, __require) {
     /**
@@ -3951,7 +3899,9 @@
      * 2.2+ 安全 CRUD 服务：
      * - 全量适配 AlbusKen/shujuku SQLite + V2 增量存储帧，绝不误退回破坏性的 importTableAsJson 全量覆盖
      * - 使用 awaitFrontendReadback: false 消除 800ms 人工卡顿
-     * - 批量写入（批量删除、表格正则、批量审核还原）统一使用 skipNotify + skipRefresh + skipChatSave，批末单次 refreshDataAndWorldbook
+     * - 批量写入（批量删除、表格正则、批量审核还原）统一使用 skipNotify + skipRefresh，批末单次 refreshDataAndWorldbook
+     * - 严禁传 skipChatSave：它只改内存运行时，而 refreshDataAndWorldbook 会以聊天记录回放覆盖运行时，
+     *   未落盘的删除/修改会被整批撤销（表现为「删掉的行又回来了」）
      */
     const crudService = {
         async refreshWorldbook(api) {
@@ -3989,7 +3939,6 @@
             if (silent) {
                 payload.skipNotify = true;
                 payload.skipRefresh = true;
-                payload.skipChatSave = true;
             }
             try {
                 const ok = await api.updateCell(payload);
@@ -4031,7 +3980,6 @@
             if (silent) {
                 payload.skipNotify = true;
                 payload.skipRefresh = true;
-                payload.skipChatSave = true;
             }
             try {
                 const ok = await api.updateRow(payload);
@@ -4043,6 +3991,37 @@
                 console.error('[ACU-FE] updateRow 异常:', err);
                 return { ok: false, reason: 'error', message: err?.message || '整行保存失败' };
             }
+        },
+
+        /**
+         * 批量修改单元格（静默写入，由调用方批末统一刷新）：每次写入都会保存聊天，因此同一行的多格合并为一次 updateRow；
+         * 整行被拒时（如其中一格违反约束）退回逐格写入，保证其余单元格照常生效
+         * @returns {Promise<Array<{ok: boolean, message?: string}>>} 与 edits 一一对应的结果
+         */
+        async updateCellsBatch(api, edits) {
+            const results = new Array(edits.length);
+            const byRow = new Map();
+            edits.forEach((edit, idx) => {
+                const rowKey = `${edit.tableName}::${edit.dataRowIdx}`;
+                if (!byRow.has(rowKey)) byRow.set(rowKey, []);
+                byRow.get(rowKey).push(idx);
+            });
+            for (const indices of byRow.values()) {
+                const { table, tableName, dataRowIdx } = edits[indices[0]];
+                const headerNames = new Set(indices.map(i => edits[i].headerName).filter(Boolean));
+                if (indices.length > 1 && headerNames.size === indices.length && typeof api?.updateRow === 'function') {
+                    const updateObj = Object.fromEntries(indices.map(i => [edits[i].headerName, edits[i].newValue]));
+                    const res = await crudService.updateRow(api, { table, tableName, dataRowIdx, updateObj, silent: true });
+                    if (res.ok) {
+                        for (const i of indices) results[i] = res;
+                        continue;
+                    }
+                }
+                for (const i of indices) {
+                    results[i] = await crudService.updateCell(api, { ...edits[i], silent: true });
+                }
+            }
+            return results;
         },
 
         async insertRow(api, { tableName, dataObj, silent = false }) {
@@ -4057,7 +4036,6 @@
             if (silent) {
                 payload.skipNotify = true;
                 payload.skipRefresh = true;
-                payload.skipChatSave = true;
             }
             try {
                 const newRowIndex = await api.insertRow(payload);
@@ -4117,7 +4095,6 @@
                             rowIndex: apiRowIndex,
                             skipNotify: true,
                             skipRefresh: true,
-                            skipChatSave: true,
                             awaitFrontendReadback: false,
                         });
                         if (ok !== false) deleted++;
@@ -4973,7 +4950,7 @@
     const { STORAGE_KEYS } = __require('./constants.js');
     const { getHostWindow } = __require('./host.js');
     const { kvGetItem, kvSetItem, registerCacheInvalidator } = __require('./kvStore.js');
-    const { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } = __require('./utils.js');
+    const { escapeAttr, getIconForTableName, normalizeCellValue } = __require('./utils.js');
 
     const ICON_PACK_SCHEMA_VERSION = 1;
     const MAX_LOCAL_ICON_BYTES = 1024 * 1024;
@@ -5486,10 +5463,6 @@
         });
     }
 
-    function formatIconSummaryCount() {
-        return getAllIconPresets().length;
-    }
-
     function safeFileReadAsDataUrl(file) {
         return new Promise((resolve, reject) => {
             if (typeof FileReader === 'undefined') {
@@ -5516,43 +5489,35 @@
         });
     }
 
-    function getCustomIconSlotPreviewHtml(assetUrl, tableName) {
-        if (assetUrl) {
-            return `<div class="acu-icon-preview-box has-image" style="background-image:url('${escapeAttr(assetUrl)}');"></div>`;
-        }
-        const iconCls = getIconForTableName(tableName);
-        return `<div class="acu-icon-preview-box"><i class="fa-solid ${escapeAttr(iconCls)}"></i></div>`;
-    }
-
-    function formatCandidateSubtitle(candidate) {
-        return escapeHtml(candidate?.contextLabel || candidate?.tableName || '');
-    }
-
-    Object.assign(exports, { ICON_PACK_SCHEMA_VERSION, MAX_LOCAL_ICON_BYTES, saveLocalIconAsset, loadLocalIconAsset, deleteLocalIconAsset, clearIconPresetCacheForTests, buildIconEntryKey, buildLocalIconStorageKey, validateIconUrl, validateLocalIconFile, inferIconModuleInfo, getAllIconPresets, getIconPresetEntry, saveUrlIconPreset, saveLocalIconPreset, deleteIconPreset, resolveIconAssetUrl, collectIconPresetCandidates, buildIconPackExportData, importIconPackData, renderCustomIconSlotHtml, hydrateCustomIconsIn, formatIconSummaryCount, safeFileReadAsDataUrl, safeFileReadAsText, getCustomIconSlotPreviewHtml, formatCandidateSubtitle });
+    Object.assign(exports, { ICON_PACK_SCHEMA_VERSION, MAX_LOCAL_ICON_BYTES, saveLocalIconAsset, loadLocalIconAsset, deleteLocalIconAsset, clearIconPresetCacheForTests, buildIconEntryKey, buildLocalIconStorageKey, validateIconUrl, validateLocalIconFile, inferIconModuleInfo, getAllIconPresets, getIconPresetEntry, saveUrlIconPreset, saveLocalIconPreset, deleteIconPreset, resolveIconAssetUrl, collectIconPresetCandidates, buildIconPackExportData, importIconPackData, renderCustomIconSlotHtml, hydrateCustomIconsIn, safeFileReadAsDataUrl, safeFileReadAsText });
   },
   './favorites.js': function (exports, __require) {
     /**
      * 书签置顶 + 收藏夹与自定义标签系统（通用、零模板写死）：
      * 1. 书签（fa-bookmark）：独立置顶系统，将选中条目置顶到所属表格最前面（跨端同步，不混入收藏夹）
-     * 2. 收藏夹（★ 收藏此行）：右键/点击单元格菜单收藏到独立收藏夹，支持实时数据同步与自定义标签筛选
+     * 2. 收藏夹（★ 收藏此行）：保存整行内容的副本，跨聊天可用，原行删除后仍保留；支持编辑、发送到表格与自定义标签
      * 3. 与 clearLocalFrontendCache() 联动清理，全量 XSS 转义
      */
 
     const { STORAGE_KEYS, TAB_FAVORITES } = __require('./constants.js');
-    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, formatDisplayHeader, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
+    const { getCurrentChatId } = __require('./host.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
-    const { kvGetItem, kvSetItem, registerCacheInvalidator } = __require('./kvStore.js');
+    const { kvGetItem, kvSetItem, MAX_SYNCED_VALUE_LENGTH, registerCacheInvalidator } = __require('./kvStore.js');
     const { escapeAttr, escapeHtml, getIconForTableName, normalizeCellValue } = __require('./utils.js');
 
     let favStoreCache = null;
-    let bookmarkSetCache = null;
+    let bookmarkStoreCache = null;
 
     function buildFavoriteKey(tableName, rowId) {
         return `${String(tableName || '').trim()}::${String(rowId ?? '').trim()}`;
     }
 
-    function readBookmarkSet() {
-        if (bookmarkSetCache) return bookmarkSetCache;
+    // 书签按聊天隔离：{ version: 2, chats: { [chatId]: { updatedAt, tables: { [表名]: { [行标识]: true } } } } }
+    const MAX_BOOKMARK_CHATS = 20;
+
+    function readBookmarkStore() {
+        if (bookmarkStoreCache) return bookmarkStoreCache;
         let parsed = null;
         try {
             const raw = kvGetItem(STORAGE_KEYS.BOOKMARKS);
@@ -5560,53 +5525,119 @@
         } catch {
             parsed = null;
         }
-        const list = Array.isArray(parsed)
-            ? parsed.map(k => String(k || '').trim()).filter(Boolean)
-            : [];
-        bookmarkSetCache = new Set(list);
-        return bookmarkSetCache;
+        bookmarkStoreCache = parsed && parsed.version === 2 && parsed.chats && typeof parsed.chats === 'object'
+            ? parsed
+            // 旧版是不分聊天的 ["表名::row_id"] 数组，留待 adoptLegacyBookmarks 归入首个打开的聊天
+            : { version: 2, chats: {}, legacy: Array.isArray(parsed) ? parsed.map(String) : [] };
+        return bookmarkStoreCache;
     }
 
-    function writeBookmarkSet(nextSet) {
-        bookmarkSetCache = nextSet;
+    function writeBookmarkStore(store) {
+        const ids = Object.keys(store.chats)
+            .sort((a, b) => (store.chats[b].updatedAt || 0) - (store.chats[a].updatedAt || 0));
+        for (const staleId of ids.slice(MAX_BOOKMARK_CHATS)) delete store.chats[staleId];
+        bookmarkStoreCache = store;
         try {
-            kvSetItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify([...nextSet]));
+            kvSetItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify({ version: 2, chats: store.chats }));
         } catch (err) {
             console.warn('[ACU-FE] 保存书签失败:', err);
         }
     }
 
     function clearBookmarksCacheForTests() {
-        bookmarkSetCache = null;
+        bookmarkStoreCache = null;
     }
 
     registerCacheInvalidator('bookmarks', () => {
-        bookmarkSetCache = null;
+        bookmarkStoreCache = null;
     });
 
-    function getBookmarkedKeys() {
-        return [...readBookmarkSet()];
+    /** 行标识为「名称列=名称」，重新填表或恢复删除导致 row_id 变化后书签仍然有效；名称为空时才退回 row_id */
+    function getRowNameKey(table, row) {
+        const nameCol = table.visibleColIndices?.[0] || 1;
+        const name = normalizeCellValue(row.cells?.[nameCol]).trim();
+        return name
+            ? `${normalizeCellValue(table.headers?.[nameCol]).trim()}=${name}`
+            : `row_id=${row.rowId}`;
     }
 
-    function isRowBookmarked(tableName, rowId) {
-        const key = buildFavoriteKey(tableName, rowId);
-        return readBookmarkSet().has(key);
+    /** 返回判断某行是否已加书签的函数；整表渲染时只需读取一次当前聊天的书签 */
+    function createBookmarkLookup(table) {
+        const marks = readBookmarkStore().chats[getCurrentChatId()]?.tables?.[table.name];
+        return row => Boolean(marks && marks[getRowNameKey(table, row)]);
     }
 
-    function toggleBookmarkRow(tableName, rowId) {
-        const tName = String(tableName || '').trim();
-        const rId = String(rowId ?? '').trim();
-        if (!tName || !rId) return { bookmarked: false };
-        const key = buildFavoriteKey(tName, rId);
-        const next = new Set(readBookmarkSet());
-        if (next.has(key)) {
-            next.delete(key);
-            writeBookmarkSet(next);
-            return { bookmarked: false, key };
+    function isRowBookmarked(table, row) {
+        return createBookmarkLookup(table)(row);
+    }
+
+    function setBookmarks(changes) {
+        const store = readBookmarkStore();
+        const chatId = getCurrentChatId();
+        const tables = { ...store.chats[chatId]?.tables };
+        for (const { table, row, marked } of changes) {
+            const marks = { ...tables[table.name] };
+            if (marked) marks[getRowNameKey(table, row)] = true;
+            else delete marks[getRowNameKey(table, row)];
+            if (Object.keys(marks).length > 0) tables[table.name] = marks;
+            else delete tables[table.name];
         }
-        next.add(key);
-        writeBookmarkSet(next);
-        return { bookmarked: true, key };
+        const chats = { ...store.chats };
+        if (Object.keys(tables).length > 0) chats[chatId] = { updatedAt: Date.now(), tables };
+        else delete chats[chatId];
+        writeBookmarkStore({ version: 2, chats });
+    }
+
+    function toggleBookmarkRow(table, row) {
+        if (!table || !row) return { bookmarked: false };
+        const bookmarked = !isRowBookmarked(table, row);
+        setBookmarks([{ table, row, marked: bookmarked }]);
+        return { bookmarked };
+    }
+
+    /** 旧版书签没有记录所属聊天：归入升级后首个打开的聊天，只执行一次，此后不再影响其他聊天 */
+    function adoptLegacyBookmarks(tablesByName) {
+        const legacy = readBookmarkStore().legacy;
+        if (!legacy || legacy.length === 0) return;
+        const wanted = new Set(legacy);
+        const changes = [];
+        for (const table of Object.values(tablesByName || {})) {
+            for (const row of table.rows) {
+                if (wanted.has(buildFavoriteKey(table.name, row.rowId))) changes.push({ table, row, marked: true });
+            }
+        }
+        setBookmarks(changes);
+    }
+
+    /**
+     * 收藏条目：{ id, chatId, tableName, rowKey, headers, cells, edited, tags, addedAt }
+     * headers / cells 为收藏时可见列的完整副本。旧版条目只有 { tableName, rowId, title }，
+     * 由 syncFavoritesWithTables 在所属聊天里补全内容
+     */
+    function sanitizeFavorite(raw) {
+        if (!raw || typeof raw !== 'object' || !raw.tableName) return null;
+        const base = {
+            id: String(raw.id || createFavoriteId()),
+            tableName: String(raw.tableName),
+            tags: Array.isArray(raw.tags) ? [...new Set(raw.tags.map(t => String(t).trim()).filter(Boolean))] : [],
+            addedAt: Number(raw.addedAt) || Date.now(),
+        };
+        if (Array.isArray(raw.headers) && Array.isArray(raw.cells)) {
+            return {
+                ...base,
+                chatId: String(raw.chatId || ''),
+                rowKey: String(raw.rowKey || ''),
+                headers: raw.headers.map(normalizeCellValue),
+                cells: raw.headers.map((_, i) => normalizeCellValue(raw.cells[i])),
+                edited: raw.edited === true,
+            };
+        }
+        if (raw.rowId === undefined) return null;
+        return { ...base, rowId: String(raw.rowId), title: String(raw.title || '未命名') };
+    }
+
+    function createFavoriteId() {
+        return `fav_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     }
 
     function readFavStore() {
@@ -5618,37 +5649,25 @@
         } catch {
             parsed = null;
         }
-        const items = Array.isArray(parsed?.items)
-            ? parsed.items
-                .filter(it => it && typeof it === 'object' && it.tableName && it.rowId !== undefined)
-                .map(it => ({
-                    id: String(it.id || buildFavoriteKey(it.tableName, it.rowId)),
-                    sheetKey: String(it.sheetKey || ''),
-                    tableName: String(it.tableName),
-                    rowId: String(it.rowId),
-                    title: String(it.title || '未命名'),
-                    tags: Array.isArray(it.tags) ? [...new Set(it.tags.map(t => String(t).trim()).filter(Boolean))] : [],
-                    addedAt: Number(it.addedAt) || Date.now(),
-                }))
-            : [];
+        const items = (Array.isArray(parsed?.items) ? parsed.items : []).map(sanitizeFavorite).filter(Boolean);
         const savedTags = Array.isArray(parsed?.allTags)
             ? parsed.allTags.map(t => String(t).trim()).filter(Boolean)
             : [];
-        const tagSet = new Set(savedTags);
-        for (const it of items) {
-            for (const t of it.tags) tagSet.add(t);
-        }
-        favStoreCache = { items, allTags: [...tagSet] };
+        favStoreCache = { items, allTags: [...new Set([...savedTags, ...items.flatMap(it => it.tags)])] };
         return favStoreCache;
     }
 
+    /** 超出酒馆同步上限时拒绝写入并返回 false：超限内容只会留在本机，下次加载会被服务端的旧数据覆盖 */
     function writeFavStore(next) {
+        const serialized = JSON.stringify(next);
+        if (serialized.length > MAX_SYNCED_VALUE_LENGTH) return false;
         favStoreCache = next;
         try {
-            kvSetItem(STORAGE_KEYS.FAVORITES, JSON.stringify(next));
+            kvSetItem(STORAGE_KEYS.FAVORITES, serialized);
         } catch (err) {
             console.warn('[ACU-FE] 保存收藏夹失败:', err);
         }
+        return true;
     }
 
     function clearFavoritesCacheForTests() {
@@ -5667,39 +5686,125 @@
         return readFavStore().allTags;
     }
 
-    function isRowFavorited(tableName, rowId) {
-        const id = buildFavoriteKey(tableName, rowId);
-        return readFavStore().items.some(it => it.id === id);
+    function getFavorite(favId) {
+        return readFavStore().items.find(it => it.id === favId) || null;
     }
 
-    function toggleFavoriteRow({ sheetKey = '', tableName, rowId, title = '' }) {
-        const tName = String(tableName || '').trim();
-        const rId = String(rowId ?? '').trim();
-        if (!tName || !rId) return { favorited: false };
-        const id = buildFavoriteKey(tName, rId);
-        const st = readFavStore();
-        const exists = st.items.some(it => it.id === id);
-        if (exists) {
-            writeFavStore({
-                ...st,
-                items: st.items.filter(it => it.id !== id),
-            });
-            return { favorited: false, id };
+    function captureRow(table, row) {
+        const cols = table.visibleColIndices || [];
+        return {
+            headers: cols.map(c => normalizeCellValue(table.headers[c]).trim() || `列${c}`),
+            cells: cols.map(c => normalizeCellValue(row.cells[c])),
+        };
+    }
+
+    function findFavoriteOfRow(table, row) {
+        const chatId = getCurrentChatId();
+        const rowKey = getRowNameKey(table, row);
+        return readFavStore().items.find(it => it.chatId === chatId && it.tableName === table.name && it.rowKey === rowKey) || null;
+    }
+
+    /** 收藏条目在当前聊天中对应的原行；来自其他聊天、原行已删除或改名时返回 null */
+    function findSourceRow(fav, tablesByName) {
+        const table = fav.chatId === getCurrentChatId() ? tablesByName?.[fav.tableName] : null;
+        const row = table?.rows.find(r => getRowNameKey(table, r) === fav.rowKey);
+        return row ? { table, row } : null;
+    }
+
+    function isRowFavorited(table, row) {
+        return Boolean(findFavoriteOfRow(table, row));
+    }
+
+    /** @returns {{ favorited: boolean, id?: string, full?: boolean }} full 表示收藏夹已达容量上限，未能加入 */
+    function toggleFavoriteRow(table, row) {
+        const existing = findFavoriteOfRow(table, row);
+        if (existing) {
+            removeFavorite(existing.id);
+            return { favorited: false, id: existing.id };
         }
-        const nextItem = {
-            id,
-            sheetKey: String(sheetKey || ''),
-            tableName: tName,
-            rowId: rId,
-            title: String(title || '未命名').trim() || '未命名',
+        const st = readFavStore();
+        const item = {
+            id: createFavoriteId(),
+            chatId: getCurrentChatId(),
+            tableName: table.name,
+            rowKey: getRowNameKey(table, row),
+            ...captureRow(table, row),
+            edited: false,
             tags: [],
             addedAt: Date.now(),
         };
-        writeFavStore({
+        return writeFavStore({ ...st, items: [item, ...st.items] })
+            ? { favorited: true, id: item.id }
+            : { favorited: false, full: true };
+    }
+
+    function removeFavorite(favId) {
+        const st = readFavStore();
+        writeFavStore({ ...st, items: st.items.filter(it => it.id !== favId) });
+    }
+
+    /** 手动编辑收藏内容；编辑过的条目不再跟随原行更新 */
+    function updateFavoriteCells(favId, valuesByHeader) {
+        const st = readFavStore();
+        return writeFavStore({
             ...st,
-            items: [nextItem, ...st.items],
+            items: st.items.map(it => (it.id !== favId ? it : {
+                ...it,
+                cells: it.cells.map((cell, i) => (Object.hasOwn(valuesByHeader, it.headers[i]) ? normalizeCellValue(valuesByHeader[it.headers[i]]) : cell)),
+                edited: true,
+            })),
         });
-        return { favorited: true, id, item: nextItem };
+    }
+
+    /** 旧版条目没有记录所属聊天，行号与标题都对得上才认定是同一行 */
+    function upgradeLegacyFavorite(fav, tablesByName) {
+        const table = tablesByName?.[fav.tableName];
+        const row = table?.rows.find(r => String(r.rowId) === fav.rowId);
+        if (!row || !table.visibleColIndices.some(c => normalizeCellValue(row.cells[c]).trim() === fav.title.trim())) return fav;
+        const { rowId, title, ...rest } = fav;
+        return { ...rest, chatId: getCurrentChatId(), rowKey: getRowNameKey(table, row), ...captureRow(table, row), edited: false };
+    }
+
+    /**
+     * 让收藏内容跟上表格：补全旧版条目；followSource 时同步当前聊天内未手动编辑过的条目。
+     * 切换聊天的瞬间数据库可能仍在返回上一个聊天的表格，因此 followSource 只应在数据库通知更新之后使用
+     */
+    function syncFavoritesWithTables(tablesByName, { followSource = false } = {}) {
+        const st = readFavStore();
+        let changed = false;
+        const items = st.items.map(fav => {
+            if (!fav.headers) {
+                const upgraded = upgradeLegacyFavorite(fav, tablesByName);
+                if (upgraded !== fav) changed = true;
+                return upgraded;
+            }
+            const source = followSource && !fav.edited ? findSourceRow(fav, tablesByName) : null;
+            if (!source) return fav;
+            const latest = captureRow(source.table, source.row);
+            if (JSON.stringify([latest.headers, latest.cells]) === JSON.stringify([fav.headers, fav.cells])) return fav;
+            changed = true;
+            return { ...fav, ...latest };
+        });
+        if (changed) writeFavStore({ ...st, items });
+    }
+
+    const normalizeHeaderForMatch = header => formatDisplayHeader(header).toLowerCase();
+
+    /** 当前聊天中能接收该收藏的表格，按相符列数从多到少排列；values 为目标表各列的预填内容 */
+    function findTablesForFavorite(fav, tablesByName) {
+        const byHeader = new Map((fav.headers || []).map((h, i) => [normalizeHeaderForMatch(h), fav.cells[i]]));
+        return Object.values(tablesByName || {})
+            .map(table => {
+                const { headers } = captureRow(table, { cells: [] });
+                const matched = headers.filter(h => byHeader.has(normalizeHeaderForMatch(h)));
+                return {
+                    table,
+                    matchCount: matched.length,
+                    values: Object.fromEntries(matched.map(h => [h, byHeader.get(normalizeHeaderForMatch(h))])),
+                };
+            })
+            .filter(c => c.matchCount > 0)
+            .sort((a, b) => Number(b.table.name === fav.tableName) - Number(a.table.name === fav.tableName) || b.matchCount - a.matchCount);
     }
 
     function addTagToFavorite(favId, rawTag) {
@@ -5796,26 +5901,15 @@
         }
 
         const resolvedItems = items.map(fav => {
-            const table = tables[fav.tableName] || null;
-            const row = table ? table.rows.find(r => String(r.rowId) === String(fav.rowId)) : null;
-            const titleCol = table?.visibleColIndices?.[0] || 1;
-            const rawTitle = row ? (normalizeCellValue(row.cells?.[titleCol]).trim() || fav.title) : fav.title;
-            const displayTitle = formatCardTitleDisplay(fav.tableName, rawTitle, config);
-            return { fav, table, row, titleCol, rawTitle, displayTitle };
+            const rawTitle = (fav.headers ? fav.cells[0]?.trim() : fav.title) || '未命名';
+            return { fav, rawTitle, displayTitle: formatCardTitleDisplay(fav.tableName, rawTitle, config) };
         });
 
-        const filtered = resolvedItems.filter(({ fav, table, row, displayTitle }) => {
+        const filtered = resolvedItems.filter(({ fav, displayTitle }) => {
             if (activeTag && !fav.tags.includes(activeTag)) return false;
             if (!normalizedSearch) return true;
-            if (displayTitle.toLowerCase().includes(normalizedSearch)) return true;
-            if (fav.tableName.toLowerCase().includes(normalizedSearch)) return true;
-            if (fav.tags.some(t => t.toLowerCase().includes(normalizedSearch))) return true;
-            if (table && row) {
-                return (table.visibleColIndices || []).some(cIdx =>
-                    normalizeCellValue(row.cells?.[cIdx]).toLowerCase().includes(normalizedSearch)
-                );
-            }
-            return false;
+            return [displayTitle, fav.tableName, ...fav.tags, ...(fav.cells || [])]
+                .some(text => text.toLowerCase().includes(normalizedSearch));
         });
 
         const tagBarHtml = `
@@ -5841,35 +5935,42 @@
 
         const charRefIndex = isDiceCharPreviewEnabled(config) ? buildCharacterRefIndex(tables) : null;
         const badgeEligibleCache = new Map();
-        const getTableBadgeCols = tbl => {
-            if (!tbl) return null;
-            if (!badgeEligibleCache.has(tbl.name)) {
-                badgeEligibleCache.set(tbl.name, computeTableBadgeEligibleCols(tbl, config));
+        // 同名表格仍在时按整列内容决定是否显示为气泡，与表格页保持一致；否则只看收藏自身的内容
+        const getBadgeEligibility = fav => {
+            const live = tables[fav.tableName];
+            if (!live) {
+                const cols = fav.headers.map((_, i) => i);
+                const own = computeTableBadgeEligibleCols({ headers: fav.headers, visibleColIndices: cols, rows: [{ cells: fav.cells }] }, config);
+                return i => (own.has(i) ? own.get(i) : null);
             }
-            return badgeEligibleCache.get(tbl.name);
+            if (!badgeEligibleCache.has(live.name)) {
+                const byCol = computeTableBadgeEligibleCols(live, config);
+                badgeEligibleCache.set(live.name, new Map([...byCol].map(([c, ok]) => [normalizeCellValue(live.headers[c]).trim(), ok])));
+            }
+            const byHeader = badgeEligibleCache.get(live.name);
+            return i => (byHeader.has(fav.headers[i]) ? byHeader.get(fav.headers[i]) : null);
         };
         const cardsHtml = filtered.length > 0
-            ? filtered.map(({ fav, table, row, titleCol, rawTitle, displayTitle }) => {
+            ? filtered.map(({ fav, rawTitle, displayTitle }) => {
                 const iconClass = getIconForTableName(fav.tableName);
                 const customIcon = renderCustomIconSlotHtml(fav.tableName, rawTitle, { sizeClass: 'sm' });
-                const selfContext = row ? { tableName: fav.tableName, dataRowIdx: row.dataRowIdx } : null;
-                let previewRowsHtml = '';
-                if (table && row) {
-                    const headers = table.headers || [];
-                    const bodyCols = (table.visibleColIndices || []).filter(c => c !== titleCol).slice(0, 5);
-                    const badgeEligibleCols = getTableBadgeCols(table);
-                    previewRowsHtml = bodyCols.map(cIdx => {
-                        const val = normalizeCellValue(row.cells?.[cIdx]).trim();
-                        if (!val || val === 'auto_merged') return '';
+                const hasContent = Boolean(fav.headers);
+                const source = hasContent && !fav.edited ? findSourceRow(fav, tables) : null;
+                const selfContext = source ? { tableName: fav.tableName, dataRowIdx: source.row.dataRowIdx } : null;
+                const isBadgeEligible = hasContent ? getBadgeEligibility(fav) : null;
+                const previewRowsHtml = hasContent
+                    ? fav.headers.map((header, i) => {
+                        const val = fav.cells[i].trim();
+                        if (i === 0 || !val || val === 'auto_merged') return '';
                         const rendered = renderDiceCellContent({
-                            rawHeaderName: normalizeCellValue(headers[cIdx]) || `列${cIdx}`,
+                            rawHeaderName: header,
                             cell: val,
                             config,
                             charRefIndex,
                             selfContext,
                             allowHideLabel: true,
                             hideInvalid: true,
-                            shortBadgeEligible: badgeEligibleCols && badgeEligibleCols.has(cIdx) ? badgeEligibleCols.get(cIdx) : null,
+                            shortBadgeEligible: isBadgeEligible(i),
                         });
                         if (!rendered.shouldRender) return '';
                         return `
@@ -5878,10 +5979,8 @@
                                 <div class="acu-card-value">${rendered.contentHtml}</div>
                             </div>
                         `;
-                    }).filter(Boolean).join('');
-                } else {
-                    previewRowsHtml = '<div class="acu-empty-hint">该条目当前聊天中不存在或已被删除</div>';
-                }
+                    }).join('')
+                    : '<div class="acu-empty-hint">旧版收藏未保存内容，打开所属聊天后会自动补全</div>';
 
                 const tagsHtml = fav.tags.map(tag => `
                     <span class="acu-fav-item-tag">
@@ -5895,20 +5994,28 @@
                         <div class="acu-card-header acu-fav-card-header">
                             ${customIcon || `<i class="fa-solid ${escapeAttr(iconClass)} acu-fav-table-icon"></i>`}
                             <span class="acu-editable-title acu-spec-title-left" title="${escapeAttr(displayTitle)}">${escapeHtml(displayTitle)}</span>
-                            <span class="acu-fav-source-pill">${escapeHtml(fav.tableName)}</span>
-                            ${table ? `
+                            ${hasContent ? `
+                                <button type="button" class="acu-fav-mini-btn acu-fav-edit-btn" data-fav-id="${escapeAttr(fav.id)}" title="编辑收藏内容">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <button type="button" class="acu-fav-mini-btn acu-fav-send-btn" data-fav-id="${escapeAttr(fav.id)}" title="发送到当前聊天的表格">
+                                    <i class="fa-solid fa-paper-plane"></i>
+                                </button>
+                            ` : ''}
+                            ${tables[fav.tableName] ? `
                                 <button type="button" class="acu-fav-mini-btn acu-dash-table-link" data-table="${escapeAttr(fav.tableName)}" title="跳转到「${escapeAttr(fav.tableName)}」">
                                     <i class="fa-solid fa-arrow-up-right-from-square"></i>
                                 </button>
                             ` : ''}
-                            <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-tname="${escapeAttr(fav.tableName)}" data-rowid="${escapeAttr(fav.rowId)}" title="取消收藏">
+                            <button type="button" class="acu-fav-mini-btn acu-fav-unstar-btn" data-fav-id="${escapeAttr(fav.id)}" title="取消收藏">
                                 <i class="fa-solid fa-star"></i>
                             </button>
                         </div>
-                        <div class="acu-card-body view-list ${table && row ? 'acu-dash-preview-trigger' : ''}" ${table && row ? `data-tname="${escapeAttr(fav.tableName)}" data-row="${row.dataRowIdx}"` : ''}>
+                        <div class="acu-card-body view-list ${source ? 'acu-dash-preview-trigger' : ''}" ${source ? `data-tname="${escapeAttr(fav.tableName)}" data-row="${source.row.dataRowIdx}"` : ''}>
                             ${previewRowsHtml || '<div class="acu-empty-hint">无其他字段</div>'}
                         </div>
                         <div class="acu-fav-card-tags">
+                            <span class="acu-fav-source-pill">${escapeHtml(fav.tableName)}</span>
                             ${tagsHtml}
                             <button type="button" class="acu-fav-add-tag-btn" data-fav-id="${escapeAttr(fav.id)}" title="为该收藏添加标签">
                                 <i class="fa-solid fa-plus"></i> 标签
@@ -5964,7 +6071,7 @@
         `;
     }
 
-    Object.assign(exports, { buildFavoriteKey, clearBookmarksCacheForTests, getBookmarkedKeys, isRowBookmarked, toggleBookmarkRow, clearFavoritesCacheForTests, getAllFavorites, getAllFavoriteTags, isRowFavorited, toggleFavoriteRow, addTagToFavorite, removeTagFromFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, renameGlobalFavoriteTag, renderFavoritesPanelHtml });
+    Object.assign(exports, { buildFavoriteKey, clearBookmarksCacheForTests, createBookmarkLookup, isRowBookmarked, toggleBookmarkRow, adoptLegacyBookmarks, clearFavoritesCacheForTests, getAllFavorites, getAllFavoriteTags, getFavorite, isRowFavorited, toggleFavoriteRow, removeFavorite, updateFavoriteCells, syncFavoritesWithTables, findTablesForFavorite, addTagToFavorite, removeTagFromFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, renameGlobalFavoriteTag, renderFavoritesPanelHtml });
   },
   './tableRegex.js': function (exports, __require) {
     /**
@@ -6176,10 +6283,6 @@
         } catch (err) {
             console.warn('[ACU-FE] 保存表格正则预设失败:', err);
         }
-    }
-
-    function getRegexStoreSnapshot() {
-        return deepClone(readRegexStore());
     }
 
     function getAllRegexPresets() {
@@ -6507,11 +6610,10 @@
         let updated = 0;
         let errors = 0;
 
-        for (const edit of pendingEdits) {
-            const res = await crudService.updateCell(api, {
-                ...edit,
-                silent: isBatch,
-            });
+        const results = isBatch
+            ? await crudService.updateCellsBatch(api, pendingEdits)
+            : [await crudService.updateCell(api, pendingEdits[0])];
+        for (const res of results) {
             if (res.ok) updated++;
             else errors++;
         }
@@ -6532,7 +6634,7 @@
         return `${tables}.${cols}`;
     }
 
-    Object.assign(exports, { REGEX_PRESET_VERSION, DEFAULT_REGEX_PRESET_ID, BUILTIN_REGEX_RULES, clearRegexPresetCacheForTests, parsePatternAndFlags, buildRegexFlagString, normalizeRegexRule, getRegexStoreSnapshot, getAllRegexPresets, getActiveRegexPreset, isRegexAutoApplyEnabled, setRegexAutoApplyEnabled, setActiveRegexPreset, createRegexPreset, deleteRegexPreset, resetDefaultRegexPreset, upsertRegexRule, toggleRegexRuleEnabled, deleteRegexRule, exportActiveRegexPresetData, importRegexPresetData, convertTavernRegexToRule, importTavernRegexPayload, applyRegexRulesToText, applyActiveRegexPresetToDatabase, formatRuleScopeSummary });
+    Object.assign(exports, { REGEX_PRESET_VERSION, DEFAULT_REGEX_PRESET_ID, BUILTIN_REGEX_RULES, clearRegexPresetCacheForTests, parsePatternAndFlags, buildRegexFlagString, normalizeRegexRule, getAllRegexPresets, getActiveRegexPreset, isRegexAutoApplyEnabled, setRegexAutoApplyEnabled, setActiveRegexPreset, createRegexPreset, deleteRegexPreset, resetDefaultRegexPreset, upsertRegexRule, toggleRegexRuleEnabled, deleteRegexRule, exportActiveRegexPresetData, importRegexPresetData, convertTavernRegexToRule, importTavernRegexPayload, applyRegexRulesToText, applyActiveRegexPresetToDatabase, formatRuleScopeSummary });
   },
   './specialize.js': function (exports, __require) {
     /**
@@ -7362,7 +7464,7 @@
     }
 
     function renderBookmarkButton(table, row, titleText) {
-        const isBookmarked = isRowBookmarked(table.name, row.rowId);
+        const isBookmarked = isRowBookmarked(table, row);
         return `
             <button type="button" class="acu-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}"
                     data-sheet-key="${escapeAttr(table.key)}"
@@ -8424,18 +8526,50 @@
         return roots;
     }
 
-    function collectHostStyleCssTexts(doc) {
-        const texts = [];
-        if (!doc) return texts;
+    // 样式节点 / 样式表 -> 已解析条目。序列化整份酒馆样式表开销很大，内容未变时直接复用上次的文本与选择器扫描结果
+    const styleNodeScanCache = new WeakMap();
+    const styleSheetScanCache = new WeakMap();
+
+    function readStyleNodeEntry(node) {
+        const text = String(node.textContent || '');
+        const hit = styleNodeScanCache.get(node);
+        if (hit && hit.text === text) return hit;
+        const entry = { text };
+        styleNodeScanCache.set(node, entry);
+        return entry;
+    }
+
+    function readStyleSheetEntry(sheet) {
+        // 跨域或尚未加载完成的样式表读取 cssRules 会抛错，由调用方跳过且不缓存
+        const rules = sheet.cssRules;
+        if (!rules) return null;
+        const first = rules[0];
+        const last = rules[rules.length - 1];
+        const hit = styleSheetScanCache.get(sheet);
+        if (hit && hit.ruleCount === rules.length && hit.first === first && hit.last === last) return hit;
+        let text = '';
+        for (const rule of rules) {
+            const ruleText = rule && rule.cssText;
+            if (ruleText && /bubble|notice|notify|pet|toast|speech|balloon|acu/i.test(ruleText)) {
+                text += `${ruleText}\n`;
+            }
+        }
+        const entry = { text, ruleCount: rules.length, first, last };
+        styleSheetScanCache.set(sheet, entry);
+        return entry;
+    }
+
+    function collectHostStyleEntries(doc) {
+        const entries = [];
+        if (!doc) return entries;
         const ownIds = new Set(Object.values(STYLE_IDS));
         const pushStyleNodes = root => {
             try {
                 if (root && typeof root.querySelectorAll === 'function') {
-                    const styleNodes = root.querySelectorAll('style');
-                    for (const node of styleNodes) {
+                    for (const node of root.querySelectorAll('style')) {
                         if (!node || (node.id && ownIds.has(node.id))) continue;
-                        const cssText = String(node.textContent || '');
-                        if (cssText) texts.push(cssText);
+                        const entry = readStyleNodeEntry(node);
+                        if (entry.text) entries.push(entry);
                     }
                 }
             } catch {
@@ -8447,28 +8581,29 @@
             pushStyleNodes(sr);
         }
         try {
-            if (doc.styleSheets && doc.styleSheets.length) {
-                for (const sheet of doc.styleSheets) {
-                    try {
-                        if (sheet.ownerNode?.id && ownIds.has(sheet.ownerNode.id)) continue;
-                        const rules = sheet.cssRules;
-                        if (!rules) continue;
-                        let chunk = '';
-                        for (const rule of rules) {
-                            if (rule && rule.cssText && /bubble|notice|notify|pet|toast|speech|balloon|acu/i.test(rule.cssText)) {
-                                chunk += `${rule.cssText}\n`;
-                            }
-                        }
-                        if (chunk) texts.push(chunk);
-                    } catch {
-                        // ignore cross-origin stylesheet
-                    }
+            for (const sheet of doc.styleSheets || []) {
+                try {
+                    if (sheet.ownerNode?.id && ownIds.has(sheet.ownerNode.id)) continue;
+                    const entry = readStyleSheetEntry(sheet);
+                    if (entry && entry.text) entries.push(entry);
+                } catch {
+                    // ignore cross-origin stylesheet
                 }
             }
         } catch {
             // ignore
         }
-        return texts;
+        return entries;
+    }
+
+    /** 汇总各样式条目命中的选择器（去重保序）；每个条目对同一扫描器只解析一次 */
+    function collectScannedSelectors(entries, cacheKey, scanCssText) {
+        const found = new Set();
+        for (const entry of entries) {
+            if (!entry[cacheKey]) entry[cacheKey] = scanCssText(entry.text);
+            for (const sel of entry[cacheKey]) found.add(sel);
+        }
+        return [...found];
     }
 
     function isValidCssSelector(sel, doc = null) {
@@ -8517,39 +8652,71 @@
         return `html body ${clean}`;
     }
 
+    function scanWhiteBevelSelectors(rawCssText) {
+        const found = [];
+        const seen = new Set();
+        const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
+        if (!/inset|linear-gradient|border-top/i.test(cssText)) return found;
+        if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu/i.test(cssText)) return found;
+
+        const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
+        let match;
+        while ((match = ruleRe.exec(cssText)) !== null) {
+            const rawSel = match[1].trim();
+            const decl = match[2];
+            if (!rawSel || !decl) continue;
+            const hasWhiteBevel = /box-shadow\s*:[^;]*\binset\b/i.test(decl);
+            const hasTopStroke = /border-top(?:-color)?\s*:[^;]*(?:rgba?\(\s*255|hsla?\(\s*0\s*,\s*0%\s*,\s*100%|#fff|white|var\(|[2-4]px)/i.test(decl);
+            const hasBubbleGradient = /background(?:-image)?\s*:[^;]*linear-gradient/i.test(decl);
+            if (!hasWhiteBevel && !hasTopStroke && !hasBubbleGradient) continue;
+            const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+            for (const sel of selectors) {
+                if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu-pop/i.test(sel)) continue;
+                if (/:hover|:active|:focus|::?before|::?after|button|input/i.test(sel)) continue;
+                if (BUBBLE_INNER_CHILD_RE.test(sel)) continue;
+                if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
+                if (!seen.has(sel)) {
+                    seen.add(sel);
+                    found.push(sel);
+                }
+            }
+        }
+        return found;
+    }
+
     /**
      * 扫描当前宿主文档与气泡 Shadow DOM 样式（只读，零侵入），定位数据库 2.2+ 浮动通知气泡外层容器中硬编码的
      * 顶边内阴影（box-shadow: ... inset ...）、顶部高亮描边与顶部渐变层，严格排除内层文本子容器、透明定位包裹层与伪元素
      */
-    function discoverNoticeBubbleWhiteBevelSelectors(doc) {
+    function discoverNoticeBubbleWhiteBevelSelectors(doc, entries = collectHostStyleEntries(doc)) {
+        return collectScannedSelectors(entries, 'bevel', scanWhiteBevelSelectors);
+    }
+
+    function scanTopHighlightPseudos(rawCssText) {
         const found = [];
         const seen = new Set();
+        const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
+        if (!/::?(?:before|after)/i.test(cssText)) return found;
+        if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu/i.test(cssText)) return found;
 
-        for (const rawCssText of collectHostStyleCssTexts(doc)) {
-            const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
-            if (!/inset|linear-gradient|border-top/i.test(cssText)) continue;
-            if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu/i.test(cssText)) continue;
-
-            const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
-            let match;
-            while ((match = ruleRe.exec(cssText)) !== null) {
-                const rawSel = match[1].trim();
-                const decl = match[2];
-                if (!rawSel || !decl) continue;
-                const hasWhiteBevel = /box-shadow\s*:[^;]*\binset\b/i.test(decl);
-                const hasTopStroke = /border-top(?:-color)?\s*:[^;]*(?:rgba?\(\s*255|hsla?\(\s*0\s*,\s*0%\s*,\s*100%|#fff|white|var\(|[2-4]px)/i.test(decl);
-                const hasBubbleGradient = /background(?:-image)?\s*:[^;]*linear-gradient/i.test(decl);
-                if (!hasWhiteBevel && !hasTopStroke && !hasBubbleGradient) continue;
-                const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
-                for (const sel of selectors) {
-                    if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu-pop/i.test(sel)) continue;
-                    if (/:hover|:active|:focus|::?before|::?after|button|input/i.test(sel)) continue;
-                    if (BUBBLE_INNER_CHILD_RE.test(sel)) continue;
-                    if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
-                    if (!seen.has(sel)) {
-                        seen.add(sel);
-                        found.push(sel);
-                    }
+        const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
+        let match;
+        while ((match = ruleRe.exec(cssText)) !== null) {
+            const rawSel = match[1].trim();
+            const decl = match[2];
+            if (!rawSel || !decl) continue;
+            if (/transform\s*:[^;]*rotate|clip-path\s*:|border-bottom-color\s*:/i.test(decl)) continue;
+            const isTopHighlight = /box-shadow\s*:[^;]*\binset\b|border-top\s*:|background(?:-image)?\s*:[^;]*linear-gradient|height\s*:\s*[12]px/i.test(decl);
+            if (!isTopHighlight) continue;
+            const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+            for (const sel of selectors) {
+                if (!/::?(?:before|after)\b/i.test(sel)) continue;
+                if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu-pop/i.test(sel)) continue;
+                if (BUBBLE_INNER_CHILD_RE.test(sel)) continue;
+                if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
+                if (!seen.has(sel)) {
+                    seen.add(sel);
+                    found.push(sel);
                 }
             }
         }
@@ -8559,34 +8726,30 @@
     /**
      * 扫描浮动气泡外层容器通过 ::before / ::after 绘制的顶部 1~2px 白光高光条（排除旋转三角箭头）
      */
-    function discoverNoticeBubbleTopHighlightPseudos(doc) {
+    function discoverNoticeBubbleTopHighlightPseudos(doc, entries = collectHostStyleEntries(doc)) {
+        return collectScannedSelectors(entries, 'pseudo', scanTopHighlightPseudos);
+    }
+
+    function scanDotSelectors(rawCssText) {
         const found = [];
         const seen = new Set();
-
-        for (const rawCssText of collectHostStyleCssTexts(doc)) {
-            const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
-            if (!/::?(?:before|after)/i.test(cssText)) continue;
-            if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu/i.test(cssText)) continue;
-
-            const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
-            let match;
-            while ((match = ruleRe.exec(cssText)) !== null) {
-                const rawSel = match[1].trim();
-                const decl = match[2];
-                if (!rawSel || !decl) continue;
-                if (/transform\s*:[^;]*rotate|clip-path\s*:|border-bottom-color\s*:/i.test(decl)) continue;
-                const isTopHighlight = /box-shadow\s*:[^;]*\binset\b|border-top\s*:|background(?:-image)?\s*:[^;]*linear-gradient|height\s*:\s*[12]px/i.test(decl);
-                if (!isTopHighlight) continue;
-                const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
-                for (const sel of selectors) {
-                    if (!/::?(?:before|after)\b/i.test(sel)) continue;
-                    if (!/bubble|notice|notify|notification|pet|toast|speech|balloon|acu-pop/i.test(sel)) continue;
-                    if (BUBBLE_INNER_CHILD_RE.test(sel)) continue;
-                    if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
-                    if (!seen.has(sel)) {
-                        seen.add(sel);
-                        found.push(sel);
-                    }
+        const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
+        if (!/bubble|notice|notify|pet|toast/i.test(cssText) || !/dot|indicator|pulse/i.test(cssText)) return found;
+        const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
+        let match;
+        while ((match = ruleRe.exec(cssText)) !== null) {
+            const rawSel = match[1].trim();
+            const decl = match[2];
+            if (!rawSel || !decl) continue;
+            if (!/box-shadow\s*:|filter\s*:|animation\s*:/i.test(decl)) continue;
+            const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
+            for (const sel of selectors) {
+                if (!/dot|indicator|pulse/i.test(sel)) continue;
+                if (!/bubble|notice|notify|pet|toast|acu/i.test(sel)) continue;
+                if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
+                if (!seen.has(sel)) {
+                    seen.add(sel);
+                    found.push(sel);
                 }
             }
         }
@@ -8596,32 +8759,8 @@
     /**
      * 扫描浮动气泡状态圆点的荧光光晕选择器，用于去除刺眼的外发光环
      */
-    function discoverNoticeBubbleDotSelectors(doc) {
-        const found = [];
-        const seen = new Set();
-        for (const rawCssText of collectHostStyleCssTexts(doc)) {
-            const cssText = rawCssText.replace(/\/\*[\s\S]*?\*\//g, '');
-            if (!/bubble|notice|notify|pet|toast/i.test(cssText) || !/dot|indicator|pulse/i.test(cssText)) continue;
-            const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
-            let match;
-            while ((match = ruleRe.exec(cssText)) !== null) {
-                const rawSel = match[1].trim();
-                const decl = match[2];
-                if (!rawSel || !decl) continue;
-                if (!/box-shadow\s*:|filter\s*:|animation\s*:/i.test(decl)) continue;
-                const selectors = rawSel.split(',').map(s => s.trim()).filter(Boolean);
-                for (const sel of selectors) {
-                    if (!/dot|indicator|pulse/i.test(sel)) continue;
-                    if (!/bubble|notice|notify|pet|toast|acu/i.test(sel)) continue;
-                    if (sel.length > 180 || /[{}<>]/.test(sel)) continue;
-                    if (!seen.has(sel)) {
-                        seen.add(sel);
-                        found.push(sel);
-                    }
-                }
-            }
-        }
-        return found;
+    function discoverNoticeBubbleDotSelectors(doc, entries = collectHostStyleEntries(doc)) {
+        return collectScannedSelectors(entries, 'dot', scanDotSelectors);
     }
 
     /**
@@ -9029,9 +9168,10 @@
         syncDatabaseNoticeBubble(config, { force: forceBubbleSync });
 
         const existing = doc.getElementById(STYLE_IDS.DB_BEAUTIFY);
-        const liveBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc);
-        const liveDotSelectors = discoverNoticeBubbleDotSelectors(doc);
-        const livePseudoSelectors = discoverNoticeBubbleTopHighlightPseudos(doc);
+        const styleEntries = collectHostStyleEntries(doc);
+        const liveBubbleSelectors = discoverNoticeBubbleWhiteBevelSelectors(doc, styleEntries);
+        const liveDotSelectors = discoverNoticeBubbleDotSelectors(doc, styleEntries);
+        const livePseudoSelectors = discoverNoticeBubbleTopHighlightPseudos(doc, styleEntries);
         // 合并历史缓存的数据库真实气泡选择器：刷新第 0 帧即可在数据库懒注入样式前提前精准命中，消除「先闪一下白边再消失」
         const cached = readCachedBubbleSelectors();
         const extraBubbleSelectors = mergeUniqueStrings(cached.outer, liveBubbleSelectors);
@@ -11632,186 +11772,6 @@
                 animation: acuDialogPop 160ms var(--acu-ease-standard);
             }
 
-            /* 极简一体式双栏设置页（桌面仅保留左栏+右标题栏，移动端切单顶栏+胶囊条，杜绝双头重叠） */
-            .acu-edit-overlay${R} .acu-settings-workspace {
-                flex: 1 1 0% !important;
-                min-height: 0 !important;
-                max-height: 100% !important;
-                display: flex !important;
-                flex-direction: row !important;
-                align-items: stretch !important;
-                overflow: hidden !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-sidebar {
-                flex: 0 0 182px !important;
-                width: 182px !important;
-                padding: 16px 10px 14px !important;
-                background: color-mix(in srgb, var(--acu-bg-panel) 84%, #000000 16%) !important;
-                border-right: 1px solid color-mix(in srgb, var(--acu-border) 45%, transparent) !important;
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 12px !important;
-                overflow-y: auto !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-brand {
-                display: flex !important;
-                align-items: baseline !important;
-                justify-content: space-between !important;
-                gap: 6px !important;
-                padding: 2px 10px 6px !important;
-                flex-shrink: 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-brand-text {
-                font-size: 14.5px !important;
-                font-weight: 700 !important;
-                color: var(--acu-text-main) !important;
-                letter-spacing: -0.01em;
-                white-space: nowrap !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-brand .acu-version-badge {
-                color: var(--acu-text-sub) !important;
-                font-size: 11px !important;
-                font-weight: 500 !important;
-                opacity: 0.65 !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-nav-list {
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 2px !important;
-            }
-            .acu-edit-overlay${R} button.acu-settings-nav-item {
-                width: 100% !important;
-                min-height: 36px !important;
-                margin: 0 !important;
-                padding: 0 11px !important;
-                border: 1px solid transparent !important;
-                border-radius: 8px !important;
-                background: transparent !important;
-                color: var(--acu-text-sub) !important;
-                font-size: 13px !important;
-                font-weight: 500 !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: flex-start !important;
-                gap: 9px !important;
-                cursor: pointer !important;
-                text-align: left !important;
-                box-shadow: none !important;
-                transition: background-color 140ms var(--acu-ease-standard), color 140ms var(--acu-ease-standard) !important;
-            }
-            .acu-edit-overlay${R} button.acu-settings-nav-item i {
-                width: 15px !important;
-                text-align: center !important;
-                font-size: 12.5px !important;
-                opacity: 0.72;
-                flex-shrink: 0 !important;
-            }
-            .acu-edit-overlay${R} button.acu-settings-nav-item:hover {
-                background: color-mix(in srgb, var(--acu-text-main) 6%, transparent) !important;
-                color: var(--acu-text-main) !important;
-            }
-            .acu-edit-overlay${R} button.acu-settings-nav-item:hover i {
-                opacity: 0.95;
-            }
-            .acu-edit-overlay${R} button.acu-settings-nav-item.active {
-                background: color-mix(in srgb, var(--acu-accent) 14%, transparent) !important;
-                border-color: transparent !important;
-                color: var(--acu-text-main) !important;
-                font-weight: 600 !important;
-            }
-            .acu-edit-overlay${R} button.acu-settings-nav-item.active i {
-                color: var(--acu-accent) !important;
-                opacity: 1;
-            }
-            .acu-edit-overlay${R} .acu-settings-main {
-                flex: 1 1 0% !important;
-                min-width: 0 !important;
-                min-height: 0 !important;
-                height: 100% !important;
-                display: flex !important;
-                flex-direction: column !important;
-                background: var(--acu-dialog-bg, var(--acu-bg-panel)) !important;
-                overflow: hidden !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-pane-header {
-                flex: 0 0 auto !important;
-                height: 50px !important;
-                padding: 0 18px 0 22px !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: space-between !important;
-                gap: 12px !important;
-                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 38%, transparent) !important;
-                background: transparent !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-pane-heading {
-                display: inline-flex !important;
-                align-items: center !important;
-                min-width: 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-pane-title {
-                font-size: 15px !important;
-                font-weight: 600 !important;
-                color: var(--acu-text-main) !important;
-                letter-spacing: -0.01em;
-            }
-            .acu-edit-overlay${R} .acu-settings-pane-header button.acu-close-btn {
-                width: 28px !important;
-                height: 28px !important;
-                min-width: 28px !important;
-                min-height: 28px !important;
-                border-radius: 7px !important;
-                border: 1px solid transparent !important;
-                background: transparent !important;
-                color: var(--acu-text-sub) !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                transition: background-color 140ms ease, color 140ms ease !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-pane-header button.acu-close-btn:hover {
-                background: color-mix(in srgb, var(--acu-text-main) 8%, transparent) !important;
-                color: var(--acu-text-main) !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-pane {
-                flex: 1 1 0% !important;
-                height: 100% !important;
-                max-height: 100% !important;
-                min-width: 0 !important;
-                min-height: 0 !important;
-                overflow-y: auto !important;
-                overflow-x: hidden !important;
-                padding: 16px 22px 24px !important;
-                overscroll-behavior: contain;
-                -webkit-overflow-scrolling: touch;
-                touch-action: pan-y;
-            }
-            .acu-edit-overlay${R} .acu-settings-panel[hidden] {
-                display: none !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-panel {
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 18px !important;
-            }
-            .acu-edit-overlay${R} .acu-set-section {
-                display: flex !important;
-                flex-direction: column !important;
-                gap: 7px !important;
-            }
-            .acu-edit-overlay${R} .acu-set-section-title {
-                display: flex !important;
-                align-items: center !important;
-                justify-content: space-between !important;
-                gap: 8px !important;
-                font-size: 11.5px !important;
-                font-weight: 600 !important;
-                color: var(--acu-text-sub) !important;
-                opacity: 0.72;
-                padding: 0 2px !important;
-                letter-spacing: 0.03em;
-                text-align: left !important;
-            }
             .acu-edit-overlay${R} .acu-set-card {
                 background: var(--acu-card-bg) !important;
                 border: 1px solid color-mix(in srgb, var(--acu-border) 50%, transparent) !important;
@@ -11824,57 +11784,6 @@
             .acu-edit-overlay${R} .acu-set-card-padded {
                 padding: 12px 14px !important;
                 gap: 10px !important;
-            }
-            .acu-edit-overlay${R} .acu-set-block {
-                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 34%, transparent) !important;
-            }
-            .acu-edit-overlay${R} .acu-set-block:last-child {
-                border-bottom: none !important;
-            }
-            .acu-edit-overlay${R} .acu-set-block > .acu-setting-row {
-                border-bottom: none !important;
-            }
-            /* 无套娃全宽柔色子面板：纯细实线分隔 + 轻沉降底色 + 淡雅 ↳ 缩进 */
-            .acu-edit-overlay${R} .acu-set-subpanel {
-                margin: 0 !important;
-                padding: 0 16px 0 28px !important;
-                border-radius: 0 !important;
-                border: none !important;
-                border-top: 1px solid color-mix(in srgb, var(--acu-border) 28%, transparent) !important;
-                background: color-mix(in srgb, var(--acu-bg-panel) 48%, var(--acu-card-bg) 52%) !important;
-                animation: acuSubRowReveal 150ms var(--acu-ease-standard);
-            }
-            .acu-edit-overlay${R} .acu-set-subpanel[hidden] {
-                display: none !important;
-            }
-            .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-row {
-                padding: 8px 0 !important;
-                min-height: 38px !important;
-                margin: 0 !important;
-                background: transparent !important;
-                border-left: none !important;
-                border-radius: 0 !important;
-                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 22%, transparent) !important;
-            }
-            .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-row:hover {
-                background: transparent !important;
-            }
-            .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-row:last-child {
-                border-bottom: none !important;
-            }
-            .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-label {
-                display: inline-flex !important;
-                align-items: center !important;
-                font-size: 12.5px !important;
-                color: var(--acu-text-sub) !important;
-            }
-            .acu-edit-overlay${R} .acu-set-subpanel .acu-setting-label::before {
-                content: '↳' !important;
-                display: inline-block !important;
-                margin-right: 7px !important;
-                font-size: 11px !important;
-                opacity: 0.45 !important;
-                flex-shrink: 0 !important;
             }
             /* 背景主题行内双色预览小圆点（零冗余占用，实时反馈主题配色） */
             .acu-edit-overlay${R} .acu-theme-live-orb {
@@ -11957,69 +11866,6 @@
                 background: color-mix(in srgb, var(--acu-error-text) 18%, transparent) !important;
                 border-color: var(--acu-error-text) !important;
             }
-            .acu-edit-overlay${R} .acu-set-tools-grid {
-                display: grid !important;
-                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-                gap: 9px !important;
-            }
-            .acu-edit-overlay${R} button.acu-set-tool-card {
-                width: 100% !important;
-                min-height: 58px !important;
-                margin: 0 !important;
-                padding: 11px 14px !important;
-                background: var(--acu-card-bg) !important;
-                border: 1px solid color-mix(in srgb, var(--acu-border) 50%, transparent) !important;
-                border-radius: 11px !important;
-                color: var(--acu-text-main) !important;
-                display: flex !important;
-                align-items: center !important;
-                justify-content: space-between !important;
-                gap: 10px !important;
-                cursor: pointer !important;
-                text-align: left !important;
-                box-shadow: none !important;
-                transition: background-color 140ms var(--acu-ease-standard), border-color 140ms var(--acu-ease-standard) !important;
-            }
-            .acu-edit-overlay${R} button.acu-set-tool-card:hover {
-                background: color-mix(in srgb, var(--acu-accent) 7%, var(--acu-card-bg)) !important;
-                border-color: color-mix(in srgb, var(--acu-accent) 45%, transparent) !important;
-            }
-            .acu-edit-overlay${R} .acu-set-tool-main {
-                display: flex !important;
-                align-items: center !important;
-                gap: 10px !important;
-                min-width: 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-set-tool-icon {
-                width: 32px !important;
-                height: 32px !important;
-                border-radius: 8px !important;
-                background: color-mix(in srgb, var(--acu-accent) 14%, transparent) !important;
-                color: var(--acu-accent) !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                font-size: 13.5px !important;
-                flex-shrink: 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-set-tool-name {
-                font-size: 13px !important;
-                font-weight: 500 !important;
-                color: var(--acu-text-main) !important;
-                text-align: left !important;
-            }
-            .acu-edit-overlay${R} .acu-set-tool-arrow {
-                color: var(--acu-text-sub) !important;
-                font-size: 11px !important;
-                opacity: 0.5;
-                flex-shrink: 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-set-danger-card {
-                border-color: color-mix(in srgb, var(--acu-error-text) 28%, transparent) !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-inline-list {
-                max-height: none !important;
-            }
 
             .acu-edit-overlay${R} .acu-edit-header,
             .acu-edit-overlay${R} .acu-settings-header {
@@ -12034,10 +11880,6 @@
                 color: var(--acu-text-main) !important;
                 font-weight: 700 !important;
                 font-size: 14px !important;
-            }
-            /* 桌面端彻底隐藏移动端顶栏（放在 .acu-settings-header 之后且双类名更高优先级，根绝双标题与双×按钮重叠） */
-            .acu-edit-overlay${R} .acu-settings-header.acu-settings-mobile-header {
-                display: none !important;
             }
             .acu-edit-overlay${R} .acu-settings-title {
                 display: inline-flex !important;
@@ -12066,60 +11908,6 @@
                 flex-shrink: 0;
             }
 
-            .acu-edit-overlay${R} .acu-settings-body {
-                flex: 1 1 auto !important;
-                min-height: 0 !important;
-                overflow-y: auto !important;
-                overflow-x: hidden !important;
-                padding: 10px !important;
-                overscroll-behavior: contain;
-            }
-            .acu-edit-overlay${R} .acu-settings-group {
-                background: var(--acu-card-bg) !important;
-                border: 1px solid var(--acu-border) !important;
-                border-radius: 8px !important;
-                margin-bottom: 8px !important;
-                overflow: hidden !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-group:last-child { margin-bottom: 0 !important; }
-            .acu-edit-overlay${R} .acu-settings-group-title {
-                display: flex !important;
-                align-items: center !important;
-                justify-content: flex-start !important;
-                gap: 8px !important;
-                padding: 11px 13px !important;
-                font-size: 13px !important;
-                font-weight: 600 !important;
-                color: var(--acu-text-main) !important;
-                background: var(--acu-table-head) !important;
-                cursor: pointer !important;
-                user-select: none;
-                text-align: left !important;
-                transition: background-color var(--acu-motion-fast) var(--acu-ease-standard);
-            }
-            .acu-edit-overlay${R} .acu-settings-group-title:hover {
-                background: var(--acu-table-hover) !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-group-title-main {
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: flex-start !important;
-                gap: 8px !important;
-                min-width: 0;
-                text-align: left !important;
-            }
-            .acu-edit-overlay${R} .acu-group-chevron {
-                font-size: 10px;
-                color: var(--acu-text-sub);
-                width: 12px;
-                text-align: center;
-            }
-            .acu-edit-overlay${R} .acu-settings-group-body {
-                padding: 4px 12px 8px !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-group.collapsed .acu-settings-group-body {
-                display: none !important;
-            }
 
             .acu-edit-overlay${R} .acu-setting-row {
                 display: flex !important;
@@ -12133,53 +11921,11 @@
                 text-align: left !important;
                 transition: background-color 120ms ease;
             }
-            .acu-edit-overlay${R} .acu-set-card > .acu-setting-row:hover,
-            .acu-edit-overlay${R} .acu-set-block > .acu-setting-row:hover {
+            .acu-edit-overlay${R} .acu-set-card > .acu-setting-row:hover {
                 background: color-mix(in srgb, var(--acu-text-main) 2.5%, transparent) !important;
             }
             .acu-edit-overlay${R} .acu-setting-row:last-child { border-bottom: none !important; }
             .acu-edit-overlay${R} .acu-setting-row[hidden] { display: none !important; }
-            .acu-edit-overlay${R} .acu-setting-row:not(.acu-setting-dependent-row):has(+ .acu-setting-dependent-row:not([hidden])) {
-                border-bottom-color: transparent !important;
-                padding-bottom: 5px !important;
-            }
-            @keyframes acuSubRowReveal {
-                from { opacity: 0; transform: translateY(-4px); }
-                to { opacity: 1; transform: translateY(0); }
-            }
-            .acu-edit-overlay${R} .acu-setting-dependent-row {
-                margin: 0 0 4px 10px !important;
-                padding: 6px 10px 6px 12px !important;
-                min-height: 36px !important;
-                border: 1px solid var(--acu-border) !important;
-                border-radius: 7px !important;
-                background: color-mix(in srgb, var(--acu-table-head) 68%, transparent) !important;
-            }
-            .acu-edit-overlay${R} .acu-setting-dependent-row:not([hidden]) {
-                animation: acuSubRowReveal 160ms var(--acu-ease-standard);
-            }
-            .acu-edit-overlay${R} .acu-setting-dependent-row:has(+ .acu-setting-row:not(.acu-setting-dependent-row)) {
-                margin-bottom: 7px !important;
-            }
-            .acu-edit-overlay${R} .acu-setting-dependent-row .acu-setting-label {
-                display: inline-flex !important;
-                align-items: center !important;
-                font-size: 12px !important;
-                color: var(--acu-text-sub) !important;
-                font-weight: 500 !important;
-            }
-            .acu-edit-overlay${R} .acu-setting-dependent-row .acu-setting-label::before {
-                content: '';
-                display: inline-block;
-                width: 6px;
-                height: 6px;
-                border-left: 1.5px solid color-mix(in srgb, var(--acu-accent) 68%, var(--acu-text-sub));
-                border-bottom: 1.5px solid color-mix(in srgb, var(--acu-accent) 68%, var(--acu-text-sub));
-                border-bottom-left-radius: 2px;
-                margin-right: 7px;
-                transform: translateY(-2px);
-                flex-shrink: 0;
-            }
             .acu-edit-overlay${R} .acu-setting-info {
                 display: flex !important;
                 flex-direction: row !important;
@@ -12406,12 +12152,6 @@
                 background: var(--acu-btn-hover) !important;
                 border-color: var(--acu-accent) !important;
                 transform: translateY(-1px);
-            }
-            .acu-wrapper${R} button.acu-opt-btn.acu-option-table-row.acu-highlight-changed {
-                border-color: var(--acu-highlight) !important;
-                background: var(--acu-highlight-bg) !important;
-                color: var(--acu-text-main) !important;
-                font-weight: 500 !important;
             }
             .acu-wrapper${R} .acu-option-table-index {
                 flex: 0 0 auto !important;
@@ -13318,17 +13058,6 @@
                 overflow-y: auto;
                 padding: 4px 0;
             }
-            /* 设置右侧面板内的列表不再单独形成嵌套滚动容器，确保鼠标悬停任意行时滚轮均直达 .acu-settings-pane */
-            .acu-edit-overlay${R} .acu-settings-pane .acu-table-manager-list,
-            .acu-edit-overlay${R} .acu-settings-pane .acu-settings-inline-list,
-            .acu-edit-overlay${R} .acu-settings-pane .acu-spec-override-list {
-                max-height: none !important;
-                height: auto !important;
-                overflow: visible !important;
-                overflow-x: visible !important;
-                overflow-y: visible !important;
-                overscroll-behavior: auto !important;
-            }
             .acu-edit-overlay${R} .acu-table-manager-item {
                 display: flex;
                 align-items: center;
@@ -13425,33 +13154,6 @@
                 color: var(--acu-accent) !important;
                 background: var(--acu-badge-bg) !important;
                 border-color: var(--acu-border) !important;
-            }
-            .acu-edit-overlay${R} .acu-settings-actions-row {
-                display: flex;
-                gap: 8px;
-                margin-top: 8px;
-            }
-            .acu-edit-overlay${R} button.acu-btn-block {
-                flex: 1 1 0%;
-                width: auto !important;
-                margin: 0 !important;
-                padding: 8px 10px !important;
-                background: var(--acu-btn-bg) !important;
-                color: var(--acu-text-main) !important;
-                border: 1px solid var(--acu-border) !important;
-                border-radius: 6px !important;
-                cursor: pointer !important;
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                gap: 6px !important;
-                font-weight: 600 !important;
-                font-size: 12px !important;
-                box-shadow: none !important;
-            }
-            .acu-edit-overlay${R} button.acu-btn-block:hover {
-                background: var(--acu-btn-hover) !important;
-                border-color: var(--acu-accent) !important;
             }
 
             /* 骰子风格紧凑管理按钮与二级管理弹窗 */
@@ -14632,21 +14334,6 @@
                 gap: 6px !important;
                 flex-shrink: 0 !important;
             }
-            .acu-edit-overlay${R} .acu-spec-section-header {
-                flex-wrap: wrap !important;
-                row-gap: 8px !important;
-                column-gap: 10px !important;
-            }
-            .acu-edit-overlay${R} .acu-spec-section-heading {
-                white-space: nowrap !important;
-                flex-shrink: 0 !important;
-            }
-            .acu-edit-overlay${R} .acu-spec-section-actions {
-                display: inline-flex !important;
-                align-items: center !important;
-                flex-wrap: wrap !important;
-                gap: 6px !important;
-            }
             .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn {
                 min-width: 0 !important;
                 height: 28px !important;
@@ -14687,6 +14374,381 @@
                 font-weight: 600;
                 flex-shrink: 0;
             }
+            /* ========== 前端设置页：单顶栏（标题 / 搜索 / 关闭）+ 横向分类 + 平铺表单，桌面与手机同一套结构 ========== */
+            .acu-edit-overlay${R} .acu-edit-dialog.acu-prefs-dialog {
+                width: min(94vw, 860px) !important;
+                max-width: min(94vw, 860px) !important;
+                height: min(88dvh, 760px) !important;
+                max-height: min(88dvh, 760px) !important;
+                border-radius: 12px !important;
+                border-color: color-mix(in srgb, var(--acu-border) 72%, transparent) !important;
+                text-align: left !important;
+                animation: acuDialogPop 160ms var(--acu-ease-standard);
+            }
+            .acu-edit-overlay${R} .acu-prefs-header {
+                flex: 0 0 auto !important;
+                display: flex !important;
+                align-items: center !important;
+                gap: 12px !important;
+                padding: 16px 18px 10px 24px !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-title {
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                display: flex !important;
+                align-items: baseline !important;
+                gap: 8px !important;
+                font-size: 17px !important;
+                font-weight: 700 !important;
+                color: var(--acu-text-main) !important;
+                white-space: nowrap !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-search {
+                position: relative !important;
+                flex: 0 1 220px !important;
+                min-width: 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-search i {
+                position: absolute !important;
+                left: 11px !important;
+                top: 50% !important;
+                transform: translateY(-50%) !important;
+                font-size: 11.5px !important;
+                color: var(--acu-text-sub) !important;
+                pointer-events: none !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-search input {
+                width: 100% !important;
+                height: 32px !important;
+                margin: 0 !important;
+                padding: 0 10px 0 30px !important;
+                box-sizing: border-box !important;
+                border: 1px solid transparent !important;
+                border-radius: 8px !important;
+                background: color-mix(in srgb, var(--acu-text-main) 7%, transparent) !important;
+                color: var(--acu-text-main) !important;
+                font-size: 13px !important;
+                box-shadow: none !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-search input::placeholder {
+                color: var(--acu-text-sub) !important;
+                opacity: 0.8;
+            }
+            .acu-edit-overlay${R} .acu-prefs-search input:focus {
+                outline: none !important;
+                border-color: var(--acu-accent) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-header button.acu-close-btn {
+                width: 32px !important;
+                height: 32px !important;
+                min-width: 32px !important;
+                border: none !important;
+                border-radius: 8px !important;
+                background: transparent !important;
+                color: var(--acu-text-sub) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-header button.acu-close-btn:hover {
+                background: color-mix(in srgb, var(--acu-text-main) 8%, transparent) !important;
+                color: var(--acu-text-main) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-tabs {
+                flex: 0 0 auto !important;
+                display: flex !important;
+                gap: 22px !important;
+                padding: 0 24px !important;
+                overflow-x: auto !important;
+                overflow-y: hidden !important;
+                scrollbar-width: none !important;
+                border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-tabs::-webkit-scrollbar { display: none !important; }
+            .acu-edit-overlay${R} button.acu-prefs-tab {
+                position: relative !important;
+                flex: 0 0 auto !important;
+                width: auto !important;
+                min-height: 40px !important;
+                margin: 0 !important;
+                padding: 0 1px !important;
+                border: none !important;
+                border-radius: 0 !important;
+                background: transparent !important;
+                box-shadow: none !important;
+                color: var(--acu-text-sub) !important;
+                font-size: 13.5px !important;
+                font-weight: 500 !important;
+                white-space: nowrap !important;
+                cursor: pointer !important;
+                transition: color 120ms ease !important;
+            }
+            .acu-edit-overlay${R} button.acu-prefs-tab:hover { color: var(--acu-text-main) !important; }
+            .acu-edit-overlay${R} button.acu-prefs-tab.active {
+                color: var(--acu-text-main) !important;
+                font-weight: 700 !important;
+            }
+            .acu-edit-overlay${R} button.acu-prefs-tab.active::after {
+                content: '';
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                height: 2px;
+                border-radius: 2px 2px 0 0;
+                background: var(--acu-accent);
+            }
+            .acu-edit-overlay${R} button.acu-prefs-tab:focus-visible {
+                outline: 2px solid color-mix(in srgb, var(--acu-accent) 60%, transparent) !important;
+                outline-offset: -4px !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog.is-searching button.acu-prefs-tab.active { color: var(--acu-text-sub) !important; font-weight: 500 !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog.is-searching button.acu-prefs-tab.active::after { display: none; }
+            .acu-edit-overlay${R} .acu-settings-pane {
+                flex: 1 1 0% !important;
+                min-height: 0 !important;
+                overflow-y: auto !important;
+                overflow-x: hidden !important;
+                padding: 0 24px 28px !important;
+                overscroll-behavior: contain;
+                -webkit-overflow-scrolling: touch;
+                touch-action: pan-y;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog [hidden],
+            .acu-edit-overlay${R} .acu-prefs-dialog .is-filtered-out {
+                display: none !important;
+            }
+
+            /* 分组：左列组名，右列设置行；组与组之间只用一条细线分隔，不再套卡片 */
+            .acu-edit-overlay${R} .acu-set-section {
+                display: grid !important;
+                grid-template-columns: 124px minmax(0, 1fr) !important;
+                column-gap: 28px !important;
+                padding: 16px 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-set-section + .acu-set-section {
+                border-top: 1px solid color-mix(in srgb, var(--acu-border) 60%, transparent) !important;
+            }
+            .acu-edit-overlay${R} .acu-set-section-title {
+                padding-top: 11px !important;
+                font-size: 13px !important;
+                font-weight: 700 !important;
+                line-height: 1.5 !important;
+                color: var(--acu-text-main) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-set-rows { min-width: 0 !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row {
+                flex-wrap: nowrap !important;
+                min-height: 44px !important;
+                padding: 6px 0 !important;
+                gap: 16px !important;
+                border-bottom: none !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-info {
+                flex-direction: column !important;
+                align-items: flex-start !important;
+                gap: 1px !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-label { font-size: 13.5px !important; line-height: 1.45 !important; }
+            /* 从属设置：缩进并降低一级，紧跟在上级开关后面 */
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row.is-sub { padding-left: 18px !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row.is-sub .acu-setting-label { color: var(--acu-text-sub) !important; }
+
+            /* 控件：平时用中性色，高亮色只留给「已开启」的开关 */
+            .acu-edit-overlay${R} .acu-prefs-dialog select.acu-setting-select,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-segmented,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-stepper {
+                border-color: transparent !important;
+                background-color: color-mix(in srgb, var(--acu-text-main) 7%, transparent) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog select.acu-setting-select:hover { background-color: color-mix(in srgb, var(--acu-text-main) 11%, transparent) !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog select.acu-setting-select:focus-visible { border-color: var(--acu-accent) !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-setting-segmented-option { font-size: 12.5px !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-setting-segmented-option.active,
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-setting-segmented-option.active:hover {
+                background: color-mix(in srgb, var(--acu-text-main) 16%, transparent) !important;
+                color: var(--acu-text-main) !important;
+                box-shadow: none !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-setting-action-btn {
+                min-width: 0 !important;
+                height: 32px !important;
+                border-color: transparent !important;
+                background: color-mix(in srgb, var(--acu-text-main) 7%, transparent) !important;
+                font-weight: 500 !important;
+                font-size: 12.5px !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-setting-action-btn:hover {
+                background: color-mix(in srgb, var(--acu-text-main) 13%, transparent) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-setting-action-btn.is-primary {
+                background: var(--acu-btn-active-bg) !important;
+                color: var(--acu-btn-active-text) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-setting-action-btn.acu-btn-danger-ghost {
+                background: color-mix(in srgb, var(--acu-error-text) 12%, transparent) !important;
+                color: var(--acu-error-text) !important;
+            }
+            .acu-edit-overlay${R} .acu-set-actions {
+                display: flex !important;
+                flex-wrap: wrap !important;
+                gap: 8px !important;
+                padding: 8px 0 !important;
+            }
+
+            /* 列表：一行一项，只靠悬停底色区分 */
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-manager-list,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-list,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-list {
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 0 !important;
+                padding: 4px 0 !important;
+            }
+            .acu-edit-overlay${R} .acu-settings-pane .acu-table-manager-list,
+            .acu-edit-overlay${R} .acu-settings-pane .acu-spec-override-list {
+                max-height: none !important;
+                overflow-x: visible !important;
+                overflow-y: visible !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-manager-item,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-row,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-card {
+                min-height: 38px !important;
+                margin: 0 -8px !important;
+                padding: 3px 8px !important;
+                border: none !important;
+                border-radius: 7px !important;
+                background: transparent !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-manager-item:hover,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-row:hover {
+                background: color-mix(in srgb, var(--acu-text-main) 5%, transparent) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-manager-item.is-dragging {
+                background: color-mix(in srgb, var(--acu-accent) 16%, var(--acu-bg-panel)) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-item-name,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-name,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title { font-size: 13.5px !important; font-weight: 500 !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-item-icon,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-name i,
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-title i { width: 18px !important; text-align: center !important; color: var(--acu-text-sub) !important; background: transparent !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-table-mini-btn {
+                width: 28px !important;
+                height: 28px !important;
+                font-size: 12px !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog button.acu-table-mini-btn.active {
+                border-color: transparent !important;
+                background: transparent !important;
+                color: var(--acu-text-main) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-rule-card { padding: 7px 8px !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog input.acu-spec-kw-input {
+                border-color: transparent !important;
+                background: color-mix(in srgb, var(--acu-text-main) 5%, transparent) !important;
+            }
+            .acu-edit-overlay${R} .acu-prefs-dialog input.acu-spec-kw-input:focus { border-color: var(--acu-accent) !important; }
+            /* 上下箭头排在正倒序、视图按钮之前，隐藏时右侧不留空档 */
+            .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-manager-item :is(.acu-table-toggle-rev, .acu-table-toggle-style) { order: 1 !important; }
+            @media (hover: hover) {
+                /* 有鼠标时上下箭头只在悬停或键盘聚焦该行时出现，平时用拖动即可 */
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-table-manager-item:not(:hover):not(:focus-within) :is(.acu-table-move-up, .acu-table-move-down, .acu-action-move-up, .acu-action-move-down) {
+                    visibility: hidden !important;
+                }
+            }
+            .acu-edit-overlay${R} button.acu-set-link {
+                width: calc(100% + 16px) !important;
+                min-height: 44px !important;
+                margin: 0 -8px !important;
+                padding: 6px 8px !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: flex-start !important;
+                gap: 10px !important;
+                border: none !important;
+                border-radius: 7px !important;
+                background: transparent !important;
+                box-shadow: none !important;
+                color: var(--acu-text-main) !important;
+                font-size: 13.5px !important;
+                font-weight: 500 !important;
+                text-align: left !important;
+                cursor: pointer !important;
+            }
+            .acu-edit-overlay${R} button.acu-set-link:hover { background: color-mix(in srgb, var(--acu-text-main) 5%, transparent) !important; }
+            .acu-edit-overlay${R} button.acu-set-link i {
+                width: 18px !important;
+                flex-shrink: 0 !important;
+                text-align: center !important;
+                font-size: 12.5px !important;
+                color: var(--acu-text-sub) !important;
+            }
+            .acu-edit-overlay${R} button.acu-set-link .acu-set-link-name { flex: 1 1 auto !important; }
+            .acu-edit-overlay${R} .acu-prefs-empty {
+                padding: 56px 0 !important;
+                text-align: center !important;
+                font-size: 13px !important;
+                color: var(--acu-text-sub) !important;
+            }
+            /* 搜索时跨分类显示结果，每个分类前标出所属分类名 */
+            .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-set-section { border-top: none !important; padding: 4px 0 !important; }
+            .acu-edit-overlay${R} .acu-prefs-dialog.is-searching .acu-prefs-panel::before {
+                content: attr(data-label);
+                display: block;
+                padding: 18px 0 2px;
+                font-size: 12px;
+                color: var(--acu-text-sub);
+            }
+            @media (max-width: 640px) {
+                .acu-edit-overlay${R}:has(.acu-prefs-dialog) { padding: 0 !important; }
+                .acu-edit-overlay${R} .acu-edit-dialog.acu-prefs-dialog {
+                    width: 100vw !important;
+                    max-width: 100vw !important;
+                    height: 100dvh !important;
+                    max-height: 100dvh !important;
+                    border-radius: 0 !important;
+                    border: none !important;
+                }
+                .acu-edit-overlay${R} .acu-prefs-header {
+                    gap: 8px !important;
+                    padding: max(12px, env(safe-area-inset-top)) 10px 6px 16px !important;
+                }
+                .acu-edit-overlay${R} .acu-prefs-title .acu-version-badge { display: none !important; }
+                .acu-edit-overlay${R} .acu-prefs-search { flex: 0 1 170px !important; }
+                .acu-edit-overlay${R} .acu-prefs-search input { height: 36px !important; font-size: 16px !important; }
+                .acu-edit-overlay${R} .acu-prefs-header button.acu-close-btn {
+                    width: 40px !important;
+                    height: 40px !important;
+                }
+                .acu-edit-overlay${R} .acu-prefs-tabs { gap: 20px !important; padding: 0 16px !important; }
+                .acu-edit-overlay${R} button.acu-prefs-tab { min-height: 44px !important; font-size: 14px !important; }
+                .acu-edit-overlay${R} .acu-settings-pane { padding: 0 16px max(24px, env(safe-area-inset-bottom)) !important; }
+                .acu-edit-overlay${R} .acu-set-section { grid-template-columns: minmax(0, 1fr) !important; padding: 14px 0 !important; }
+                .acu-edit-overlay${R} .acu-set-section-title { padding: 0 0 4px !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row { min-height: 48px !important; }
+                /* 三项以上的分段选择与主题行在窄屏放到标题下一行，铺满宽度 */
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row:has(.acu-setting-segmented-option:nth-child(3)),
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row:has(.acu-theme-row-actions) {
+                    flex-wrap: wrap !important;
+                    row-gap: 6px !important;
+                }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row:has(.acu-setting-segmented-option:nth-child(3)) > .acu-setting-info,
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row:has(.acu-theme-row-actions) > .acu-setting-info { flex: 1 0 100% !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row select.acu-setting-select { width: auto !important; max-width: 56vw !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-theme-row-actions select.acu-setting-select { max-width: none !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row .acu-color-row { width: auto !important; flex-wrap: nowrap !important; gap: 7px !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-setting-row:has(.acu-color-row) > .acu-setting-info { min-width: 0 !important; white-space: nowrap !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-row {
+                    flex-direction: row !important;
+                    flex-wrap: nowrap !important;
+                    align-items: center !important;
+                    min-height: 46px !important;
+                    gap: 8px !important;
+                }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-name { flex: 1 1 0% !important; min-width: 0 !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-actions { flex: 0 0 auto !important; width: auto !important; gap: 6px !important; }
+                .acu-edit-overlay${R} .acu-prefs-dialog .acu-spec-override-row select.acu-setting-select { flex: 0 0 auto !important; width: 136px !important; min-width: 0 !important; max-width: 136px !important; }
+            }
+
             .acu-edit-overlay${R} .acu-edit-dialog.acu-theme-studio-dialog {
                 width: min(94vw, 760px) !important;
                 max-width: min(94vw, 760px) !important;
@@ -15146,59 +15208,8 @@
                     height: 88dvh !important;
                     max-height: 88dvh !important;
                 }
-                .acu-edit-overlay${R} .acu-settings-header.acu-settings-mobile-header {
-                    display: flex !important;
-                }
-                .acu-edit-overlay${R} .acu-settings-brand,
-                .acu-edit-overlay${R} .acu-settings-pane-header {
-                    display: none !important;
-                }
-                .acu-edit-overlay${R} .acu-settings-workspace {
-                    flex-direction: column !important;
-                }
-                .acu-edit-overlay${R} .acu-settings-sidebar {
-                    flex: 0 0 auto !important;
-                    width: 100% !important;
-                    display: flex !important;
-                    flex-direction: row !important;
-                    flex-wrap: nowrap !important;
-                    overflow-x: auto !important;
-                    overflow-y: hidden !important;
-                    scrollbar-width: none !important;
-                    -webkit-overflow-scrolling: touch !important;
-                    border-right: none !important;
-                    border-bottom: 1px solid color-mix(in srgb, var(--acu-border) 40%, transparent) !important;
-                    padding: 8px 10px !important;
-                    gap: 6px !important;
-                    cursor: grab;
-                }
-                .acu-edit-overlay${R} .acu-settings-sidebar::-webkit-scrollbar {
-                    display: none !important;
-                }
-                .acu-edit-overlay${R} .acu-settings-nav-list {
-                    flex-direction: row !important;
-                    flex-wrap: nowrap !important;
-                    gap: 6px !important;
-                }
-                .acu-edit-overlay${R} button.acu-settings-nav-item {
-                    width: auto !important;
-                    flex: 0 0 auto !important;
-                    min-height: 32px !important;
-                    padding: 0 12px !important;
-                    border-radius: 999px !important;
-                    justify-content: center !important;
-                    gap: 6px !important;
-                    font-size: 12.5px !important;
-                    white-space: nowrap !important;
-                }
                 .acu-edit-overlay${R} .acu-desktop-only-section {
                     display: none !important;
-                }
-                .acu-edit-overlay${R} .acu-settings-pane {
-                    padding: 14px 14px 20px !important;
-                }
-                .acu-edit-overlay${R} .acu-set-tools-grid {
-                    grid-template-columns: 1fr !important;
                 }
                 .acu-edit-overlay${R} .acu-theme-studio-body {
                     flex-direction: column !important;
@@ -15310,9 +15321,6 @@
                 .acu-edit-overlay${R} .acu-desktop-only-section {
                     display: none !important;
                 }
-                .acu-edit-overlay${R} .acu-settings-pane {
-                    padding: 12px 12px max(24px, env(safe-area-inset-bottom)) !important;
-                }
                 .acu-edit-overlay${R} .acu-dialog-btns {
                     padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
                 }
@@ -15327,9 +15335,6 @@
                     row-gap: 8px !important;
                     column-gap: 10px !important;
                     padding: 11px 14px !important;
-                }
-                .acu-edit-overlay${R} .acu-set-subpanel {
-                    padding: 0 14px 0 24px !important;
                 }
                 .acu-edit-overlay${R} .acu-setting-info {
                     flex: 1 1 auto !important;
@@ -15371,24 +15376,6 @@
                     height: 28px !important;
                     min-width: 28px !important;
                     min-height: 28px !important;
-                }
-                .acu-edit-overlay${R} .acu-spec-section-header {
-                    flex-direction: column !important;
-                    align-items: stretch !important;
-                    gap: 8px !important;
-                }
-                .acu-edit-overlay${R} .acu-spec-section-actions {
-                    display: grid !important;
-                    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-                    gap: 8px !important;
-                    width: 100% !important;
-                }
-                .acu-edit-overlay${R} button.acu-setting-action-btn.acu-spec-toolbar-btn {
-                    width: 100% !important;
-                    height: 34px !important;
-                    padding: 0 10px !important;
-                    justify-content: center !important;
-                    font-size: 12.5px !important;
                 }
                 .acu-edit-overlay${R} .acu-spec-rule-card {
                     padding: 10px !important;
@@ -15519,9 +15506,6 @@
                 ${R} .acu-dash-edit-tools {
                     width: 100% !important;
                     justify-content: flex-start !important;
-                }
-                .acu-edit-overlay${R} .acu-settings-actions-row {
-                    flex-direction: column !important;
                 }
                 .acu-edit-overlay${R} .acu-theme-colors-grid,
                 .acu-edit-overlay${R} .acu-theme-sliders-row,
@@ -16282,13 +16266,36 @@
         let skipped = 0;
         let lastError = '';
 
-        for (const item of otherItems) {
-            const res = await revertSingleChange(api, item, tablesByKey, { silent: true });
+        const tally = res => {
             if (res.ok) reverted++;
             else {
                 skipped++;
                 if (res.message) lastError = res.message;
             }
+        };
+
+        const cellEdits = [];
+        const singleItems = [];
+        for (const item of otherItems) {
+            const table = item.type === 'cell_modified' ? tablesByKey?.[item.sheetKey] : null;
+            const row = table?.rows.find(r => String(r.rowId) === String(item.rowId));
+            if (row && !isCellLocked(table, row.dataRowIdx, item.colIdx)) {
+                cellEdits.push({
+                    table,
+                    tableName: item.tableName,
+                    dataRowIdx: row.dataRowIdx,
+                    contentColIdx: item.colIdx,
+                    headerName: item.header,
+                    newValue: item.oldValue,
+                });
+            } else {
+                singleItems.push(item);
+            }
+        }
+        // 先按现有行号改单元格，再恢复已删行（会新增行）；表/行不存在或已锁定的失败原因也由单条还原给出
+        (await crudService.updateCellsBatch(api, cellEdits)).forEach(tally);
+        for (const item of singleItems) {
+            tally(await revertSingleChange(api, item, tablesByKey, { silent: true }));
         }
 
         if (rowAddedItems.length > 0) {
@@ -18369,7 +18376,7 @@
 
     const { isCellLocked, isRowLocked } = __require('./data.js');
     const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
-    const { isRowBookmarked } = __require('./favorites.js');
+    const { createBookmarkLookup } = __require('./favorites.js');
     const { renderCustomIconSlotHtml } = __require('./iconPresets.js');
     const { extractOptionEntries } = __require('./optionsPanel.js');
     const { getSpecializationDef, renderSpecializedRowsHtml, resolveTableSpecialization, } = __require('./specialize.js');
@@ -18434,10 +18441,10 @@
         const rowsHtml = sliced.length > 0
             ? sliced.map((item, idx) => {
                 const displayIndex = startIdx + idx + 1;
-                const hlCls = item.isChanged ? 'acu-highlight-changed' : '';
                 const normalizedOptText = normalizeDisplayNewlines(item.text);
+                const optTextHtml = escapeHtmlWithLineBreaks(item.text);
                 return `
-                    <button type="button" class="acu-opt-btn acu-option-table-row ${hlCls}"
+                    <button type="button" class="acu-opt-btn acu-option-table-row"
                             data-opt-val="${escapeAttr(normalizedOptText)}"
                             data-key="${escapeAttr(table.key)}"
                             data-tname="${attrTableName}"
@@ -18445,7 +18452,7 @@
                             data-col="${item.colIdx}"
                             title="${escapeAttr(item.header)}">
                         <span class="acu-option-table-index">#${displayIndex}</span>
-                        <span class="acu-option-table-text">${escapeHtmlWithLineBreaks(item.text)}</span>
+                        <span class="acu-option-table-text">${item.isChanged ? `<span class="acu-hl-inline">${optTextHtml}</span>` : optTextHtml}</span>
                     </button>
                 `;
             }).join('')
@@ -18592,10 +18599,11 @@
             return false;
         };
 
+        const isBookmarkedRow = createBookmarkLookup(table);
         let processedRows = table.rows.map(row => ({
             row,
             hasChange: checkRowChanged(row),
-            isBookmarked: isRowBookmarked(tableName, row.rowId),
+            isBookmarked: isBookmarkedRow(row),
         }));
 
         const searchTerm = (state.searchTerm || '').trim().toLowerCase();
@@ -19095,7 +19103,7 @@
     const { showAutoUpdateModal } = __require('./autoUpdate.js');
     const { showConfigBackupModal } = __require('./configBackup.js');
     const { getAllThemeOptions, getResolvedThemeVars, showCustomThemeStudioModal, } = __require('./customThemes.js');
-    const { DASHBOARD_ALL_SLOT_IDS, resolveEffectiveDashSlots, } = __require('./dashboard.js');
+    const { resolveEffectiveDashSlots, } = __require('./dashboard.js');
     const { crudService, isCellLocked, isRowDeleteBlockedByLock, isRowLocked, } = __require('./data.js');
     const { showDebugConsoleModal } = __require('./debugTools.js');
     const { buildCharacterRefIndex, computeTableBadgeEligibleCols, formatCardTitleDisplay, isDiceCharPreviewEnabled, renderDiceCellContent, } = __require('./diceCompat.js');
@@ -19144,6 +19152,51 @@
             <button type="button" class="acu-setting-switch ${isOn ? 'is-on' : ''}" id="${escapeAttr(id)}" role="switch" aria-checked="${isOn ? 'true' : 'false'}" aria-label="${escapeAttr(label)}" data-value="${isOn ? 'enabled' : 'disabled'}">
                 <span class="acu-switch-track"><span class="acu-switch-thumb"></span></span>
             </button>
+        `;
+    }
+
+    const FAVORITES_FULL_MESSAGE = '收藏夹已满，请先取消一些收藏';
+
+    function renderStepper(key, label, value, { min, max, step = 1, unit = 'px' }) {
+        return `
+            <div class="acu-stepper" data-key="${escapeAttr(key)}" data-min="${min}" data-max="${max}" data-step="${step}" data-unit="${escapeAttr(unit)}">
+                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小${escapeAttr(label)}"><i class="fa-solid fa-minus"></i></button>
+                <span class="acu-stepper-value" id="val-${escapeAttr(key)}">${escapeHtml(value)}${escapeHtml(unit)}</span>
+                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大${escapeAttr(label)}"><i class="fa-solid fa-plus"></i></button>
+            </div>
+        `;
+    }
+
+    /** 设置页的一行：左侧名称，右侧控件；sub 为从属于上一项的设置 */
+    function renderSettingRow(label, controlHtml, { id = '', sub = false, hidden = false } = {}) {
+        return `
+            <div class="acu-setting-row${sub ? ' is-sub' : ''}"${id ? ` id="${escapeAttr(id)}"` : ''}${hidden ? ' hidden' : ''}>
+                <div class="acu-setting-info">
+                    <span class="acu-setting-label">${escapeHtml(label)}</span>
+                </div>
+                ${controlHtml}
+            </div>
+        `;
+    }
+
+    function renderSettingLink(id, icon, label) {
+        return `
+            <button type="button" id="${escapeAttr(id)}" class="acu-set-link">
+                <i class="fa-solid ${escapeAttr(icon)}"></i>
+                <span class="acu-set-link-name">${escapeHtml(label)}</span>
+                <i class="fa-solid fa-chevron-right"></i>
+            </button>
+        `;
+    }
+
+    function renderSettingSection(title, rows, { className = '' } = {}) {
+        return `
+            <div class="acu-set-section ${className}">
+                <div class="acu-set-section-title">
+                    ${escapeHtml(title)}
+                </div>
+                <div class="acu-set-rows">${rows.join('')}</div>
+            </div>
         `;
     }
 
@@ -19206,7 +19259,7 @@
             `;
         }).join('');
 
-        const isFav = isRowFavorited(table.name, row.rowId);
+        const isFav = isRowFavorited(table, row);
         const favBtnHtml = `<button type="button" class="acu-card-preview-btn acu-fav-star-btn ${isFav ? 'bookmarked' : ''}" id="qv-bookmark" title="${isFav ? '取消收藏' : '收藏此行'}"><i class="fa-${isFav ? 'solid' : 'regular'} fa-star"></i></button>`;
         const backBtnHtml = history.length > 0
             ? '<button type="button" class="acu-card-preview-btn" id="qv-back" title="返回上一张卡片"><i class="fa-solid fa-arrow-left"></i></button>'
@@ -19245,12 +19298,11 @@
         unbindEsc = bindEscToClose(close);
 
         $overlay.find('#qv-bookmark').on('click', function () {
-            const res = toggleFavoriteRow({
-                sheetKey: table.key,
-                tableName: table.name,
-                rowId: row.rowId,
-                title: rawTitleVal,
-            });
+            const res = toggleFavoriteRow(table, row);
+            if (res.full) {
+                showToast('error', FAVORITES_FULL_MESSAGE);
+                return;
+            }
             $(this)
                 .toggleClass('bookmarked', res.favorited)
                 .attr('title', res.favorited ? '取消收藏' : '收藏此行')
@@ -19374,7 +19426,7 @@
         $textarea.focus();
     }
 
-    function showCardEditModal(table, row, { onSave }) {
+    function showCardEditModal(table, row, { title = '', onSave }) {
         const $ = getJQ();
         if (!$ || !table || !row) return;
         const config = getConfig();
@@ -19399,7 +19451,7 @@
             <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
                 <div class="acu-edit-dialog ${themeCls}">
                     <div class="acu-edit-header">
-                        <span>整体编辑：${escapeHtml(table.name)} (#${row.dataRowIdx + 1})</span>
+                        <span>${escapeHtml(title || `整体编辑：${table.name} (#${row.dataRowIdx + 1})`)}</span>
                     </div>
                     <div class="acu-edit-body">${fieldsHtml}</div>
                     <div class="acu-dialog-btns">
@@ -19460,15 +19512,19 @@
         });
     }
 
-    function showAddRowModal(table, { onSubmit }) {
+    /**
+     * 新增一行。传入 choices（[{ table, values }]）时可在弹窗内选择目标表格，各列按 values 预填
+     */
+    function showAddRowModal(table, { choices = null, onSubmit }) {
         const $ = getJQ();
         if (!$ || !table) return;
         const config = getConfig();
         $('.acu-edit-overlay').remove();
         const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
+        let target = table;
 
-        const fieldsHtml = table.visibleColIndices.map(cIdx => {
-            const headerName = normalizeCellValue(table.headers[cIdx]) || `列${cIdx}`;
+        const buildFieldsHtml = tbl => tbl.visibleColIndices.map(cIdx => {
+            const headerName = normalizeCellValue(tbl.headers[cIdx]).trim() || `列${cIdx}`;
             return `
                 <div class="acu-card-edit-field">
                     <label class="acu-card-edit-label">${escapeHtml(headerName)}</label>
@@ -19477,24 +19533,54 @@
             `;
         }).join('');
 
+        const targetPickerHtml = choices ? `
+            <div class="acu-card-edit-field">
+                <label class="acu-card-edit-label" for="dlg-add-target">目标表格</label>
+                <select id="dlg-add-target" class="acu-setting-select acu-slot-select">
+                    ${choices.map((c, i) => `<option value="${i}" ${c.table === table ? 'selected' : ''}>${escapeHtml(c.table.name)}</option>`).join('')}
+                </select>
+            </div>
+        ` : '';
+
         const $dialog = $(`
             <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
                 <div class="acu-edit-dialog ${themeCls}">
                     <div class="acu-edit-header">
-                        <span><i class="fa-solid fa-plus" style="color:var(--acu-accent); margin-right:6px;"></i>新增记录：${escapeHtml(table.name)}</span>
+                        <span><i class="fa-solid ${choices ? 'fa-paper-plane' : 'fa-plus'}" style="color:var(--acu-accent); margin-right:6px;"></i>${choices ? '发送到表格' : `新增记录：${escapeHtml(table.name)}`}</span>
                     </div>
-                    <div class="acu-edit-body">${fieldsHtml}</div>
+                    <div class="acu-edit-body">
+                        ${targetPickerHtml}
+                        <div id="dlg-add-fields" style="display:contents;">${buildFieldsHtml(table)}</div>
+                    </div>
                     <div class="acu-dialog-btns">
                         <button type="button" class="acu-dialog-btn" id="dlg-add-cancel"><i class="fa-solid fa-times"></i> 取消</button>
-                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save" title="Ctrl+Enter 提交"><i class="fa-solid fa-check"></i> 新增</button>
+                        <button type="button" class="acu-dialog-btn acu-btn-confirm" id="dlg-add-save" title="Ctrl+Enter 提交"><i class="fa-solid fa-check"></i> ${choices ? '发送' : '新增'}</button>
                     </div>
                 </div>
             </div>
         `.trim());
         $('body').append($dialog);
-        $dialog.find('.acu-card-edit-input').on('input', function () {
-            this.style.height = 'auto';
-            this.style.height = `${Math.min(220, Math.max(36, this.scrollHeight + 4))}px`;
+
+        const fitHeight = el => {
+            el.style.height = 'auto';
+            el.style.height = `${Math.min(220, Math.max(36, el.scrollHeight + 4))}px`;
+        };
+        const fillValues = () => {
+            const values = choices?.find(c => c.table === target)?.values;
+            if (!values) return;
+            $dialog.find('.acu-card-edit-input').each(function () {
+                $(this).val(values[String($(this).attr('data-header'))] ?? '');
+                fitHeight(this);
+            });
+        };
+        fillValues();
+        $dialog.on('input', '.acu-card-edit-input', function () {
+            fitHeight(this);
+        });
+        $dialog.find('#dlg-add-target').on('change', function () {
+            target = choices[Number($(this).val())].table;
+            $dialog.find('#dlg-add-fields').html(buildFieldsHtml(target));
+            fillValues();
         });
 
         let unbindEsc = () => {};
@@ -19511,7 +19597,7 @@
                 if (headerName) dataObj[headerName] = $(this).val();
             });
             close();
-            if (onSubmit) await onSubmit(dataObj);
+            if (onSubmit) await onSubmit(dataObj, target);
         };
 
         $dialog.find('#dlg-add-cancel').on('click', close);
@@ -19525,7 +19611,7 @@
         $dialog.on('click', e => {
             if ($(e.target).hasClass('acu-edit-overlay')) close();
         });
-        $dialog.find('.acu-card-edit-input').first().focus();
+        if (!choices) $dialog.find('.acu-card-edit-input').first().focus();
     }
 
     let activeCellMenuCleanup = null;
@@ -19559,7 +19645,7 @@
         const api = getDB();
         const supportsLockApi = Boolean(api && typeof api.toggleTableRowLock === 'function');
 
-        const isFav = isRowFavorited(table.name, row.rowId);
+        const isFav = isRowFavorited(table, row);
         const titleCol = table.visibleColIndices?.[0] || 1;
         const rowTitle = normalizeCellValue(row.cells?.[titleCol]).trim() || table.name;
         const rawCellText = normalizeCellValue(row.cells?.[colIdx]);
@@ -19797,12 +19883,11 @@
 
         $menu.find('#acu-fe-act-favorite').on('click', () => {
             closeAll();
-            const res = toggleFavoriteRow({
-                sheetKey: table.key,
-                tableName: table.name,
-                rowId: row.rowId,
-                title: rowTitle,
-            });
+            const res = toggleFavoriteRow(table, row);
+            if (res.full) {
+                showToast('error', FAVORITES_FULL_MESSAGE);
+                return;
+            }
             showToast('info', res.favorited ? `已加入收藏夹「${rowTitle}」` : `已取消收藏「${rowTitle}」`);
             if (actions && typeof actions.onFavoriteChanged === 'function') {
                 actions.onFavoriteChanged();
@@ -20979,12 +21064,12 @@
         const config = getConfig();
         const initialTab = getSettingsActiveTab();
         const SETTINGS_TABS = [
-            { id: 'appearance', label: '外观样式', icon: 'fa-palette' },
-            { id: 'layout', label: '布局交互', icon: 'fa-sliders' },
-            { id: 'tables', label: '表格导航', icon: 'fa-table-cells-large' },
-            { id: 'specialize', label: '表格特化', icon: 'fa-wand-magic-sparkles' },
-            { id: 'compat', label: '兼容选项', icon: 'fa-puzzle-piece' },
-            { id: 'tools', label: '工具维护', icon: 'fa-screwdriver-wrench' },
+            { id: 'appearance', label: '外观样式' },
+            { id: 'layout', label: '布局交互' },
+            { id: 'tables', label: '表格导航' },
+            { id: 'specialize', label: '表格特化' },
+            { id: 'compat', label: '兼容选项' },
+            { id: 'tools', label: '工具维护' },
         ];
 
         const activeHighlight = config.highlightColor || 'cyan';
@@ -21107,7 +21192,7 @@
                                 ${allDefs.map(def => `<option value="${escapeAttr(def.id)}" ${overrideVal === def.id ? 'selected' : ''}>${escapeHtml(def.isCustom ? `[自定义] ${def.name}` : def.name)}</option>`).join('')}
                             </select>
                             <button type="button" class="acu-setting-action-btn acu-spec-quick-customize-btn" data-table="${escapeAttr(tName)}" data-edit-spec="${escapeAttr(editTargetId)}" title="针对「${escapeAttr(tName)}」可视化定制外观">
-                                <i class="fa-solid fa-wand-magic-sparkles"></i><span>自定义</span>
+                                自定义
                             </button>
                         </div>
                     </div>
@@ -21186,487 +21271,187 @@
         };
 
         const themeCls = `acu-theme-${escapeAttr(config.theme)}`;
-        const initialTabMeta = SETTINGS_TABS.find(t => t.id === initialTab) || SETTINGS_TABS[0];
+        const allReversed = safeTableNames.length > 0 && safeTableNames.every(n => getReverseOrderTables().includes(n));
+
+        const themeControlHtml = `
+            <div class="acu-theme-row-actions">
+                <span class="acu-theme-live-orb" id="acu-theme-live-orb" style="${escapeAttr(getThemePreviewOrbStyle(config.theme))}" aria-hidden="true"></span>
+                <select id="cfg-theme" class="acu-setting-select" aria-label="背景主题">${buildThemeOptionsHtml(config.theme)}</select>
+                <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn acu-theme-custom-btn" title="新建或编辑自定义背景主题">自定义</button>
+            </div>`;
+        const highlightControlHtml = `
+            <div class="acu-color-row" id="cfg-color-opts">
+                ${Object.keys(HIGHLIGHT_COLORS).map(k => `<div class="acu-color-circle ${activeHighlight === k ? 'selected' : ''}" data-val="${k}" title="${HIGHLIGHT_COLORS[k].name}" style="background-color:${HIGHLIGHT_COLORS[k].main}"></div>`).join('')}
+                <div class="acu-custom-color-btn ${isCustomHighlight ? 'selected' : ''}" title="自定义高亮色">
+                    <div class="acu-custom-bg" style="background:${isCustomHighlight ? escapeAttr(activeHighlight) : rainbowGrad}"></div>
+                    <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(activeHighlight) : '#00d2d3'}" />
+                </div>
+            </div>`;
+
+        const panelBodies = {
+            appearance: [
+                renderSettingSection('主题', [
+                    renderSettingRow('背景主题', themeControlHtml),
+                    renderSettingRow('数据库面板主题', `<select id="cfg-db-theme" class="acu-setting-select" aria-label="数据库面板主题">${buildThemeOptionsHtml(config.dbTheme || 'sync', { includeSyncAndDefault: true })}</select>`),
+                    renderSettingRow('同步数据库弹窗', renderSwitch('cfg-sync-db-popup', '同步数据库弹窗', config.syncDbPopup !== false), { id: 'row-sync-db-popup', sub: true, hidden: config.dbTheme === 'default' }),
+                ]),
+                renderSettingSection('文字', [
+                    renderSettingRow('字体风格', `<select id="cfg-font-family" class="acu-setting-select" aria-label="字体风格">${FONTS.map(f => `<option value="${f.id}" ${f.id === config.fontFamily ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select>`),
+                    renderSettingRow('界面字号', renderStepper('fontSize', '界面字号', config.fontSize, { min: 10, max: 22 })),
+                    renderSettingRow('选项字号', renderStepper('optionFontSize', '选项字号', config.optionFontSize || 12, { min: 10, max: 22 })),
+                    renderSettingRow('导航字号', renderStepper('navFontSize', '导航字号', config.navFontSize || 13, { min: 10, max: 20 })),
+                    renderSettingRow('长文本限高折叠', renderSwitch('cfg-limit-height', '长文本限高折叠', Boolean(config.limitLongText))),
+                ]),
+                renderSettingSection('更新高亮', [
+                    renderSettingRow('高亮表格更新', renderSwitch('cfg-highlight-new', '高亮表格更新', Boolean(config.highlightNew))),
+                    renderSettingRow('高亮色', highlightControlHtml, { id: 'row-highlight-color', sub: true, hidden: !config.highlightNew }),
+                ]),
+            ],
+            layout: [
+                renderSettingSection('卡片', [
+                    renderSettingRow('布局模式', renderSegmented('cfg-layout', '布局模式', [
+                        { value: 'horizontal', label: '横向滚动' },
+                        { value: 'vertical', label: '竖向滚动' },
+                    ], config.layout === 'vertical' ? 'vertical' : 'horizontal')),
+                    renderSettingRow('横向滚动条', renderSwitch('cfg-horizontal-scrollbar', '横向滚动条', config.showHorizontalScrollbar !== false), { id: 'row-horizontal-scrollbar', sub: true, hidden: config.layout === 'vertical' }),
+                    renderSettingRow('卡片顺序', renderSegmented('cfg-display-order', '卡片顺序', [
+                        { value: 'normal', label: '正序' },
+                        { value: 'reverse', label: '倒序' },
+                    ], allReversed ? 'reverse' : 'normal')),
+                    renderSettingRow('卡片宽度', renderStepper('cardWidth', '卡片宽度', config.cardWidth || 280, { min: 200, max: 520, step: 10 })),
+                    renderSettingRow('每页卡片数', renderStepper('itemsPerPage', '每页卡片数', config.itemsPerPage || 20, { min: 5, max: 200, step: 5, unit: '' })),
+                ]),
+                renderSettingSection('导航栏', [
+                    renderSettingRow('导航盘位置', renderSegmented('cfg-frontend-pos', '导航盘位置', [
+                        { value: 'bottom', label: '悬浮底部' },
+                        { value: 'message', label: '跟随消息' },
+                        { value: 'viewport', label: '固定底部' },
+                    ], ['message', 'viewport'].includes(config.frontendPosition) ? config.frontendPosition : 'bottom')),
+                    renderSettingRow('功能按钮位置', renderSegmented('cfg-actions-pos', '功能按钮位置', [
+                        { value: 'bottom', label: '底部' },
+                        { value: 'top', label: '顶部' },
+                    ], config.actionsPosition === 'top' ? 'top' : 'bottom')),
+                    renderSettingRow('收起样式', renderSegmented('cfg-collapse-style', '收起样式', [
+                        { value: 'bar', label: '长条' },
+                        { value: 'pill', label: '胶囊' },
+                        { value: 'floating', label: '浮球' },
+                    ], ['pill', 'floating'].includes(config.collapseStyle) ? config.collapseStyle : 'bar')),
+                    renderSettingRow('收起位置', renderSegmented('cfg-collapse-pos', '收起位置', [
+                        { value: 'left', label: '靠左' },
+                        { value: 'center', label: '居中' },
+                        { value: 'right', label: '靠右' },
+                    ], config.collapsePosition || 'center'), { id: 'row-collapse-pos', sub: true, hidden: config.collapseStyle !== 'pill' }),
+                    renderSettingRow('移动端导航栏列数', renderSegmented('cfg-grid-cols', '移动端导航栏列数', [
+                        { value: '2', label: '2列' },
+                        { value: '3', label: '3列' },
+                        { value: '4', label: '4列' },
+                        { value: '0', label: '自动' },
+                    ], ['2', '3', '4'].includes(String(config.gridColumns || 0)) ? String(config.gridColumns) : '0')),
+                ]),
+                renderSettingSection('仪表盘与选项', [
+                    renderSettingRow('仪表盘', renderSwitch('cfg-show-dash', '仪表盘', Boolean(config.showDashboard))),
+                    renderSettingRow('仪表盘位置', renderSegmented('cfg-dash-pos', '仪表盘位置', [
+                        { value: 'panel', label: '表格导航栏' },
+                        { value: 'embedded', label: '消息内嵌' },
+                    ], config.dashboardPosition === 'embedded' ? 'embedded' : 'panel'), { id: 'row-dash-pos', sub: true, hidden: !config.showDashboard }),
+                    renderSettingRow('选项面板', renderSwitch('cfg-show-option', '选项面板', Boolean(config.showOptionPanel))),
+                    renderSettingRow('选项面板位置', renderSegmented('cfg-option-pos', '选项面板位置', [
+                        { value: 'bottom', label: '悬浮底部' },
+                        { value: 'message', label: '跟随消息' },
+                        { value: 'viewport', label: '固定底部' },
+                    ], ['bottom', 'viewport'].includes(config.optionPanelPosition) ? config.optionPanelPosition : 'message'), { id: 'row-option-pos', sub: true, hidden: !config.showOptionPanel }),
+                    renderSettingRow('点击选项后', renderSegmented('cfg-auto-send', '点击选项后', [
+                        { value: 'send', label: '直接发送' },
+                        { value: 'input', label: '填入输入框' },
+                    ], config.clickOptionToAutoSend ? 'send' : 'input'), { id: 'row-auto-send' }),
+                ]),
+            ],
+            tables: [
+                renderSettingSection('表格与面板', [
+                    `<div class="acu-table-manager-list" id="acu-table-manager-list">${buildTableManagerHtml()}</div>`,
+                ]),
+                renderSettingSection('功能按钮', [
+                    `<div class="acu-table-manager-list" id="acu-action-manager-list">${buildActionManagerHtml()}</div>`,
+                    `<div class="acu-set-actions">
+                        <button type="button" class="acu-setting-action-btn" id="btn-enter-sort">在导航栏上排序</button>
+                        <button type="button" class="acu-setting-action-btn" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序">恢复默认排序</button>
+                    </div>`,
+                ]),
+            ],
+            specialize: [
+                renderSettingSection('每张表的样式', [
+                    `<div class="acu-spec-override-list" id="acu-spec-overrides-list">${buildSpecOverridesHtml()}</div>`,
+                ]),
+                renderSettingSection('内容排版', [
+                    renderSettingRow('对话分列对齐', renderSwitch('cfg-spec-dialogue-align', '对话分列对齐', config.specDialogueAlign === true), { id: 'row-spec-dialogue-align' }),
+                ]),
+                renderSettingSection('样式模板', [
+                    `<div class="acu-set-actions acu-spec-section-actions">
+                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn is-primary" id="btn-add-custom-spec"><i class="fa-solid fa-plus"></i>新建模板</button>
+                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-import-specs" title="导入特化方案 JSON">导入方案</button>
+                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-export-specs" title="导出特化方案 JSON">导出方案</button>
+                        <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-reset-specializations">恢复默认</button>
+                    </div>`,
+                    `<div class="acu-spec-rule-list" id="acu-spec-rules-list">${buildSpecRulesHtml()}</div>`,
+                ]),
+            ],
+            compat: [
+                renderSettingSection('骰子前端显示', [
+                    renderSettingRow('兼容骰子前端显示', renderSwitch('cfg-dice-compat', '兼容骰子前端显示', config.diceDisplayCompat !== false)),
+                    `<div id="subpanel-dice-compat" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
+                        ${renderSettingRow('关联角色点击预览', renderSwitch('cfg-dice-char-preview', '关联角色点击预览', Boolean(config.diceCharPreview)), { id: 'row-dice-char-preview', sub: true })}
+                        ${renderSettingRow('数值气泡徽章', renderSwitch('cfg-dice-numeric-badge', '数值气泡徽章', Boolean(config.diceNumericBadge)), { id: 'row-dice-numeric-badge', sub: true })}
+                        ${renderSettingRow('同列气泡统一优化', renderSwitch('cfg-dice-unified-badge', '同列气泡统一优化', config.diceUnifiedBadge !== false), { id: 'row-dice-unified-badge', sub: true })}
+                    </div>`,
+                ]),
+                renderSettingSection('电脑端导航', [
+                    renderSettingRow('兼容骰子前端导航', renderSwitch('cfg-actions-bottom-right', '兼容骰子前端导航', Boolean(config.actionsBottomRight))),
+                    renderSettingRow('电脑端按钮排布', renderSegmented('cfg-dice-nav-aligned', '电脑端按钮排布', [
+                        { value: 'compact', label: '紧凑' },
+                        { value: 'aligned', label: '对齐' },
+                    ], config.diceNavAligned ? 'aligned' : 'compact'), { id: 'row-dice-nav-aligned', sub: true, hidden: !config.actionsBottomRight }),
+                ], { className: 'acu-desktop-only-section' }),
+                renderSettingSection('数据库通知', [
+                    renderSettingRow('数据库弹窗', renderSwitch('cfg-db-toast', '数据库弹窗', config.dbToastEnabled !== false)),
+                ]),
+            ],
+            tools: [
+                renderSettingSection('预设', [
+                    renderSettingLink('cfg-open-icon-manager', 'fa-icons', '图标预设管理'),
+                    renderSettingLink('cfg-open-regex-manager', 'fa-table-list', '表格正则预设'),
+                ]),
+                renderSettingSection('维护', [
+                    renderSettingLink('cfg-open-config-backup', 'fa-layer-group', '配置方案与备份'),
+                    renderSettingLink('cfg-open-auto-update', 'fa-cloud-arrow-down', '检查与自动更新'),
+                    renderSettingLink('cfg-open-debug-console', 'fa-bug', 'Debug控制台'),
+                    renderSettingRow('清空本地缓存', '<button type="button" id="cfg-clear-local-cache" class="acu-setting-action-btn acu-btn-danger-ghost">清空</button>'),
+                ]),
+            ],
+        };
 
         const $dialog = $(`
             <div class="acu-edit-overlay ${ROOT_CLASS} ${themeCls}" style="${getOverlayStyleAttr(config)}">
-                <div class="acu-edit-dialog acu-settings-dialog ${themeCls}" role="dialog" aria-modal="true">
-                    <!-- 移动端紧凑顶栏（桌面端隐藏，桌面端由左侧边栏品牌区 + 右侧分类标题栏承载） -->
-                    <div class="acu-settings-header acu-settings-mobile-header">
-                        <div class="acu-settings-title">
-                            <span class="acu-settings-title-icon"><i class="fa-solid fa-sliders"></i></span>
-                            <span>前端设置</span>
-                            <span class="acu-version-badge">v${SCRIPT_VERSION}</span>
+                <div class="acu-edit-dialog acu-prefs-dialog ${themeCls}" role="dialog" aria-modal="true" aria-label="前端设置">
+                    <div class="acu-prefs-header">
+                        <div class="acu-prefs-title">前端设置<span class="acu-version-badge">v${SCRIPT_VERSION}</span></div>
+                        <div class="acu-prefs-search">
+                            <i class="fa-solid fa-search" aria-hidden="true"></i>
+                            <input type="search" id="acu-prefs-search-input" placeholder="搜索设置" aria-label="搜索设置" autocomplete="off" />
                         </div>
-                        <div class="acu-settings-header-right">
-                            <button type="button" class="acu-close-btn acu-settings-close-trigger" title="关闭"><i class="fa-solid fa-times"></i></button>
-                        </div>
+                        <button type="button" class="acu-close-btn acu-settings-close-trigger" id="dlg-close" title="关闭" aria-label="关闭设置"><i class="fa-solid fa-times"></i></button>
                     </div>
-
-                    <div class="acu-settings-workspace">
-                        <nav class="acu-settings-sidebar" aria-label="设置分类">
-                            <div class="acu-settings-brand">
-                                <span class="acu-settings-brand-text">前端设置</span>
-                                <span class="acu-version-badge">v${SCRIPT_VERSION}</span>
-                            </div>
-                            <div class="acu-settings-nav-list">
-                                ${SETTINGS_TABS.map(tab => `
-                                    <button type="button" class="acu-settings-nav-item ${initialTab === tab.id ? 'active' : ''}" data-settings-tab="${escapeAttr(tab.id)}">
-                                        <i class="fa-solid ${escapeAttr(tab.icon)}"></i>
-                                        <span>${escapeHtml(tab.label)}</span>
-                                    </button>
-                                `).join('')}
-                            </div>
-                        </nav>
-
-                        <div class="acu-settings-main">
-                            <div class="acu-settings-pane-header">
-                                <div class="acu-settings-pane-heading">
-                                    <span class="acu-settings-pane-title" id="acu-settings-pane-title">${escapeHtml(initialTabMeta.label)}</span>
-                                </div>
-                                <button type="button" class="acu-close-btn acu-settings-close-trigger" id="dlg-close" title="关闭"><i class="fa-solid fa-times"></i></button>
-                            </div>
-
-                            <div class="acu-settings-pane">
-                            <!-- 1. 外观样式 -->
-                            <section class="acu-settings-panel" data-settings-panel="appearance" ${initialTab === 'appearance' ? '' : 'hidden'}>
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">主题与数据库美化</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">背景主题</span></div>
-                                            <div class="acu-theme-row-actions">
-                                                <span class="acu-theme-live-orb" id="acu-theme-live-orb" style="${escapeAttr(getThemePreviewOrbStyle(config.theme))}" aria-hidden="true"></span>
-                                                <select id="cfg-theme" class="acu-setting-select">
-                                                    ${buildThemeOptionsHtml(config.theme)}
-                                                </select>
-                                                <button type="button" id="cfg-open-theme-studio" class="acu-setting-action-btn acu-theme-custom-btn" title="新建或编辑自定义背景主题">
-                                                    <i class="fa-solid fa-palette"></i><span>自定义</span>
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">数据库面板主题</span></div>
-                                                <select id="cfg-db-theme" class="acu-setting-select">
-                                                    ${buildThemeOptionsHtml(config.dbTheme || 'sync', { includeSyncAndDefault: true })}
-                                                </select>
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-sync-db-popup" ${config.dbTheme === 'default' ? 'hidden' : ''}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">同步数据库弹窗</span></div>
-                                                    ${renderSwitch('cfg-sync-db-popup', '同步数据库弹窗', config.syncDbPopup !== false)}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">字体与排版</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">字体风格</span></div>
-                                            <select id="cfg-font-family" class="acu-setting-select">
-                                                ${FONTS.map(f => `<option value="${f.id}" ${f.id === config.fontFamily ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
-                                            </select>
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">界面字号</span></div>
-                                            <div class="acu-stepper" data-key="fontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小界面字号"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-fontSize">${config.fontSize}px</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大界面字号"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">选项字号</span></div>
-                                            <div class="acu-stepper" data-key="optionFontSize" data-min="10" data-max="22" data-step="1" data-unit="px">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小选项字号"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-optionFontSize">${config.optionFontSize || 12}px</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大选项字号"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">导航字号</span></div>
-                                            <div class="acu-stepper" data-key="navFontSize" data-min="10" data-max="20" data-step="1" data-unit="px">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec" aria-label="减小导航字号"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-navFontSize">${config.navFontSize || 13}px</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc" aria-label="增大导航字号"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">长文本限高折叠</span></div>
-                                            ${renderSwitch('cfg-limit-height', '长文本限高折叠', Boolean(config.limitLongText))}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">更新高亮</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">高亮表格更新</span></div>
-                                                ${renderSwitch('cfg-highlight-new', '高亮表格更新', Boolean(config.highlightNew))}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-highlight-color" ${config.highlightNew ? '' : 'hidden'}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">高亮色</span></div>
-                                                    <div class="acu-color-row" id="cfg-color-opts">
-                                                        ${Object.keys(HIGHLIGHT_COLORS).map(k => `<div class="acu-color-circle ${activeHighlight === k ? 'selected' : ''}" data-val="${k}" title="${HIGHLIGHT_COLORS[k].name}" style="background-color:${HIGHLIGHT_COLORS[k].main}"></div>`).join('')}
-                                                        <div class="acu-custom-color-btn ${isCustomHighlight ? 'selected' : ''}" title="自定义高亮色">
-                                                            <div class="acu-custom-bg" style="background:${isCustomHighlight ? escapeAttr(activeHighlight) : rainbowGrad}"></div>
-                                                            <input type="color" id="cfg-highlight-custom" value="${isCustomHighlight ? escapeAttr(activeHighlight) : '#00d2d3'}" />
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </section>
-
-                            <!-- 2. 布局交互 -->
-                            <section class="acu-settings-panel" data-settings-panel="layout" ${initialTab === 'layout' ? '' : 'hidden'}>
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">浏览与卡片</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">布局模式</span></div>
-                                                ${renderSegmented('cfg-layout', '布局模式', [
-                                                    { value: 'horizontal', label: '横向滚动' },
-                                                    { value: 'vertical', label: '竖向滚动' },
-                                                ], config.layout === 'vertical' ? 'vertical' : 'horizontal')}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-horizontal-scrollbar" ${config.layout === 'vertical' ? 'hidden' : ''}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">横向滚动条</span></div>
-                                                    ${renderSwitch('cfg-horizontal-scrollbar', '横向滚动条', config.showHorizontalScrollbar !== false)}
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">卡片顺序</span></div>
-                                            ${renderSegmented('cfg-display-order', '卡片顺序', [
-                                                { value: 'normal', label: '正序' },
-                                                { value: 'reverse', label: '倒序' },
-                                            ], (safeTableNames.length > 0 && safeTableNames.every(n => getReverseOrderTables().includes(n))) ? 'reverse' : 'normal')}
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">卡片宽度</span></div>
-                                            <div class="acu-stepper" data-key="cardWidth" data-min="200" data-max="520" data-step="10" data-unit="px">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-cardWidth">${config.cardWidth || 280}px</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">每页卡片数</span></div>
-                                            <div class="acu-stepper" data-key="itemsPerPage" data-min="5" data-max="200" data-step="5" data-unit="">
-                                                <button type="button" class="acu-stepper-btn acu-stepper-dec"><i class="fa-solid fa-minus"></i></button>
-                                                <span class="acu-stepper-value" id="val-itemsPerPage">${config.itemsPerPage || 20}</span>
-                                                <button type="button" class="acu-stepper-btn acu-stepper-inc"><i class="fa-solid fa-plus"></i></button>
-                                            </div>
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">移动端导航栏列数</span></div>
-                                            ${renderSegmented('cfg-grid-cols', '移动端导航栏列数', [
-                                                { value: '2', label: '2列' },
-                                                { value: '3', label: '3列' },
-                                                { value: '4', label: '4列' },
-                                                { value: '0', label: '自动' },
-                                            ], ['2', '3', '4'].includes(String(config.gridColumns || 0)) ? String(config.gridColumns) : '0')}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">仪表盘与选项面板</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">仪表盘</span></div>
-                                                ${renderSwitch('cfg-show-dash', '仪表盘', Boolean(config.showDashboard))}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-dash-pos" ${config.showDashboard ? '' : 'hidden'}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">仪表盘位置</span></div>
-                                                    ${renderSegmented('cfg-dash-pos', '仪表盘位置', [
-                                                        { value: 'panel', label: '表格导航栏' },
-                                                        { value: 'embedded', label: '消息内嵌' },
-                                                    ], config.dashboardPosition === 'embedded' ? 'embedded' : 'panel')}
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">选项面板</span></div>
-                                                ${renderSwitch('cfg-show-option', '选项面板', Boolean(config.showOptionPanel))}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-option-pos" ${config.showOptionPanel ? '' : 'hidden'}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">选项面板位置</span></div>
-                                                    ${renderSegmented('cfg-option-pos', '选项面板位置', [
-                                                        { value: 'bottom', label: '悬浮底部' },
-                                                        { value: 'message', label: '跟随消息' },
-                                                        { value: 'viewport', label: '固定底部' },
-                                                    ], config.optionPanelPosition === 'bottom' ? 'bottom' : (config.optionPanelPosition === 'viewport' ? 'viewport' : 'message'))}
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div class="acu-setting-row" id="row-auto-send">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">点击选项后</span></div>
-                                            ${renderSegmented('cfg-auto-send', '点击选项后', [
-                                                { value: 'send', label: '直接发送' },
-                                                { value: 'input', label: '填入输入框' },
-                                            ], config.clickOptionToAutoSend ? 'send' : 'input')}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">导航盘与收起</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">导航盘位置</span></div>
-                                            ${renderSegmented('cfg-frontend-pos', '导航盘位置', [
-                                                { value: 'bottom', label: '悬浮底部' },
-                                                { value: 'message', label: '跟随消息' },
-                                                { value: 'viewport', label: '固定底部' },
-                                            ], config.frontendPosition === 'message' ? 'message' : (config.frontendPosition === 'viewport' ? 'viewport' : 'bottom'))}
-                                        </div>
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">功能按钮位置</span></div>
-                                            ${renderSegmented('cfg-actions-pos', '功能按钮位置', [
-                                                { value: 'bottom', label: '底部' },
-                                                { value: 'top', label: '顶部' },
-                                            ], config.actionsPosition === 'top' ? 'top' : 'bottom')}
-                                        </div>
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">收起样式</span></div>
-                                                ${renderSegmented('cfg-collapse-style', '收起样式', [
-                                                    { value: 'bar', label: '长条' },
-                                                    { value: 'pill', label: '胶囊' },
-                                                    { value: 'floating', label: '浮球' },
-                                                ], config.collapseStyle === 'pill' ? 'pill' : (config.collapseStyle === 'floating' ? 'floating' : 'bar'))}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-collapse-pos" ${config.collapseStyle === 'pill' ? '' : 'hidden'}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">收起位置</span></div>
-                                                    ${renderSegmented('cfg-collapse-pos', '收起位置', [
-                                                        { value: 'left', label: '靠左' },
-                                                        { value: 'center', label: '居中' },
-                                                        { value: 'right', label: '靠右' },
-                                                    ], config.collapsePosition || 'center')}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </section>
-
-                            <!-- 3. 表格导航（直接内嵌，告别套娃二级弹窗） -->
-                            <section class="acu-settings-panel" data-settings-panel="tables" ${initialTab === 'tables' ? '' : 'hidden'}>
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">
-                                        <span>表格与系统面板 (${safeTableNames.length + 4})</span>
-                                    </div>
-                                    <div class="acu-set-card acu-set-card-padded">
-                                        <div class="acu-table-manager-list acu-settings-inline-list" id="acu-table-manager-list">
-                                            ${buildTableManagerHtml()}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">
-                                        <span>快捷操作按钮 (${ACTION_BUTTON_DEFS.length})</span>
-                                    </div>
-                                    <div class="acu-set-card acu-set-card-padded">
-                                        <div class="acu-table-manager-list acu-settings-inline-list" id="acu-action-manager-list">
-                                            ${buildActionManagerHtml()}
-                                        </div>
-                                        <div class="acu-settings-actions-row">
-                                            <button type="button" class="acu-btn-block" id="btn-enter-sort"><i class="fa-solid fa-arrows-left-right"></i> 导航栏点选排序</button>
-                                            <button type="button" class="acu-btn-block" id="btn-reset-order" title="按数据库 orderNo 恢复表格与按钮默认顺序"><i class="fa-solid fa-rotate-left"></i> 恢复默认排序</button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </section>
-
-                            <!-- 4. 表格特化（按表快速一键美化置顶 + 精简模板管理） -->
-                            <section class="acu-settings-panel" data-settings-panel="specialize" ${initialTab === 'specialize' ? '' : 'hidden'}>
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title acu-spec-section-header">
-                                        <span class="acu-spec-section-heading">按表快速美化 (${safeTableNames.length})</span>
-                                        <div class="acu-spec-section-actions">
-                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn is-primary" id="btn-add-custom-spec">
-                                                <i class="fa-solid fa-plus"></i><span>新建模板</span>
-                                            </button>
-                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-import-specs" title="导入特化方案 JSON">
-                                                <i class="fa-solid fa-file-import"></i><span>导入方案</span>
-                                            </button>
-                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-export-specs" title="导出特化方案 JSON">
-                                                <i class="fa-solid fa-file-export"></i><span>导出方案</span>
-                                            </button>
-                                            <button type="button" class="acu-setting-action-btn acu-spec-toolbar-btn" id="btn-reset-specializations">
-                                                <i class="fa-solid fa-rotate-left"></i><span>恢复默认</span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div class="acu-set-card acu-set-card-padded">
-                                        <div class="acu-spec-override-list" id="acu-spec-overrides-list">
-                                            ${buildSpecOverridesHtml()}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">内容排版</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-setting-row" id="row-spec-dialogue-align">
-                                            <div class="acu-setting-info"><span class="acu-setting-label">对话分列对齐</span></div>
-                                            ${renderSwitch('cfg-spec-dialogue-align', '对话分列对齐', config.specDialogueAlign === true)}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">
-                                        <span>特化模板管理（默认仅启用选项列表）</span>
-                                    </div>
-                                    <div class="acu-set-card acu-set-card-padded">
-                                        <div class="acu-spec-rule-list" id="acu-spec-rules-list">
-                                            ${buildSpecRulesHtml()}
-                                        </div>
-                                    </div>
-                                </div>
-                                <input type="file" id="acu-spec-import-file" accept=".json,application/json" hidden />
-                            </section>
-
-                            <!-- 5. 兼容选项 -->
-                            <section class="acu-settings-panel" data-settings-panel="compat" ${initialTab === 'compat' ? '' : 'hidden'}>
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">骰子前端显示兼容</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端显示</span></div>
-                                                ${renderSwitch('cfg-dice-compat', '兼容骰子前端显示', config.diceDisplayCompat !== false)}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="subpanel-dice-compat" ${config.diceDisplayCompat !== false ? '' : 'hidden'}>
-                                                <div class="acu-setting-row" id="row-dice-char-preview">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">关联角色点击预览</span></div>
-                                                    ${renderSwitch('cfg-dice-char-preview', '关联角色点击预览', Boolean(config.diceCharPreview))}
-                                                </div>
-                                                <div class="acu-setting-row" id="row-dice-numeric-badge">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">数值气泡徽章</span></div>
-                                                    ${renderSwitch('cfg-dice-numeric-badge', '数值气泡徽章', Boolean(config.diceNumericBadge))}
-                                                </div>
-                                                <div class="acu-setting-row" id="row-dice-unified-badge">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">同列气泡统一优化</span></div>
-                                                    ${renderSwitch('cfg-dice-unified-badge', '同列气泡统一优化', config.diceUnifiedBadge !== false)}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section acu-desktop-only-section">
-                                    <div class="acu-set-section-title">骰子前端导航兼容（仅电脑端）</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-set-block">
-                                            <div class="acu-setting-row">
-                                                <div class="acu-setting-info"><span class="acu-setting-label">兼容骰子前端导航</span></div>
-                                                ${renderSwitch('cfg-actions-bottom-right', '兼容骰子前端导航', Boolean(config.actionsBottomRight))}
-                                            </div>
-                                            <div class="acu-set-subpanel" id="row-dice-nav-aligned" ${config.actionsBottomRight ? '' : 'hidden'}>
-                                                <div class="acu-setting-row">
-                                                    <div class="acu-setting-info"><span class="acu-setting-label">电脑端按钮排布</span></div>
-                                                    ${renderSegmented('cfg-dice-nav-aligned', '电脑端按钮排布', [
-                                                        { value: 'compact', label: '紧凑' },
-                                                        { value: 'aligned', label: '对齐' },
-                                                    ], config.diceNavAligned ? 'aligned' : 'compact')}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">数据库通知</div>
-                                    <div class="acu-set-card">
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info"><span class="acu-setting-label"><i class="fa-solid fa-bell"></i> 数据库弹窗</span></div>
-                                            ${renderSwitch('cfg-db-toast', '数据库弹窗', config.dbToastEnabled !== false)}
-                                        </div>
-                                    </div>
-                                </div>
-                            </section>
-
-                            <!-- 6. 工具维护 -->
-                            <section class="acu-settings-panel" data-settings-panel="tools" ${initialTab === 'tools' ? '' : 'hidden'}>
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">预设与工具</div>
-                                    <div class="acu-set-tools-grid">
-                                        <button type="button" id="cfg-open-icon-manager" class="acu-set-tool-card">
-                                            <span class="acu-set-tool-main">
-                                                <span class="acu-set-tool-icon"><i class="fa-solid fa-icons"></i></span>
-                                                <span class="acu-set-tool-name">图标预设管理</span>
-                                            </span>
-                                            <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
-                                        </button>
-                                        <button type="button" id="cfg-open-regex-manager" class="acu-set-tool-card">
-                                            <span class="acu-set-tool-main">
-                                                <span class="acu-set-tool-icon"><i class="fa-solid fa-table-list"></i></span>
-                                                <span class="acu-set-tool-name">表格正则预设</span>
-                                            </span>
-                                            <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
-                                        </button>
-                                        <button type="button" id="cfg-open-debug-console" class="acu-set-tool-card">
-                                            <span class="acu-set-tool-main">
-                                                <span class="acu-set-tool-icon"><i class="fa-solid fa-bug"></i></span>
-                                                <span class="acu-set-tool-name">Debug控制台</span>
-                                            </span>
-                                            <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
-                                        </button>
-                                        <button type="button" id="cfg-open-config-backup" class="acu-set-tool-card">
-                                            <span class="acu-set-tool-main">
-                                                <span class="acu-set-tool-icon"><i class="fa-solid fa-layer-group"></i></span>
-                                                <span class="acu-set-tool-name">配置方案与备份</span>
-                                            </span>
-                                            <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
-                                        </button>
-                                        <button type="button" id="cfg-open-auto-update" class="acu-set-tool-card">
-                                            <span class="acu-set-tool-main">
-                                                <span class="acu-set-tool-icon"><i class="fa-solid fa-cloud-arrow-down"></i></span>
-                                                <span class="acu-set-tool-name">检查与自动更新</span>
-                                            </span>
-                                            <i class="fa-solid fa-chevron-right acu-set-tool-arrow"></i>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div class="acu-set-section">
-                                    <div class="acu-set-section-title">缓存重置</div>
-                                    <div class="acu-set-card acu-set-danger-card">
-                                        <div class="acu-setting-row">
-                                            <div class="acu-setting-info">
-                                                <span class="acu-setting-label"><i class="fa-solid fa-trash-can"></i> 清空本地缓存</span>
-                                            </div>
-                                            <button type="button" id="cfg-clear-local-cache" class="acu-setting-action-btn acu-btn-danger-ghost">
-                                                <i class="fa-solid fa-eraser"></i><span>清空</span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </section>
-                            </div>
-                        </div>
+                    <div class="acu-prefs-tabs" role="tablist" aria-label="设置分类">
+                        ${SETTINGS_TABS.map(tab => `<button type="button" class="acu-prefs-tab ${initialTab === tab.id ? 'active' : ''}" role="tab" aria-selected="${initialTab === tab.id ? 'true' : 'false'}" data-settings-tab="${escapeAttr(tab.id)}">${escapeHtml(tab.label)}</button>`).join('')}
                     </div>
+                    <div class="acu-settings-pane">
+                        ${SETTINGS_TABS.map(tab => `
+                            <section class="acu-prefs-panel" role="tabpanel" data-settings-panel="${escapeAttr(tab.id)}" data-label="${escapeAttr(tab.label)}" ${initialTab === tab.id ? '' : 'hidden'}>
+                                ${panelBodies[tab.id].join('')}
+                            </section>
+                        `).join('')}
+                        <div class="acu-prefs-empty" id="acu-prefs-empty" hidden>没有找到相关设置</div>
+                    </div>
+                    <input type="file" id="acu-spec-import-file" accept=".json,application/json" hidden />
                 </div>
 
                 <!-- 清空本地缓存确认框 -->
@@ -21726,81 +21511,101 @@
 
         const refreshTableManagerList = () => {
             $dialog.find('#acu-table-manager-list').html(buildTableManagerHtml());
+            reapplySearch();
         };
         const refreshActionManagerList = () => {
             $dialog.find('#acu-action-manager-list').html(buildActionManagerHtml());
+            reapplySearch();
         };
         const refreshSpecializeRulesList = () => {
             $dialog.find('#acu-spec-rules-list').html(buildSpecRulesHtml());
+            reapplySearch();
         };
         const refreshSpecializeOverridesList = () => {
             $dialog.find('#acu-spec-overrides-list').html(buildSpecOverridesHtml());
+            reapplySearch();
         };
 
-        // 左侧/顶部横向分类导航切换并记忆当前分类（支持桌面窄屏滚轮左右滚动与鼠标拖动平移）
-        const $settingsSidebar = $dialog.find('.acu-settings-sidebar');
-        let sidebarDragMoved = false;
-        $settingsSidebar.on('wheel', function (e) {
-            const ev = e.originalEvent || e;
-            if (!ev) return;
-            const maxLeft = this.scrollWidth - this.clientWidth;
-            if (maxLeft <= 1) return;
-            const delta = Math.abs(ev.deltaX || 0) > Math.abs(ev.deltaY || 0) ? ev.deltaX : ev.deltaY;
-            if (!delta) return;
-            this.scrollLeft = Math.max(0, Math.min(maxLeft, this.scrollLeft + delta));
-            e.preventDefault();
-        });
-        $settingsSidebar.on('pointerdown', function (e) {
-            const pe = e.originalEvent || e;
-            if (!pe || (pe.pointerType === 'mouse' && pe.button !== 0)) return;
-            const bar = this;
-            if (bar.scrollWidth - bar.clientWidth <= 1) return;
-            const startX = pe.clientX;
-            const startScroll = bar.scrollLeft;
-            sidebarDragMoved = false;
-            const ns = `${EVENT_NS}_sbdrag_${Date.now()}`;
-            const onMove = mv => {
-                const m = mv.originalEvent || mv;
-                if (!m || typeof m.clientX !== 'number') return;
-                const dx = m.clientX - startX;
-                if (!sidebarDragMoved && Math.abs(dx) < 6) return;
-                sidebarDragMoved = true;
-                bar.scrollLeft = startScroll - dx;
-            };
-            const onUp = () => {
-                $(getHostDocument()).off(`pointermove${ns} pointerup${ns} pointercancel${ns}`);
-                if (sidebarDragMoved) {
-                    setTimeout(() => { sidebarDragMoved = false; }, 120);
+        // 分类切换（记忆当前分类）与跨分类搜索
+        const $searchInput = $dialog.find('#acu-prefs-search-input');
+        let currentTabId = initialTab;
+        let searchQuery = '';
+
+        const SEARCH_ITEM_SELECTOR = '.acu-setting-row, .acu-set-link, .acu-table-manager-item, .acu-spec-override-row, .acu-spec-rule-card';
+        const SEARCH_TEXT_SELECTOR = '.acu-setting-label, .acu-setting-segmented-option, .acu-set-link-name, .acu-table-item-name, .acu-spec-override-name, .acu-spec-rule-title';
+
+        const applySearch = () => {
+            const root = $dialog.find('.acu-prefs-dialog')[0];
+            if (!root || typeof root.querySelectorAll !== 'function') return;
+            root.classList.toggle('is-searching', Boolean(searchQuery));
+            for (const el of root.querySelectorAll('.is-filtered-out')) el.classList.remove('is-filtered-out');
+            let hitCount = 0;
+            for (const panel of root.querySelectorAll('.acu-prefs-panel')) {
+                panel.hidden = !searchQuery && panel.dataset.settingsPanel !== currentTabId;
+                if (!searchQuery) continue;
+                let panelHits = 0;
+                for (const section of panel.querySelectorAll('.acu-set-section')) {
+                    const titleHit = section.querySelector('.acu-set-section-title').textContent.toLowerCase().includes(searchQuery);
+                    let sectionHits = 0;
+                    for (const item of section.querySelectorAll(SEARCH_ITEM_SELECTOR)) {
+                        // 上级开关关闭时隐藏的从属设置不算命中
+                        if (item.closest('[hidden]')) continue;
+                        const text = (item.matches(SEARCH_TEXT_SELECTOR) ? [item] : [...item.querySelectorAll(SEARCH_TEXT_SELECTOR)])
+                            .map(el => el.textContent).join(' ').toLowerCase();
+                        if (titleHit || text.includes(searchQuery)) sectionHits++;
+                        else item.classList.add('is-filtered-out');
+                    }
+                    if (sectionHits === 0) section.classList.add('is-filtered-out');
+                    panelHits += sectionHits;
                 }
-            };
-            $(getHostDocument()).on(`pointermove${ns}`, onMove).on(`pointerup${ns} pointercancel${ns}`, onUp);
-        });
-        $settingsSidebar.on('click', '.acu-settings-nav-item', function () {
-            if (sidebarDragMoved) return;
-            const tabId = String($(this).attr('data-settings-tab') || 'appearance');
-            const tabMeta = SETTINGS_TABS.find(t => t.id === tabId) || SETTINGS_TABS[0];
-            $dialog.find('.acu-settings-nav-item').removeClass('active');
-            $(this).addClass('active');
-            $dialog.find('#acu-settings-pane-title').text(tabMeta.label);
-            try {
-                if (typeof this.scrollIntoView === 'function') {
-                    this.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-                }
-                const paneDom = $dialog.find('.acu-settings-pane')[0];
-                if (paneDom) paneDom.scrollTop = 0;
-            } catch {
-                // ignore
+                if (panelHits === 0) panel.classList.add('is-filtered-out');
+                hitCount += panelHits;
             }
-            $dialog.find('.acu-settings-panel').prop('hidden', true);
-            $dialog.find(`.acu-settings-panel[data-settings-panel="${tabId}"]`).prop('hidden', false);
-            if (tabId === 'tables') {
+            root.querySelector('#acu-prefs-empty').hidden = !searchQuery || hitCount > 0;
+        };
+        const reapplySearch = () => {
+            if (searchQuery) applySearch();
+        };
+
+        const scrollPaneToTop = () => {
+            const pane = $dialog.find('.acu-settings-pane')[0];
+            if (pane) pane.scrollTop = 0;
+        };
+
+        $searchInput.on('input', function () {
+            searchQuery = String($(this).val() || '').trim().toLowerCase();
+            applySearch();
+            scrollPaneToTop();
+        });
+        $searchInput.on('keydown', function (e) {
+            if (e.key !== 'Escape' || !searchQuery) return;
+            // 有搜索内容时 Esc 先清空搜索，再按一次才关闭设置
+            e.preventDefault();
+            e.stopPropagation();
+            $(this).val('');
+            searchQuery = '';
+            applySearch();
+        });
+
+        $dialog.find('.acu-prefs-tabs').on('click', '.acu-prefs-tab', function () {
+            currentTabId = String($(this).attr('data-settings-tab') || 'appearance');
+            $searchInput.val('');
+            searchQuery = '';
+            $dialog.find('.acu-prefs-tab').removeClass('active').attr('aria-selected', 'false');
+            $(this).addClass('active').attr('aria-selected', 'true');
+            if (typeof this.scrollIntoView === 'function') {
+                this.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+            }
+            applySearch();
+            scrollPaneToTop();
+            if (currentTabId === 'tables') {
                 refreshTableManagerList();
                 refreshActionManagerList();
-            } else if (tabId === 'specialize') {
+            } else if (currentTabId === 'specialize') {
                 refreshSpecializeRulesList();
                 refreshSpecializeOverridesList();
             }
-            saveSettingsActiveTab(tabId);
+            saveSettingsActiveTab(currentTabId);
         });
 
         const applyDialogThemeClass = newTheme => {
@@ -22808,7 +22613,7 @@
     const { computeDiffMap, countSnapshotDataRows, crudService, isLikelyPoisonedBaseline, isRowDeleteBlockedByLock, processJsonData, readHistoricalTableSnapshot, readTableDataSnapshot, } = __require('./data.js');
     const { pushDebugLog } = __require('./debugTools.js');
     const { isDiceCharPreviewEnabled } = __require('./diceCompat.js');
-    const { addTagToFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, toggleBookmarkRow, toggleFavoriteRow, } = __require('./favorites.js');
+    const { addTagToFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, adoptLegacyBookmarks, toggleBookmarkRow, findTablesForFavorite, getFavorite, removeFavorite, syncFavoritesWithTables, updateFavoriteCells, } = __require('./favorites.js');
     const { hydrateCustomIconsIn } = __require('./iconPresets.js');
     const { applyActiveRegexPresetToDatabase, isRegexAutoApplyEnabled, } = __require('./tableRegex.js');
     const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, getLatestHistoryFloorForBaseline, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
@@ -22816,7 +22621,7 @@
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, syncViewportOptionsBounds, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
     const { readLiveVariablesSnapshot, renderVariablesPanelHtml, } = __require('./variablesPanel.js');
     const { getSillyTavernSettingsHandle, getSyncedNamespaceSignature, invalidateAllCaches, registerKeyWriteListener, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
-    const { getActiveTabState, getConfig, getFloatingPos, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSnapshotRevision, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveConfig, saveContextSnapshot, saveDashConfig, saveFloatingPos, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
+    const { getActiveTabState, getConfig, getFloatingPos, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSnapshotRevision, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveContextSnapshot, saveDashConfig, saveFloatingPos, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
     const { STYLE_IDS, applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, injectDatabaseStyles, installMainStyles, syncDatabaseNoticeBubble, uninstallAllStyles, } = __require('./styles.js');
     const { resolveSpecializedOptionTables } = __require('./specialize.js');
     const { renderTablePanelHtml } = __require('./tableView.js');
@@ -22864,9 +22669,13 @@
             pendingDeletes: new Map(), // key: `${sheetKey}::${rowId}` -> { sheetKey, tableName, rowId }
             currentPage: 1,
             searchTerm: '',
-            panelScrollTop: 0,
+            panelScroll: null,
+            tabViews: new Map(), // 页签 -> { page, scroll }：切走或收起后再打开时回到原来的页码与位置
             hideOptionsUntilUpdate: false,
             lastOptionSignature: '',
+            lastWrapperEl: null,
+            lastWrapperSignature: '',
+            pendingRenderAfterCompose: false,
             sortSelectedEl: null,
             isComposingSearch: false,
         };
@@ -22965,7 +22774,8 @@
             state.dashSearchTerm = '';
             state.searchTerm = '';
             state.currentPage = 1;
-            state.panelScrollTop = 0;
+            state.panelScroll = null;
+            state.tabViews.clear();
             state.hideOptionsUntilUpdate = false;
             state.lastOptionSignature = '';
             return true;
@@ -23063,7 +22873,7 @@
                     scheduleFillCycleSettle();
                     if (wasBusy && !state.isEditingOrder && state.inFlightWrites === 0) {
                         state.rawData = null;
-                        renderInterface(true);
+                        renderInterface(true, { passive: true });
                     }
                 }
             }, 1000);
@@ -23159,6 +22969,10 @@
                 state.regularTables = processed.tablesByName;
                 state.regularOrderedNames = processed.orderedNames;
                 state.processedRevision = state.dataRevision;
+                if (currRowCount > 0) {
+                    adoptLegacyBookmarks(state.tablesByName);
+                    syncFavoritesWithTables(state.tablesByName);
+                }
             }
 
             const config = getConfig();
@@ -23589,7 +23403,40 @@
             }
         };
 
-        const renderActiveTablePanelOnly = () => {
+        /** 记录面板滚动位置：横向布局下为整排卡片的左右位置，以及每张长卡片内部的上下位置 */
+        const capturePanelScroll = () => {
+            const $ = getJQ();
+            const panel = $ && $('#acu-data-area').find('.acu-panel-content')[0];
+            if (!panel || typeof panel.querySelectorAll !== 'function') return null;
+            const cards = new Map();
+            for (const card of panel.querySelectorAll('.acu-data-card')) {
+                if (card.scrollTop > 0) cards.set(`${card.dataset.sheetKey}::${card.dataset.rowId}`, card.scrollTop);
+            }
+            return { left: panel.scrollLeft, top: panel.scrollTop, cards };
+        };
+
+        const restorePanelScroll = scroll => {
+            const $ = getJQ();
+            const panel = scroll && $ && $('#acu-data-area').find('.acu-panel-content')[0];
+            if (!panel) return;
+            if (scroll.left > 0) panel.scrollLeft = scroll.left;
+            if (scroll.top > 0) panel.scrollTop = scroll.top;
+            if (scroll.cards.size === 0) return;
+            for (const card of panel.querySelectorAll('.acu-data-card')) {
+                const top = scroll.cards.get(`${card.dataset.sheetKey}::${card.dataset.rowId}`);
+                if (top) card.scrollTop = top;
+            }
+        };
+
+        const rememberTabView = () => {
+            const tab = getActiveTabState();
+            if (!tab) return;
+            // 搜索结果的页码与位置对完整列表没有意义，不记录
+            if (state.searchTerm) state.tabViews.delete(tab);
+            else state.tabViews.set(tab, { page: state.currentPage, scroll: capturePanelScroll() });
+        };
+
+        const renderActiveTablePanelOnly = ({ keepScroll = true } = {}) => {
             if (state.isResizingPanel) {
                 state.pendingRenderAfterResize = true;
                 return;
@@ -23600,6 +23447,7 @@
             const config = getConfig();
             const $area = $('#acu-data-area');
             if (!$area.length || !activeTab) return;
+            const scroll = keepScroll ? capturePanelScroll() : null;
 
             if (activeTab === TAB_DASHBOARD && config.dashboardPosition === 'panel') {
                 $area.html(renderDashboardHtml(state.regularTables, {
@@ -23634,9 +23482,45 @@
             hydrateCustomIconsIn($area[0]);
             updateChangesNavBadge();
             schedulePanelBoundsSync();
+            restorePanelScroll(scroll);
         };
 
-        const renderInterface = (forceRefresh = false) => {
+        const isSearchInputFocused = () => {
+            const id = getHostDocument()?.activeElement?.id;
+            return typeof id === 'string' && /^acu-(?:[a-z]+-)?search-input$/.test(id);
+        };
+
+        /** 整块重建导航与面板 DOM，并保留正在使用的搜索框焦点与光标 */
+        const replaceWrapperHtml = ($wrapper, html) => {
+            const doc = getHostDocument();
+            const focused = isSearchInputFocused() ? doc.activeElement : null;
+            const caret = focused ? { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd } : null;
+            $wrapper.html(html);
+            // 旧输入框已销毁，不会再触发 compositionend，必须复位，否则搜索框会一直忽略输入
+            state.isComposingSearch = false;
+            state.isComposingDashSearch = false;
+            if (!caret) return;
+            const next = doc.getElementById(caret.id);
+            if (!next || typeof next.focus !== 'function') return;
+            next.focus({ preventScroll: true });
+            try {
+                next.setSelectionRange(caret.start, caret.end);
+            } catch {
+                // ignore
+            }
+        };
+
+        const flushRenderAfterCompose = () => {
+            if (!state.pendingRenderAfterCompose) return;
+            state.pendingRenderAfterCompose = false;
+            renderInterface(false, { passive: true });
+        };
+
+        /**
+         * passive：由数据库通知、聊天事件等后台触发的刷新。内容与当前界面一致时不重建 DOM，
+         * 用户正在用输入法输入搜索词时推迟到输入结束
+         */
+        const renderInterface = (forceRefresh = false, { passive = false } = {}) => {
             if (state.disposed) return;
             if (state.isResizingPanel) {
                 state.pendingRenderAfterResize = true;
@@ -23646,12 +23530,13 @@
             if (!$) return;
 
             try {
-                const $lastPanel = $('.acu-panel-content');
-                if ($lastPanel.length) {
-                    state.panelScrollTop = $lastPanel.scrollTop();
-                }
+                state.panelScroll = capturePanelScroll();
 
                 refreshDataState(forceRefresh);
+                if (passive && (state.isComposingSearch || state.isComposingDashSearch) && isSearchInputFocused()) {
+                    state.pendingRenderAfterCompose = true;
+                    return;
+                }
                 const config = getConfig();
                 const hiddenTables = getHiddenTables();
                 const orderedNavKeys = getOrderedNavKeys(state.regularOrderedNames, state.regularTables, config);
@@ -23797,14 +23682,25 @@
                 const hideHScrollCls = config.showHorizontalScrollbar === false ? 'acu-hide-horizontal-scrollbar' : '';
                 const visiblePanelCls = showPanel ? 'acu-has-visible-panel' : '';
                 const wrapperClassStr = `acu-wrapper ${ROOT_CLASS} ${themeClass} ${layoutClass} ${posModeCls} ${visiblePanelCls} ${hideHScrollCls}`.replace(/\s+/g, ' ').trim();
-                if ($wrapper.length) {
+                // acu-no-anim 只取决于面板此前是否可见，不算内容变化
+                const wrapperSignature = [wrapperClassStr, cssVarsInline, wrapperInnerHtml.replace('acu-no-anim', '')].join('\n');
+                const isUnchanged = passive
+                    && $wrapper.length > 0
+                    && $wrapper[0] === state.lastWrapperEl
+                    && wrapperSignature === state.lastWrapperSignature;
+                if (isUnchanged) {
+                    // 界面已是最新，跳过重建
+                } else if ($wrapper.length) {
                     $wrapper
                         .attr('class', wrapperClassStr)
-                        .attr('style', cssVarsInline)
-                        .html(wrapperInnerHtml);
+                        .attr('style', cssVarsInline);
+                    replaceWrapperHtml($wrapper, wrapperInnerHtml);
                 } else {
                     $wrapper = $(`<div class="${escapeAttr(wrapperClassStr)}" style="${escapeAttr(cssVarsInline)}">${wrapperInnerHtml}</div>`);
                 }
+
+                state.lastWrapperEl = $wrapper[0] || null;
+                state.lastWrapperSignature = wrapperSignature;
 
                 const $anchor = getAnchorContainer(config);
                 if ($wrapper.parent()[0] !== $anchor[0]) {
@@ -23836,12 +23732,12 @@
                     $('.acu-embedded-options-container').remove();
                 }
 
-                if (state.panelScrollTop > 0) {
-                    $('.acu-panel-content').scrollTop(state.panelScrollTop);
-                }
                 if (showPanel) schedulePanelBoundsSync();
-                hydrateCustomIconsIn($wrapper[0]);
-                state.sortSelectedEl = null;
+                if (!isUnchanged) restorePanelScroll(state.panelScroll);
+                if (!isUnchanged) {
+                    hydrateCustomIconsIn($wrapper[0]);
+                    state.sortSelectedEl = null;
+                }
             } catch (err) {
                 console.error('[ACU-FE] 界面渲染异常:', err);
                 pushDebugLog('error', '界面渲染异常', err?.message || String(err));
@@ -23854,6 +23750,7 @@
             const $chat = $('#chat');
             const prevScroll = $chat.length ? $chat.scrollTop() : 0;
 
+            rememberTabView();
             $('#acu-data-area').removeClass('acu-no-anim visible');
             $(`.acu-wrapper.${ROOT_CLASS}`).removeClass('acu-has-visible-panel');
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
@@ -23876,13 +23773,15 @@
         const switchTab = tableName => {
             const $ = getJQ();
             if (!$) return;
+            if ($('#acu-data-area').hasClass('visible')) rememberTabView();
+            const savedView = state.tabViews.get(tableName) || null;
             state.isMultiSelectMode = false;
             state.isDashEditing = false;
             state.dashSearchTerm = '';
             state.pendingDeletes.clear();
-            state.currentPage = 1;
+            state.currentPage = savedView ? savedView.page : 1;
             state.searchTerm = '';
-            state.panelScrollTop = 0;
+            state.panelScroll = null;
 
             const config = getConfig();
             const $area = $('#acu-data-area');
@@ -23956,6 +23855,7 @@
             }
             schedulePanelBoundsSync();
             hydrateCustomIconsIn($area[0]);
+            restorePanelScroll(savedView && savedView.scroll);
 
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`).removeClass('active');
             $(`.acu-wrapper.${ROOT_CLASS} .acu-nav-btn`)
@@ -23975,7 +23875,9 @@
                     setTimeout(() => {
                         if (!state.disposed && state.inFlightWrites === 0 && !state.isEditingOrder) {
                             state.rawData = null;
-                            renderInterface(true);
+                            refreshDataState(true);
+                            syncFavoritesWithTables(state.tablesByName, { followSource: true });
+                            renderInterface(false, { passive: true });
                         }
                     }, 60);
                 }
@@ -24103,7 +24005,17 @@
                 state.rawData = null;
                 refreshDataState(true);
                 renderInterface(false);
-                if (res.deleted > 0) {
+                // 以刷新后的真实数据核对结果：行仍存在就如实报错，不提示「已删除」（无 row_id 的行按下标编号，删后会前移，不参与核对）
+                const stillPresent = list.filter(item => {
+                    if (String(item.rowId).startsWith('__idx_')) return false;
+                    const table = state.tablesByKey[item.sheetKey] || state.tablesByName[item.tableName];
+                    return (table?.rows || []).some(r => String(r.rowId) === String(item.rowId));
+                }).length;
+                const undeleted = Math.max(res.failed || 0, stillPresent - (res.skippedLocked || 0));
+                if (res.deleted > 0 && undeleted > 0) {
+                    showToast('error', `有 ${undeleted} 条记录删除未生效，仍在数据库中，请刷新后重试`);
+                    pushDebugLog('error', `删除未生效：${undeleted} 条记录仍在数据库中`);
+                } else if (res.deleted > 0) {
                     const extra = res.skippedLocked > 0 ? `（跳过 ${res.skippedLocked} 条已锁定行）` : '';
                     const deletedIdSet = new Set(list.map(item => `${item.sheetKey}::${String(item.rowId)}`));
                     const trackedInReview = state.changesList.some(
@@ -24383,6 +24295,9 @@
 
             const $body = $('body');
             const rootSel = `.acu-wrapper.${ROOT_CLASS}`;
+
+            // 酒馆在 document 上监听横滑手势来切换/重新生成回复，且不区分起点；在面板内横向滚动时不能让它收到
+            $body.on(`swiped-left${EVENT_NS} swiped-right${EVENT_NS}`, `.${ROOT_CLASS}`, e => e.stopPropagation());
 
             // 点击面板外部自动收起悬浮数据窗
             $(doc).on(`click${EVENT_NS}`, e => {
@@ -24752,7 +24667,7 @@
                 else list.push(tName);
                 saveReverseOrderTables(list);
                 state.currentPage = 1;
-                renderActiveTablePanelOnly();
+                renderActiveTablePanelOnly({ keepScroll: false });
             });
 
             $body.on(`click${EVENT_NS}`, `${rootSel} #acu-btn-switch-style`, function (e) {
@@ -24786,6 +24701,7 @@
                 state.searchTerm = String($(this).val() || '');
                 state.currentPage = 1;
                 debouncedSearchUpdate();
+                flushRenderAfterCompose();
             });
             $body.on(`input${EVENT_NS}`, `${rootSel} #acu-search-input`, function () {
                 if (state.isComposingSearch) return;
@@ -24801,8 +24717,7 @@
                 const page = Number($(this).attr('data-page'));
                 if (!Number.isInteger(page) || page < 1) return;
                 state.currentPage = page;
-                state.panelScrollTop = 0;
-                renderActiveTablePanelOnly();
+                renderActiveTablePanelOnly({ keepScroll: false });
             });
 
             // 卡片多选与复选框
@@ -24820,16 +24735,19 @@
                 const $btn = $(this);
                 const tableName = String($btn.attr('data-tname') || '');
                 const rowId = String($btn.attr('data-rowid') || '');
-                if (!tableName || !rowId) return;
-                toggleBookmarkRow(tableName, rowId);
-                renderActiveTablePanelOnly();
+                const table = state.tablesByName[tableName];
+                const row = table && table.rows.find(r => String(r.rowId) === rowId);
+                if (!row) return;
+                toggleBookmarkRow(table, row);
+                // 书签会改变排列顺序，原来的滚动位置不再对应
+                renderActiveTablePanelOnly({ keepScroll: false });
             });
 
             // 收藏夹 & 标签面板交互
             $body.on(`click${EVENT_NS}`, `${rootSel} [data-fav-tag]`, function (e) {
                 e.stopPropagation();
                 state.favActiveTag = String($(this).attr('data-fav-tag') || '');
-                renderActiveTablePanelOnly();
+                renderActiveTablePanelOnly({ keepScroll: false });
             });
             $body.on(`input${EVENT_NS}`, `${rootSel} #acu-fav-search-input`, function () {
                 state.favSearchTerm = String($(this).val() || '');
@@ -24837,11 +24755,37 @@
             });
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-unstar-btn`, function (e) {
                 e.stopPropagation();
-                const tableName = String($(this).attr('data-tname') || '');
-                const rowId = String($(this).attr('data-rowid') || '');
-                if (!tableName || !rowId) return;
-                toggleFavoriteRow({ tableName, rowId });
+                removeFavorite(String($(this).attr('data-fav-id') || ''));
                 renderActiveTablePanelOnly();
+            });
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-edit-btn`, function (e) {
+                e.stopPropagation();
+                const fav = getFavorite(String($(this).attr('data-fav-id') || ''));
+                if (!fav) return;
+                // 编辑弹窗沿用表格的列约定：第 0 列为 row_id，不可编辑
+                const favTable = { name: fav.tableName, headers: ['row_id', ...fav.headers], visibleColIndices: fav.headers.map((_, i) => i + 1) };
+                showCardEditModal(favTable, { cells: ['', ...fav.cells] }, {
+                    title: `编辑收藏：${fav.tableName}`,
+                    onSave: values => {
+                        if (updateFavoriteCells(fav.id, values)) showToast('success', '收藏已保存');
+                        else showToast('error', '内容过大，收藏未保存');
+                        renderActiveTablePanelOnly();
+                    },
+                });
+            });
+            $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-send-btn`, function (e) {
+                e.stopPropagation();
+                const fav = getFavorite(String($(this).attr('data-fav-id') || ''));
+                if (!fav) return;
+                const choices = findTablesForFavorite(fav, state.regularTables);
+                if (choices.length === 0) {
+                    showToast('warning', '当前聊天没有列名相符的表格');
+                    return;
+                }
+                showAddRowModal(choices[0].table, {
+                    choices,
+                    onSubmit: (dataObj, table) => crudActions.insertNewRow(table, dataObj),
+                });
             });
             $body.on(`click${EVENT_NS}`, `${rootSel} .acu-fav-tag-remove`, function (e) {
                 e.stopPropagation();
@@ -25488,6 +25432,7 @@
                 state.isComposingDashSearch = false;
                 state.dashSearchTerm = String($(this).val() || '');
                 debouncedDashSearchUpdate();
+                flushRenderAfterCompose();
             });
             $body.on(`input${EVENT_NS}`, `${rootSel} #acu-dash-search-input`, function () {
                 if (state.isComposingDashSearch) return;
@@ -25737,7 +25682,8 @@
         const applyTableUpdatePayload = (incoming, meta) => {
             if (state.disposed || state.isEditingOrder || state.inFlightWrites > 0) return;
             refreshDataState(true, { incomingData: incoming });
-            renderInterface(false);
+            syncFavoritesWithTables(state.tablesByName, { followSource: true });
+            renderInterface(false, { passive: true });
             const metaNote = meta && typeof meta === 'object' && typeof meta.persisted === 'boolean'
                 ? (meta.persisted ? '已持久化' : '内存预览')
                 : '';
@@ -25816,7 +25762,7 @@
         const debouncedLifecycleRefresh = debounce(() => {
             if (state.disposed || state.isEditingOrder || state.inFlightWrites > 0) return;
             state.rawData = null;
-            renderInterface(true);
+            renderInterface(true, { passive: true });
         }, 320);
 
         const startHeadStyleObserver = () => {
