@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '优化行删除逻辑：单行与多选均支持一键直接删除（取消「待删除→再点保存」二次同意流程）+ 手动删除自动记入「审核」面板（支持查看原快照、一键恢复且无幽灵差异、或接受删除）+ 审核条目与对比弹窗均支持直接一键删除此行';
+const LATEST_CHANGELOG = '同列气泡统一优化改为按列用途判断：介绍、外貌、经历、地点、时间等文本列不再套气泡，类型、状态、程度等标签列和短值列才使用气泡，避免长文字气泡折成两行';
 
 const SCRIPT_META = {
     type: 'script',

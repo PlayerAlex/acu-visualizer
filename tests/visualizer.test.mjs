@@ -150,6 +150,7 @@ import {
 } from '../src/specialize.js';
 import {
     buildCharacterRefIndex,
+    getBadgeColumnKind,
     computeTableBadgeEligibleCols,
     formatCardTitleDisplay,
     formatDisplayHeader,
@@ -4157,8 +4158,8 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
             name: '全局状态表',
             orderNo: 0,
             content: [
-                ['row_id', '标识', '当前详细地点', '上轮场景时间', '经过的时间'],
-                ['1', '全局状态', '偏院客房', '纪元127年10月12日 19:20', '25分'],
+                ['row_id', '标识', '当前详细地点', '上轮场景时间', '经过的时间', '当前天气'],
+                ['1', '全局状态', '偏院客房', '纪元127年10月12日 19:20', '25分', '小雨'],
             ],
         },
     });
@@ -4168,6 +4169,7 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
         `${statusTbl.key}::cell::1::2`,
         `${statusTbl.key}::cell::1::3`,
         `${statusTbl.key}::cell::1::4`,
+        `${statusTbl.key}::cell::1::5`,
     ]);
     const hlHtml = renderTablePanelHtml(
         statusTbl,
@@ -4183,7 +4185,7 @@ test('V14.95: GitHub+多CDN自动更新体系、刷新首帧零白边缓存、�
     );
     assert.ok(hlHtml.includes('<span class="acu-title-inner">全局状态</span>'), '卡片标题应使用 .acu-title-inner 包裹以实现紧贴高亮');
     assert.ok(
-        hlHtml.includes('<div class="acu-card-value acu-highlight-changed"><span class="acu-badge acu-badge-neutral">偏院客房</span></div>'),
+        hlHtml.includes('<div class="acu-card-value acu-highlight-changed"><span class="acu-badge acu-badge-neutral">小雨</span></div>'),
         '气泡值应保留为 .acu-card-value 直接子元素以保持 1px Flex 对齐与胶囊自身高亮'
     );
     assert.ok(
@@ -4671,4 +4673,42 @@ test('V15.01: 一键即时删行（取消二次同意）、手动删除自动记
         clearStorageCacheForTests();
         resetKvStoreForTests();
     }
+});
+
+test('V15.02: 同列气泡统一优化按列用途判断（自由文本列始终纯文本，标签列与短值列才套气泡）', () => {
+    for (const h of ['一句话介绍', '身份', '外貌特征', '穿着打扮', '当前详细地点', '次要地区', '状态与位置', '状态描述', '相关时间', '相处进展']) {
+        assert.equal(getBadgeColumnKind(h), 'text', `${h} 应为自由文本列`);
+    }
+    for (const h of ['类型', '地点类型', '地点状态', '当前状态', '在场状态', '重要程度', '熟练度', '当前立场', '性别', '内容类型（选填）']) {
+        assert.equal(getBadgeColumnKind(h), 'label', `${h} 应为标签列`);
+    }
+    assert.equal(getBadgeColumnKind('当前天气'), 'auto');
+
+    const { tablesByName } = processJsonData({
+        mate: { type: 'chatSheets', version: 2 },
+        sheet_npc: {
+            uid: 'sheet_npc',
+            name: '重要角色表',
+            orderNo: 0,
+            content: [
+                ['row_id', '姓名', '一句话介绍', '在场状态', '当前状态', '口味', '好感', '标签'],
+                ['1', '赵师傅', '城东修理厂老板', '在场', '待处理', '清淡', '85', '剑术;骑术'],
+                ['2', '何敏', '班主任', '离场', '已经超过八个字的状态', '偏爱街角面馆', '90,[0,100] 信赖', '木工'],
+            ],
+        },
+    });
+    const table = tablesByName['重要角色表'];
+    const config = { ...DEFAULT_CONFIG, diceUnifiedBadge: true, diceNumericBadge: true };
+    const cols = computeTableBadgeEligibleCols(table, config);
+    assert.equal(cols.get(2), false, '介绍列即使全部很短也不套气泡');
+    assert.equal(cols.get(3), true, '状态列应套气泡');
+    assert.equal(cols.get(4), false, '标签列有一项超过 8 字时整列纯文本');
+    assert.equal(cols.get(5), true, '普通列全部不超过 6 字时套气泡');
+    assert.equal(cols.get(6), true, '数字与复合数值混排时统一套气泡');
+    assert.equal(cols.get(7), true, '分号短标签与单个短词混排时统一套气泡');
+
+    const render = (rawHeaderName, cell, cfg) => renderDiceCellContent({ rawHeaderName, cell, config: cfg }).contentHtml;
+    assert.equal(render('一句话介绍', '班主任', config), '班主任', '未传列统计时介绍列也保持纯文本');
+    assert.equal(render('一句话介绍', '学生;班长', config).includes('acu-badge'), false, '介绍列不拆成短标签');
+    assert.ok(render('一句话介绍', '班主任', { ...config, diceUnifiedBadge: false }).includes('acu-badge'), '关闭开关后保留原版 6 字规则');
 });

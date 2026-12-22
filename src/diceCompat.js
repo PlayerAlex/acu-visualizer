@@ -36,6 +36,15 @@ const NUMERIC_RANGE_COMPOUND_RE = /^(-?\d+(?:\.\d+)?%?(?:\/-?\d+(?:\.\d+)?)?)\s*
 const NUMERIC_FRACTION_DESC_RE = /^(\d+(?:\.\d+)?\/\d+(?:\.\d+)?)\s*[,，]\s*(.+)$/;
 const BADGE_SENTENCE_PUNCT_RE = /[，,。！？；;!?\n]/;
 const BADGE_TIMESTAMP_RE = /\d{1,2}:\d{2}/;
+const BADGE_LABEL_MAX_WIDTH = 8;
+const BADGE_AUTO_MAX_WIDTH = 6;
+const BADGE_LABEL_HEADER_RE = /(?:类型|类别|分类|种类|状态|程度|熟练度|等级|级别|品质|稀有度|阶段|立场|阵营|性别)$/;
+const BADGE_TEXT_HEADER_KEYWORDS = [
+    '介绍', '简介', '描述', '说明', '详情', '内容', '备注', '概览', '纪要', '摘要', '总结', '对话', '日记',
+    '身份', '外貌', '外观', '长相', '特征', '穿着', '打扮', '衣着', '想法', '心理', '近况', '经历', '背景', '过往',
+    '来历', '由来', '意义', '寓意', '进展', '结果', '影响', '原因', '走向', '大纲', '指导', '环境', '财物',
+    '地点', '位置', '地区', '区域', '时间', '日期', '期限',
+];
 const BADGE_DATE_RE = /\d{2,4}[年/\-.]\d{1,2}[月/\-.]\d{1,2}/;
 
 const CHARACTER_TABLE_KEYWORDS = [
@@ -71,21 +80,50 @@ export function isDiceUnifiedBadgeEnabled(config) {
     return isDiceDisplayCompatEnabled(config) && config?.diceUnifiedBadge !== false;
 }
 
-export function isConciseShortBadgeCandidate(text) {
+/** 气泡文字宽度：中文等宽字符计 1，英文数字等窄字符计 0.5 */
+function getBadgeTextWidth(text) {
+    let width = 0;
+    for (const ch of text) width += ch.codePointAt(0) > 0xff ? 1 : 0.5;
+    return width;
+}
+
+/**
+ * 按列名判断该列用途（开启「同列气泡统一优化」时生效）：
+ * - label：类型 / 状态 / 程度等标签列，适合气泡
+ * - text：介绍 / 外貌 / 经历 / 地点 / 时间等自由文本列，始终纯文本，不随内容长短来回变
+ * - auto：其余列，按内容长度判断
+ * 标签后缀优先，因此「地点类型」「内容状态」仍是标签列
+ */
+export function getBadgeColumnKind(headerName) {
+    const header = formatDisplayHeader(headerName).toLowerCase();
+    if (!header) return 'auto';
+    if (BADGE_LABEL_HEADER_RE.test(header)) return 'label';
+    if (BADGE_TEXT_HEADER_KEYWORDS.some(kw => header.includes(kw))) return 'text';
+    return 'auto';
+}
+
+export function isConciseShortBadgeCandidate(text, maxWidth = BADGE_LABEL_MAX_WIDTH) {
     const str = String(text ?? '').trim();
     if (!str) return false;
-    if (str.length > 12) return false;
+    if (getBadgeTextWidth(str) > maxWidth) return false;
     if (str.includes('http://') || str.includes('https://')) return false;
     if (BADGE_SENTENCE_PUNCT_RE.test(str)) return false;
     if (BADGE_TIMESTAMP_RE.test(str) || BADGE_DATE_RE.test(str)) return false;
     return true;
 }
 
+/** 分号分隔且每项 ≤ 6 字的短标签；不符合时返回空数组 */
+function parseShortTags(text) {
+    if (!/[;；]/.test(text) || text.includes('http') || text.includes('\n')) return [];
+    const parts = text.split(/[;；]/).map(s => s.trim()).filter(s => s && !isDiceInvalidValue(s));
+    return parts.length > 1 && parts.every(p => p.length <= 6) ? parts : [];
+}
+
 /**
- * 统计整张表各列是否适合统一渲染为气泡（开启「同列气泡统一优化」时生效）：
- * - 扫描该列所有有效非空值（跳过空值、auto_merged 与无效占位符）
- * - 仅当同列全部有效值都能作为简洁气泡展示（≤ 12 字、不含句中标点/换行/时间日期/URL，且不会因纯数字关闭而一边有气泡一边无气泡）时，整列统一开启气泡
- * - 只要同列出现长文本叙述句或无法套气泡的项，整列统一降级为纯文本，彻底消除同列「一边有气泡一边没有」的割裂感
+ * 统计整张表各列是否统一渲染为气泡（开启「同列气泡统一优化」时生效）：
+ * - 自由文本列始终纯文本
+ * - 标签列每项宽度 ≤ 8、其余列每项宽度 ≤ 6，且无句中标点/换行/时间日期/URL 时，整列统一套气泡
+ * - 同列只要有一项不符合，整列统一纯文本
  * @returns {Map<number, boolean>}
  */
 export function computeTableBadgeEligibleCols(table, config, playerName) {
@@ -99,6 +137,12 @@ export function computeTableBadgeEligibleCols(table, config, playerName) {
         : (Array.isArray(table.headers) ? table.headers.map((_, i) => i).filter(i => i > 0) : []);
 
     for (const cIdx of visibleCols) {
+        const kind = getBadgeColumnKind(normalizeCellValue(table.headers?.[cIdx]));
+        if (kind === 'text') {
+            map.set(cIdx, false);
+            continue;
+        }
+        const maxWidth = kind === 'label' ? BADGE_LABEL_MAX_WIDTH : BADGE_AUTO_MAX_WIDTH;
         let validCount = 0;
         let allCanBeBadged = true;
         for (const row of table.rows) {
@@ -107,15 +151,13 @@ export function computeTableBadgeEligibleCols(table, config, playerName) {
             const displayStr = replaceUserPlaceholders(raw, playerName);
             if (!displayStr || isDiceInvalidValue(displayStr)) continue;
             validCount++;
-            const isNumericToken = NUMERIC_VALUE_TOKEN_RE.test(displayStr) || NUMERIC_LEVEL_RE.test(displayStr);
-            if (isNumericToken) {
-                if (!numericBadgeOn) {
-                    allCanBeBadged = false;
-                    break;
-                }
-                continue;
-            }
-            if (!isConciseShortBadgeCandidate(displayStr)) {
+            const isNumeric = NUMERIC_VALUE_TOKEN_RE.test(displayStr)
+                || NUMERIC_LEVEL_RE.test(displayStr)
+                || Boolean(parseNumericCompoundValue(displayStr));
+            const canBeBadged = isNumeric
+                ? numericBadgeOn
+                : parseShortTags(displayStr).length > 0 || isConciseShortBadgeCandidate(displayStr, maxWidth);
+            if (!canBeBadged) {
                 allCanBeBadged = false;
                 break;
             }
@@ -288,11 +330,11 @@ export function lookupCharacterRef(charRefIndex, name, selfContext = null) {
 export function getDiceBadgeStyle(text, numericBadgeEnabled = false, options = null) {
     const str = String(text ?? '').trim();
     if (!str || str.includes('\n')) return '';
+    if (options?.unified && options.shortBadgeEligible === false) return '';
     if (NUMERIC_VALUE_TOKEN_RE.test(str) || NUMERIC_LEVEL_RE.test(str)) {
         return numericBadgeEnabled ? 'acu-badge-neutral' : '';
     }
     if (options && typeof options === 'object' && options.unified) {
-        if (options.shortBadgeEligible === false) return '';
         return isConciseShortBadgeCandidate(str) ? 'acu-badge-neutral' : '';
     }
     if (str.length <= 6 && !str.includes('http')) return 'acu-badge-neutral';
@@ -521,8 +563,9 @@ export function renderDiceCellContent({
     const activeCharRefIndex = isDiceCharPreviewEnabled(config) ? charRefIndex : null;
     const numericBadgeOn = isDiceNumericBadgeEnabled(config);
     const unifiedBadgeOn = isDiceUnifiedBadgeEnabled(config);
-    const badgeOpts = { unified: unifiedBadgeOn, shortBadgeEligible };
     const rawHeader = String(rawHeaderName ?? '').trim() || '属性';
+    const isTextCol = unifiedBadgeOn && getBadgeColumnKind(rawHeader) === 'text';
+    const badgeOpts = { unified: unifiedBadgeOn, shortBadgeEligible: isTextCol ? false : shortBadgeEligible };
     const headerName = formatDisplayHeader(rawHeader, diceCompat);
     const rawText = normalizeDisplayNewlines(normalizeCellValue(cell)).trim();
 
@@ -654,7 +697,7 @@ export function renderDiceCellContent({
             .split(/[;；]/)
             .map(s => s.trim())
             .filter(s => s && !isDiceInvalidValue(s));
-        if (parts.length > 1 && parts.every(p => p.length <= 6)) {
+        if (!isTextCol && parts.length > 1 && parts.every(p => p.length <= 6)) {
             const tagsHtml = parts.map(part => {
                 const subStyle = getDiceBadgeStyle(part, numericBadgeOn, badgeOpts) || 'acu-badge-neutral';
                 return `<span class="acu-badge ${subStyle}">${escapeHtml(part)}</span>`;
