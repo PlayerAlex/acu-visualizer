@@ -6,6 +6,7 @@
 
 import { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } from './constants.js';
 import { isValidThemeId } from './customThemes.js';
+import { getChatProgressMark } from './host.js';
 import {
     kvClearAllFrontendKeys,
     kvGetItem,
@@ -334,6 +335,7 @@ export function setDbBubbleSynced(synced) {
 /**
  * 持久化 + 内存级作用域审核基线快照：按 (chatId, characterId, groupId, isolationKey) 隔离
  * - 写入本机 localStorage（绝不膨胀酒馆 settings.json），刷新页面或脚本重载后审核差异依然完整保留
+ * - 基线不跨设备同步，因此附带记录时的聊天进度（_acuChatMark）：在别的设备上继续聊过后，本机旧基线据此识别为过期
  */
 const MAX_PERSISTED_SNAPSHOT_BYTES = 1800000;
 
@@ -373,27 +375,27 @@ function readPersistedSnapshotMap() {
     }
 }
 
+function writePersistedSnapshotMap(store) {
+    const serialized = JSON.stringify(store);
+    if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) return false;
+    kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, serialized);
+    // kvSetItem 不抛出配额错误，回读确认是否真正写入
+    return kvGetItem(STORAGE_KEYS.REVIEW_SNAPSHOT) === serialized;
+}
+
 function persistSnapshotEntry(contextKey, clonedData) {
     if (!contextKey || !clonedData) return;
     try {
-        const store = readPersistedSnapshotMap();
-        delete store[contextKey];
-        store[contextKey] = clonedData;
-        const keys = Object.keys(store);
-        while (keys.length > 3) {
-            const oldest = keys.shift();
-            if (oldest) delete store[oldest];
-        }
-        let serialized = JSON.stringify(store);
-        if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) {
-            // 仅保留当前聊天的快照，避免超出 localStorage 配额
-            const single = { [contextKey]: clonedData };
-            serialized = JSON.stringify(single);
-            if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) return;
-        }
-        kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, serialized);
+        const others = readPersistedSnapshotMap();
+        delete others[contextKey];
+        const otherKeys = Object.keys(others);
+        while (otherKeys.length > 2) delete others[otherKeys.shift()];
+        if (writePersistedSnapshotMap({ ...others, [contextKey]: clonedData })) return;
+        // 超出上限或配额不足：先只保留当前聊天；仍放不下就删掉本聊天的旧记录，避免下次打开时拿旧基线比较
+        if (writePersistedSnapshotMap({ [contextKey]: clonedData })) return;
+        writePersistedSnapshotMap(others);
     } catch {
-        // localStorage 配额不足时仍保留内存快照
+        // 落盘失败时仍保留内存快照
     }
 }
 
@@ -433,6 +435,8 @@ export function saveContextSnapshot(contextKey, rawTableData) {
     if (countLocalSnapshotRows(rawTableData) <= 0) return;
     const cloned = deepClone(rawTableData);
     cloned._acuSnapVer = 2;
+    const mark = getChatProgressMark();
+    if (mark) cloned._acuChatMark = mark;
     if (snapshotByContext.has(contextKey)) {
         snapshotByContext.delete(contextKey);
     }
@@ -443,6 +447,29 @@ export function saveContextSnapshot(contextKey, rawTableData) {
     }
     snapshotRevision++;
     persistSnapshotEntry(contextKey, cloned);
+}
+
+/** 基线内容不变，仅把聊天进度更新到当前（本机发送了消息，但因正在填表没有重新记录基线时使用） */
+export function touchContextSnapshot(contextKey) {
+    const snap = loadContextSnapshot(contextKey);
+    const mark = snap ? getChatProgressMark() : null;
+    if (!mark || snap._acuChatMark === mark) return;
+    snap._acuChatMark = mark;
+    persistSnapshotEntry(contextKey, snap);
+}
+
+export function dropContextSnapshot(contextKey) {
+    const persisted = readPersistedSnapshotMap();
+    let dirty = false;
+    for (const k of getContextKeyAliases(contextKey)) {
+        snapshotByContext.delete(k);
+        if (persisted[k]) {
+            delete persisted[k];
+            dirty = true;
+        }
+    }
+    if (dirty) kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(persisted));
+    snapshotRevision++;
 }
 
 /**

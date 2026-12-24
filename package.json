@@ -1,6 +1,6 @@
 {
   "name": "acu-visualizer-frontend",
-  "version": "15.0.8",
+  "version": "15.0.9",
   "description": "龙血玄黄·数据库 (AlbusKen/shujuku 2.2+) 可视化前端酒馆助手脚本",
   "type": "module",
   "private": true,

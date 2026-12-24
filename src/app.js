@@ -37,6 +37,7 @@ import {
     computeDiffMap,
     countSnapshotDataRows,
     crudService,
+    fillMissingSheetsFromLive,
     isLikelyPoisonedBaseline,
     isRowDeleteBlockedByLock,
     processJsonData,
@@ -67,6 +68,7 @@ import {
 } from './tableRegex.js';
 import {
     fillOrSendOptionText,
+    getChatProgressMark,
     getDB,
     getHistoryContextKey,
     getHostDocument,
@@ -109,6 +111,7 @@ import {
     syncLegacyLocalStorageToServer,
 } from './kvStore.js';
 import {
+    dropContextSnapshot,
     getActiveTabState,
     getConfig,
     getFloatingPos,
@@ -131,6 +134,7 @@ import {
     saveTableOrder,
     saveTableStyles,
     saveUiCollapsed,
+    touchContextSnapshot,
 } from './storage.js';
 import {
     STYLE_IDS,
@@ -159,6 +163,7 @@ export function createVisualizerApp() {
         initialized: false,
         disposed: false,
         contextKey: '',
+        baselineChecked: false, // 进入当前聊天后，是否已核对过审核基线对应的聊天进度
         rawData: null,
         dataRevision: 0,
         processedRevision: -1,
@@ -284,6 +289,7 @@ export function createVisualizerApp() {
         const nextKey = getHistoryContextKey();
         if (nextKey === state.contextKey) return false;
         state.contextKey = nextKey;
+        state.baselineChecked = false;
         state.rawData = null;
         state.dataRevision++;
         state.processedRevision = -1;
@@ -421,12 +427,12 @@ export function createVisualizerApp() {
         historyRecoveryAttempted.add(ctxKey);
         historyRecoveryPending.add(ctxKey);
         readHistoricalTableSnapshot(api, floor.prevIndex)
-            .then(histSnap => {
+            .then(rawHist => {
                 if (state.disposed || state.contextKey !== ctxKey) return;
                 if (loadContextSnapshot(ctxKey)) return;
                 const liveRaw = countSnapshotDataRows(state.rawData) > 0 ? state.rawData : fallbackRaw;
+                const histSnap = countSnapshotDataRows(rawHist) > 0 ? fillMissingSheetsFromLive(rawHist, liveRaw) : null;
                 const histValid = histSnap
-                    && countSnapshotDataRows(histSnap) > 0
                     && !isLikelyPoisonedBaseline(histSnap, liveRaw, { checkAllSnapshots: true });
                 if (histValid) {
                     saveContextSnapshot(ctxKey, histSnap);
@@ -437,9 +443,8 @@ export function createVisualizerApp() {
                     updateChangesNavBadge();
                     if (state.changesList.length > 0) {
                         pushDebugLog('info', `已从第 #${floor.prevIndex} 层历史快照恢复审核基线（检出 ${state.changesList.length} 处变更）`);
-                        if (getActiveTabState() === TAB_CHANGES) {
-                            renderActiveTablePanelOnly();
-                        }
+                        // 表格、仪表盘与选项都要显示高亮，不只刷新审核页
+                        if (!state.isEditingOrder) renderInterface(false, { passive: true });
                     }
                 } else if (liveRaw && countSnapshotDataRows(liveRaw) > 0) {
                     // 历史层快照为空模板或跨度过大（整库误判新增）时，直接以当前已加载数据落盘为干净基线，避免刷新页面全表高亮
@@ -477,6 +482,18 @@ export function createVisualizerApp() {
 
         const currRowCount = countSnapshotDataRows(state.rawData);
         let existingBaseline = loadContextSnapshot(state.contextKey);
+        // 基线只存在本机：在别的设备上继续聊过后，本机基线停在很早以前，会把期间的所有内容都标成更新。
+        // 每次进入聊天核对一次进度，对不上就丢弃，改从聊天历史取上一轮的表格作基线
+        const chatMark = currRowCount > 0 && !state.baselineChecked ? getChatProgressMark() : null;
+        if (chatMark) {
+            state.baselineChecked = true;
+            if (existingBaseline && existingBaseline._acuChatMark !== chatMark) {
+                dropContextSnapshot(state.contextKey);
+                historyRecoveryAttempted.delete(state.contextKey);
+                existingBaseline = null;
+                pushDebugLog('info', '本机审核基线与当前聊天进度不符，已改用上一轮的表格重新比较');
+            }
+        }
         if (currRowCount > 0 && existingBaseline && !state.fillCycleActive && isLikelyPoisonedBaseline(existingBaseline, state.rawData)) {
             // 自愈旧版失真基线（如刷新首帧误存的空模板），立即重置为当前真实数据避免全表误高亮
             saveContextSnapshot(state.contextKey, state.rawData);
@@ -3573,12 +3590,15 @@ export function createVisualizerApp() {
                 if (!state.isFillBusy && !isFillInProgress()) {
                     state.fillCycleActive = false;
                     captureReviewBaseline('message_sent', { force: true });
+                } else {
+                    touchContextSnapshot(state.contextKey);
                 }
             };
             const onChatChanged = () => {
                 if (state.disposed) return;
                 state.fillCycleActive = false;
                 syncContextIfChanged();
+                state.baselineChecked = false;
                 debouncedLifecycleRefresh();
             };
             const onMessageLifecycle = () => {

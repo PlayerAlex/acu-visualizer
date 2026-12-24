@@ -1,10 +1,10 @@
 {
-  "version": "15.08",
-  "tag": "v15.08",
+  "version": "15.09",
+  "tag": "v15.09",
   "repo": "PlayerAlex/acu-visualizer",
   "branch": "main",
   "bundleFile": "dist/acu-visualizer.js",
-  "sha256": "05d70cb492549107717370d670a5e9b8bc8f80531f6fe42f1239a871a5580ace",
-  "size": 1288275,
-  "changelog": "表格特化模板重做：时间线、备忘清单、人物名册、分类目录改为一行一条、分组显示、点击展开全文；更新高亮新增「整行 / 文字」两种样式，默认整行；设置页分组标题移到设置行上方，窗口收窄"
+  "sha256": "64cda0f8a85ab53eb6156a1481e77516916d15d5082ecdb623d941ba3b0701af",
+  "size": 1293532,
+  "changelog": "修复换设备打开聊天时整个表格都显示更新高亮：现在只标出最近一轮的更新"
 }

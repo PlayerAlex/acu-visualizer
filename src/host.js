@@ -236,10 +236,15 @@ export function getLatestHistoryFloorForBaseline() {
             const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
             if (!chat || chat.length < 2) continue;
             const lastIndex = chat.length - 1;
-            // 定位最新一条 AI 回复，并回溯到上一条 AI 回复（跳过纯用户消息层，避免取到未建表/空模板快照）
+            // 定位最新一条 AI 回复，并回溯到上一条 AI 回复（跳过纯用户消息层，避免取到未建表/空模板快照）；
+            // 末尾是用户消息时新一轮已经开始，与发送消息时记录基线的口径一致，直接取最新一条 AI 回复
+            const lastIsUser = Boolean(chat[lastIndex]?.is_user);
             let targetAiIdx = lastIndex;
             while (targetAiIdx >= 0 && chat[targetAiIdx]?.is_user) {
                 targetAiIdx--;
+            }
+            if (lastIsUser && targetAiIdx >= 0) {
+                return { totalMessages: chat.length, lastIndex, prevIndex: targetAiIdx };
             }
             if (targetAiIdx <= 0) continue;
             let prevAiIdx = targetAiIdx - 1;
@@ -249,6 +254,28 @@ export function getLatestHistoryFloorForBaseline() {
             if (prevAiIdx >= 0) {
                 return { totalMessages: chat.length, lastIndex, prevIndex: prevAiIdx };
             }
+        } catch {
+            // ignore
+        }
+    }
+    return null;
+}
+
+/**
+ * 当前聊天进度标记（最后一条用户消息的位置与发送时间），用于识别审核基线是否停留在更早的轮次。
+ * 聊天尚未加载时返回 null，表示无法判断
+ */
+export function getChatProgressMark() {
+    for (const w of collectAccessibleWindows()) {
+        try {
+            const st = w.SillyTavern;
+            const ctx = st && typeof st.getContext === 'function' ? st.getContext() : null;
+            const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
+            if (!chat || chat.length === 0) continue;
+            for (let i = chat.length - 1; i >= 0; i--) {
+                if (chat[i]?.is_user) return `${i}|${chat[i].send_date ?? ''}`;
+            }
+            return 'none';
         } catch {
             // ignore
         }

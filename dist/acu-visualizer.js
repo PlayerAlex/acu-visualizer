@@ -1,4 +1,4 @@
-/* 龙血玄黄·数据库 可视化前端 V15.08 (Auto-generated from src/) */
+/* 龙血玄黄·数据库 可视化前端 V15.09 (Auto-generated from src/) */
 (function () {
   'use strict';
   const __modules = {
@@ -8,7 +8,7 @@
      */
 
     const SCRIPT_ID = 'acu_visualizer_ui_v14';
-    const SCRIPT_VERSION = '15.08';
+    const SCRIPT_VERSION = '15.09';
     const CONFIG_VERSION = 6;
     const INSTANCE_KEY = '__ACU_VISUALIZER_FRONTEND_INSTANCE__';
     const UPDATER_GLOBAL_KEY = '__ACU_VISUALIZER_UPDATER__';
@@ -1445,10 +1445,15 @@
                 const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
                 if (!chat || chat.length < 2) continue;
                 const lastIndex = chat.length - 1;
-                // 定位最新一条 AI 回复，并回溯到上一条 AI 回复（跳过纯用户消息层，避免取到未建表/空模板快照）
+                // 定位最新一条 AI 回复，并回溯到上一条 AI 回复（跳过纯用户消息层，避免取到未建表/空模板快照）；
+                // 末尾是用户消息时新一轮已经开始，与发送消息时记录基线的口径一致，直接取最新一条 AI 回复
+                const lastIsUser = Boolean(chat[lastIndex]?.is_user);
                 let targetAiIdx = lastIndex;
                 while (targetAiIdx >= 0 && chat[targetAiIdx]?.is_user) {
                     targetAiIdx--;
+                }
+                if (lastIsUser && targetAiIdx >= 0) {
+                    return { totalMessages: chat.length, lastIndex, prevIndex: targetAiIdx };
                 }
                 if (targetAiIdx <= 0) continue;
                 let prevAiIdx = targetAiIdx - 1;
@@ -1458,6 +1463,28 @@
                 if (prevAiIdx >= 0) {
                     return { totalMessages: chat.length, lastIndex, prevIndex: prevAiIdx };
                 }
+            } catch {
+                // ignore
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 当前聊天进度标记（最后一条用户消息的位置与发送时间），用于识别审核基线是否停留在更早的轮次。
+     * 聊天尚未加载时返回 null，表示无法判断
+     */
+    function getChatProgressMark() {
+        for (const w of collectAccessibleWindows()) {
+            try {
+                const st = w.SillyTavern;
+                const ctx = st && typeof st.getContext === 'function' ? st.getContext() : null;
+                const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : (Array.isArray(w.chat) ? w.chat : null);
+                if (!chat || chat.length === 0) continue;
+                for (let i = chat.length - 1; i >= 0; i--) {
+                    if (chat[i]?.is_user) return `${i}|${chat[i].send_date ?? ''}`;
+                }
+                return 'none';
             } catch {
                 // ignore
             }
@@ -1655,7 +1682,7 @@
         return true;
     }
 
-    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, getCurrentChatId, getLatestHistoryFloorForBaseline, inspectDatabaseCapabilities, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
+    Object.assign(exports, { collectAccessibleWindows, resolveHost, resetHostCacheForTests, getHostWindow, getHostDocument, getJQ, getDB, getDBv2, getSillyTavernUserName, showToast, getHistoryContextKey, getCurrentChatId, getLatestHistoryFloorForBaseline, getChatProgressMark, inspectDatabaseCapabilities, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, triggerManualUpdate, fillOrSendOptionText });
   },
   './kvStore.js': function (exports, __require) {
     /**
@@ -3014,6 +3041,7 @@
 
     const { CONFIG_VERSION, DEFAULT_CONFIG, STORAGE_KEYS } = __require('./constants.js');
     const { isValidThemeId } = __require('./customThemes.js');
+    const { getChatProgressMark } = __require('./host.js');
     const { kvClearAllFrontendKeys, kvGetItem, kvRemoveItem, kvSetItem, registerCacheInvalidator, registerKeyWriteListener, resetKvStoreForTests, } = __require('./kvStore.js');
     const { deepClone } = __require('./utils.js');
 
@@ -3334,6 +3362,7 @@
     /**
      * 持久化 + 内存级作用域审核基线快照：按 (chatId, characterId, groupId, isolationKey) 隔离
      * - 写入本机 localStorage（绝不膨胀酒馆 settings.json），刷新页面或脚本重载后审核差异依然完整保留
+     * - 基线不跨设备同步，因此附带记录时的聊天进度（_acuChatMark）：在别的设备上继续聊过后，本机旧基线据此识别为过期
      */
     const MAX_PERSISTED_SNAPSHOT_BYTES = 1800000;
 
@@ -3373,27 +3402,27 @@
         }
     }
 
+    function writePersistedSnapshotMap(store) {
+        const serialized = JSON.stringify(store);
+        if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) return false;
+        kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, serialized);
+        // kvSetItem 不抛出配额错误，回读确认是否真正写入
+        return kvGetItem(STORAGE_KEYS.REVIEW_SNAPSHOT) === serialized;
+    }
+
     function persistSnapshotEntry(contextKey, clonedData) {
         if (!contextKey || !clonedData) return;
         try {
-            const store = readPersistedSnapshotMap();
-            delete store[contextKey];
-            store[contextKey] = clonedData;
-            const keys = Object.keys(store);
-            while (keys.length > 3) {
-                const oldest = keys.shift();
-                if (oldest) delete store[oldest];
-            }
-            let serialized = JSON.stringify(store);
-            if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) {
-                // 仅保留当前聊天的快照，避免超出 localStorage 配额
-                const single = { [contextKey]: clonedData };
-                serialized = JSON.stringify(single);
-                if (serialized.length > MAX_PERSISTED_SNAPSHOT_BYTES) return;
-            }
-            kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, serialized);
+            const others = readPersistedSnapshotMap();
+            delete others[contextKey];
+            const otherKeys = Object.keys(others);
+            while (otherKeys.length > 2) delete others[otherKeys.shift()];
+            if (writePersistedSnapshotMap({ ...others, [contextKey]: clonedData })) return;
+            // 超出上限或配额不足：先只保留当前聊天；仍放不下就删掉本聊天的旧记录，避免下次打开时拿旧基线比较
+            if (writePersistedSnapshotMap({ [contextKey]: clonedData })) return;
+            writePersistedSnapshotMap(others);
         } catch {
-            // localStorage 配额不足时仍保留内存快照
+            // 落盘失败时仍保留内存快照
         }
     }
 
@@ -3433,6 +3462,8 @@
         if (countLocalSnapshotRows(rawTableData) <= 0) return;
         const cloned = deepClone(rawTableData);
         cloned._acuSnapVer = 2;
+        const mark = getChatProgressMark();
+        if (mark) cloned._acuChatMark = mark;
         if (snapshotByContext.has(contextKey)) {
             snapshotByContext.delete(contextKey);
         }
@@ -3443,6 +3474,29 @@
         }
         snapshotRevision++;
         persistSnapshotEntry(contextKey, cloned);
+    }
+
+    /** 基线内容不变，仅把聊天进度更新到当前（本机发送了消息，但因正在填表没有重新记录基线时使用） */
+    function touchContextSnapshot(contextKey) {
+        const snap = loadContextSnapshot(contextKey);
+        const mark = snap ? getChatProgressMark() : null;
+        if (!mark || snap._acuChatMark === mark) return;
+        snap._acuChatMark = mark;
+        persistSnapshotEntry(contextKey, snap);
+    }
+
+    function dropContextSnapshot(contextKey) {
+        const persisted = readPersistedSnapshotMap();
+        let dirty = false;
+        for (const k of getContextKeyAliases(contextKey)) {
+            snapshotByContext.delete(k);
+            if (persisted[k]) {
+                delete persisted[k];
+                dirty = true;
+            }
+        }
+        if (dirty) kvSetItem(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify(persisted));
+        snapshotRevision++;
     }
 
     /**
@@ -3456,7 +3510,7 @@
         return res;
     }
 
-    Object.assign(exports, { getSnapshotRevision, getStorageCacheStats, clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getFloatingPos, saveFloatingPos, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsActiveTab, saveSettingsActiveTab, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, getDbBubbleSynced, setDbBubbleSynced, loadContextSnapshot, saveContextSnapshot, clearLocalFrontendCache });
+    Object.assign(exports, { getSnapshotRevision, getStorageCacheStats, clearStorageCacheForTests, getConfig, saveConfig, getActiveTabState, saveActiveTabState, getSavedTableOrder, saveTableOrder, getSavedActionOrder, saveActionOrder, getTableHeights, saveTableHeights, getFloatingPos, saveFloatingPos, getTableStyles, saveTableStyles, getReverseOrderTables, saveReverseOrderTables, getHiddenTables, saveHiddenTables, getDashConfig, saveDashConfig, getSettingsActiveTab, saveSettingsActiveTab, getUiCollapsed, saveUiCollapsed, getOptCollapsed, saveOptCollapsed, getDashEmbCollapsed, saveDashEmbCollapsed, getDbBubbleSynced, setDbBubbleSynced, loadContextSnapshot, saveContextSnapshot, touchContextSnapshot, dropContextSnapshot, clearLocalFrontendCache });
   },
   './data.js': function (exports, __require) {
     /**
@@ -3494,6 +3548,12 @@
             if (!payload || typeof payload !== 'object') return null;
             const hasSheet = obj => obj && typeof obj === 'object' && Object.keys(obj).some(k => k.startsWith('sheet_'));
             if (hasSheet(payload)) return payload;
+            // 数据库 2.2+ 实际返回 { success, snapshots: [{ messageIndex, data }] }：按楼层号查找，不能当作数组下标
+            if (payload.success === false) return null;
+            if (Array.isArray(payload.snapshots)) {
+                const entry = payload.snapshots.find(s => Number(s?.messageIndex) === messageIndex);
+                return hasSheet(entry?.data) ? entry.data : null;
+            }
             const candidates = [
                 payload[messageIndex],
                 payload[String(messageIndex)],
@@ -3827,6 +3887,19 @@
     }
 
     /**
+     * 历史快照里不存在的表（如中途更换或新增的模板表）无从比较，直接沿用当前内容，避免整张表被当成新增
+     */
+    function fillMissingSheetsFromLive(histRaw, liveRaw) {
+        const names = new Set(Object.keys(histRaw).filter(k => k.startsWith('sheet_')).map(k => histRaw[k]?.name));
+        const merged = { ...histRaw };
+        for (const key of Object.keys(liveRaw || {})) {
+            if (!key.startsWith('sheet_') || merged[key] || names.has(liveRaw[key]?.name)) continue;
+            merged[key] = deepClone(liveRaw[key]);
+        }
+        return merged;
+    }
+
+    /**
      * 基于稳定 row_id（而非易漂移的数组下标）计算前后两次快照的差异集合
      */
     function computeDiffMap(prevRaw, currentRaw) {
@@ -4145,7 +4218,7 @@
         },
     };
 
-    Object.assign(exports, { crudService, readTableDataSnapshot, readHistoricalTableSnapshot, computeHiddenColIndices, readSheetLockState, isRowLocked, isColLocked, isCellLocked, isRowDeleteBlockedByLock, processJsonData, countSnapshotDataRows, isLikelyPoisonedBaseline, computeDiffMap });
+    Object.assign(exports, { crudService, readTableDataSnapshot, readHistoricalTableSnapshot, computeHiddenColIndices, readSheetLockState, isRowLocked, isColLocked, isCellLocked, isRowDeleteBlockedByLock, processJsonData, countSnapshotDataRows, isLikelyPoisonedBaseline, fillMissingSheetsFromLive, computeDiffMap });
   },
   './diceCompat.js': function (exports, __require) {
     /**
@@ -22857,18 +22930,18 @@
     const { DEFAULT_ACTION_ORDER, EVENT_NS, INSTANCE_KEY, ROOT_CLASS, TAB_CHANGES, TAB_DASHBOARD, TAB_FAVORITES, TAB_VARIABLES, } = __require('./constants.js');
     const { applyAcceptedChangesToSnapshot, collectDetailedChanges, renderChangesPanelHtml, revertChangeBatch, showChangeCompareEditModal, } = __require('./changesPanel.js');
     const { clearAllDashboardSlots, deleteDashboardSlot, mountEmbeddedDashboard, renderDashboardHtml, setDashboardColumnMode, swapDashboardSlots, toggleEmbeddedDashboardCollapse, } = __require('./dashboard.js');
-    const { computeDiffMap, countSnapshotDataRows, crudService, isLikelyPoisonedBaseline, isRowDeleteBlockedByLock, processJsonData, readHistoricalTableSnapshot, readTableDataSnapshot, } = __require('./data.js');
+    const { computeDiffMap, countSnapshotDataRows, crudService, fillMissingSheetsFromLive, isLikelyPoisonedBaseline, isRowDeleteBlockedByLock, processJsonData, readHistoricalTableSnapshot, readTableDataSnapshot, } = __require('./data.js');
     const { pushDebugLog } = __require('./debugTools.js');
     const { isDiceCharPreviewEnabled } = __require('./diceCompat.js');
     const { addTagToFavorite, createGlobalFavoriteTag, deleteGlobalFavoriteTag, getAllFavoriteTags, removeTagFromFavorite, renderFavoritesPanelHtml, adoptLegacyBookmarks, toggleBookmarkRow, findTablesForFavorite, getFavorite, removeFavorite, syncFavoritesWithTables, updateFavoriteCells, } = __require('./favorites.js');
     const { hydrateCustomIconsIn } = __require('./iconPresets.js');
     const { applyActiveRegexPresetToDatabase, isRegexAutoApplyEnabled, } = __require('./tableRegex.js');
-    const { fillOrSendOptionText, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, getLatestHistoryFloorForBaseline, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
+    const { fillOrSendOptionText, getChatProgressMark, getDB, getHistoryContextKey, getHostDocument, getHostWindow, getJQ, getLatestHistoryFloorForBaseline, isFillInProgress, openDatabaseHome, openDatabaseVisualizer, showToast, triggerManualUpdate, } = __require('./host.js');
     const { closeActiveCellContextMenu, isCellMenuOutsideDismissGuardActive, showAddRowModal, showCardEditModal, showCellContextMenu, showDashSlotModal, showQuickViewModal, showSettingsModal, showTagInputModal, } = __require('./modals.js');
     const { computeOptionGridColumns, extractOptionItems, mountEmbeddedOptions, syncViewportOptionsBounds, toggleEmbeddedOptionsCollapse, } = __require('./optionsPanel.js');
     const { readLiveVariablesSnapshot, renderVariablesPanelHtml, } = __require('./variablesPanel.js');
     const { getSillyTavernSettingsHandle, getSyncedNamespaceSignature, invalidateAllCaches, registerKeyWriteListener, syncLegacyLocalStorageToServer, } = __require('./kvStore.js');
-    const { getActiveTabState, getConfig, getFloatingPos, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSnapshotRevision, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveContextSnapshot, saveDashConfig, saveFloatingPos, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, } = __require('./storage.js');
+    const { dropContextSnapshot, getActiveTabState, getConfig, getFloatingPos, getHiddenTables, getReverseOrderTables, getSavedActionOrder, getSavedTableOrder, getSnapshotRevision, getTableHeights, getTableStyles, getUiCollapsed, loadContextSnapshot, saveActionOrder, saveActiveTabState, saveContextSnapshot, saveDashConfig, saveFloatingPos, saveReverseOrderTables, saveTableHeights, saveTableOrder, saveTableStyles, saveUiCollapsed, touchContextSnapshot, } = __require('./storage.js');
     const { STYLE_IDS, applyConfigStyles, buildCssVarsObject, cssVarsToInlineStyle, getRootThemeClass, injectDatabaseStyles, installMainStyles, syncDatabaseNoticeBubble, uninstallAllStyles, } = __require('./styles.js');
     const { resolveSpecializedOptionTables } = __require('./specialize.js');
     const { renderTablePanelHtml } = __require('./tableView.js');
@@ -22879,6 +22952,7 @@
             initialized: false,
             disposed: false,
             contextKey: '',
+            baselineChecked: false, // 进入当前聊天后，是否已核对过审核基线对应的聊天进度
             rawData: null,
             dataRevision: 0,
             processedRevision: -1,
@@ -23004,6 +23078,7 @@
             const nextKey = getHistoryContextKey();
             if (nextKey === state.contextKey) return false;
             state.contextKey = nextKey;
+            state.baselineChecked = false;
             state.rawData = null;
             state.dataRevision++;
             state.processedRevision = -1;
@@ -23141,12 +23216,12 @@
             historyRecoveryAttempted.add(ctxKey);
             historyRecoveryPending.add(ctxKey);
             readHistoricalTableSnapshot(api, floor.prevIndex)
-                .then(histSnap => {
+                .then(rawHist => {
                     if (state.disposed || state.contextKey !== ctxKey) return;
                     if (loadContextSnapshot(ctxKey)) return;
                     const liveRaw = countSnapshotDataRows(state.rawData) > 0 ? state.rawData : fallbackRaw;
+                    const histSnap = countSnapshotDataRows(rawHist) > 0 ? fillMissingSheetsFromLive(rawHist, liveRaw) : null;
                     const histValid = histSnap
-                        && countSnapshotDataRows(histSnap) > 0
                         && !isLikelyPoisonedBaseline(histSnap, liveRaw, { checkAllSnapshots: true });
                     if (histValid) {
                         saveContextSnapshot(ctxKey, histSnap);
@@ -23157,9 +23232,8 @@
                         updateChangesNavBadge();
                         if (state.changesList.length > 0) {
                             pushDebugLog('info', `已从第 #${floor.prevIndex} 层历史快照恢复审核基线（检出 ${state.changesList.length} 处变更）`);
-                            if (getActiveTabState() === TAB_CHANGES) {
-                                renderActiveTablePanelOnly();
-                            }
+                            // 表格、仪表盘与选项都要显示高亮，不只刷新审核页
+                            if (!state.isEditingOrder) renderInterface(false, { passive: true });
                         }
                     } else if (liveRaw && countSnapshotDataRows(liveRaw) > 0) {
                         // 历史层快照为空模板或跨度过大（整库误判新增）时，直接以当前已加载数据落盘为干净基线，避免刷新页面全表高亮
@@ -23197,6 +23271,18 @@
 
             const currRowCount = countSnapshotDataRows(state.rawData);
             let existingBaseline = loadContextSnapshot(state.contextKey);
+            // 基线只存在本机：在别的设备上继续聊过后，本机基线停在很早以前，会把期间的所有内容都标成更新。
+            // 每次进入聊天核对一次进度，对不上就丢弃，改从聊天历史取上一轮的表格作基线
+            const chatMark = currRowCount > 0 && !state.baselineChecked ? getChatProgressMark() : null;
+            if (chatMark) {
+                state.baselineChecked = true;
+                if (existingBaseline && existingBaseline._acuChatMark !== chatMark) {
+                    dropContextSnapshot(state.contextKey);
+                    historyRecoveryAttempted.delete(state.contextKey);
+                    existingBaseline = null;
+                    pushDebugLog('info', '本机审核基线与当前聊天进度不符，已改用上一轮的表格重新比较');
+                }
+            }
             if (currRowCount > 0 && existingBaseline && !state.fillCycleActive && isLikelyPoisonedBaseline(existingBaseline, state.rawData)) {
                 // 自愈旧版失真基线（如刷新首帧误存的空模板），立即重置为当前真实数据避免全表误高亮
                 saveContextSnapshot(state.contextKey, state.rawData);
@@ -26293,12 +26379,15 @@
                     if (!state.isFillBusy && !isFillInProgress()) {
                         state.fillCycleActive = false;
                         captureReviewBaseline('message_sent', { force: true });
+                    } else {
+                        touchContextSnapshot(state.contextKey);
                     }
                 };
                 const onChatChanged = () => {
                     if (state.disposed) return;
                     state.fillCycleActive = false;
                     syncContextIfChanged();
+                    state.baselineChecked = false;
                     debouncedLifecycleRefresh();
                 };
                 const onMessageLifecycle = () => {

@@ -5023,3 +5023,138 @@ test('表格特化列表：排列方式选网格时仍为卡片；沿用旧默�
     assert.equal(match(oldDefaults), 'catalog');
     assert.equal(match(['物品']), 'default', '用户改过的关键词保持不变');
 });
+
+test('V15.09: 在别的设备上聊过后再打开，只高亮最近一轮的更新；本机进度一致时保留原基线', async () => {
+    const prevWin = globalThis.window;
+    const sheetOf = (n, extra = {}) => ({
+        sheet_a: {
+            uid: 'sheet_a', name: '纪要表', orderNo: 0,
+            content: [['row_id', '概览'], ...Array.from({ length: n }, (_, i) => [String(i + 1), `事件${i + 1}`])],
+        },
+        ...extra,
+    });
+    const addedTable = { sheet_b: { uid: 'sheet_b', name: '新增模板表', orderNo: 1, content: [['row_id', '名称'], ['1', '甲'], ['2', '乙']] } };
+    const turns = n => Array.from({ length: n }, (_, i) => [
+        { is_user: true, mes: `u${i}`, send_date: `d${i}` },
+        { is_user: false, mes: `a${i}` },
+    ]).flat();
+
+    const store = new Map();
+    const listeners = new Map();
+    const historyCalls = [];
+    const htmlLog = [];
+    let blockWrites = false;
+    let busy = false;
+    let chat = turns(20);
+    let live = sheetOf(20, addedTable);
+    const jqObj = new Proxy({ length: 1, 0: { style: {} } }, {
+        get(t, k) {
+            if (k in t) return t[k];
+            if (k === 'html') return v => { if (v !== undefined) htmlLog.push(String(v)); return jqObj; };
+            if (k === 'hasClass' || k === 'is') return () => false;
+            if (k === 'attr' || k === 'val' || k === 'text') return (...a) => (a.length > 1 ? jqObj : '');
+            if (k === 'scrollTop') return () => 0;
+            return () => jqObj;
+        },
+    });
+    const win = {
+        innerWidth: 390, innerHeight: 800,
+        document: {
+            head: { appendChild() {} }, body: { appendChild() {}, style: {} }, documentElement: { style: {} },
+            getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+            createElement: () => ({ style: {}, setAttribute() {} }), addEventListener() {}, removeEventListener() {},
+        },
+        jQuery: () => jqObj,
+        localStorage: {
+            getItem: k => (store.has(k) ? store.get(k) : null),
+            setItem: (k, v) => {
+                if (blockWrites && k === STORAGE_KEYS.REVIEW_SNAPSHOT && v.includes('chat_x::1')) throw new Error('QuotaExceededError');
+                store.set(k, String(v));
+            },
+            removeItem: k => store.delete(k),
+        },
+        SillyTavern: {
+            getContext: () => ({
+                chatId: 'chat_x', characterId: '1', groupId: '', chat, extensionSettings: {},
+                eventSource: { on: (ev, fn) => listeners.set(ev, fn), removeListener: ev => listeners.delete(ev) },
+                eventTypes: { CHAT_CHANGED: 'chat_changed', MESSAGE_SENT: 'message_sent' },
+            }),
+        },
+        AutoCardUpdaterAPI: {
+            exportTableAsJson: () => structuredClone(live),
+            getTableHistoryContext: () => ({ chatId: 'chat_x', characterId: '1', groupId: '', isolationKey: '' }),
+            isTableFillInProgress: () => busy,
+            // 与数据库 2.2+ 源码一致：snapshots 为数组，每个 AI 楼层 (2n+1) 对应 n+1 行，且没有中途新增的表
+            exportTableSnapshotsAtMessages: async ([i]) => {
+                historyCalls.push(i);
+                return { success: true, snapshots: [{ messageIndex: i, data: sheetOf((i + 1) / 2) }] };
+            },
+            registerTableUpdateCallback() {}, unregisterTableUpdateCallback() {},
+            registerTableFillStartCallback() {}, unregisterTableFillStartCallback() {},
+        },
+        addEventListener() {}, removeEventListener() {},
+    };
+    win.parent = win;
+    win.top = win;
+    const settle = (ms = 30) => new Promise(r => setTimeout(r, ms));
+    const apps = [];
+    const open = async () => {
+        apps.at(-1)?.dispose();
+        clearStorageCacheForTests();
+        const app = createVisualizerApp();
+        apps.push(app);
+        app.mount();
+        await settle();
+        return app;
+    };
+    const persisted = () => JSON.parse(store.get(STORAGE_KEYS.REVIEW_SNAPSHOT) || '{}')['chat_x::1::::'];
+
+    try {
+        globalThis.window = win;
+        resetHostCacheForTests();
+
+        // 手机上留着第 5 轮的旧基线，电脑上已聊到第 20 轮
+        store.set(STORAGE_KEYS.REVIEW_SNAPSHOT, JSON.stringify({ 'chat_x::1::::': { ...sheetOf(5), _acuSnapVer: 2 } }));
+        store.set(STORAGE_KEYS.ACTIVE_TAB, JSON.stringify('纪要表'));
+        let app = await open();
+        assert.deepEqual([...app.state.diffMap], ['sheet_a::row::20'], '只应高亮最近一轮新增的一行');
+        assert.deepEqual(historyCalls, [37]);
+        assert.ok(htmlLog.at(-1).includes('acu-card-new'), '历史基线恢复后当前表格应立即显示高亮');
+
+        // 本机进度一致：刷新页面保留原基线与高亮，不再读取历史
+        app = await open();
+        assert.deepEqual([...app.state.diffMap], ['sheet_a::row::20']);
+        assert.equal(historyCalls.length, 1);
+
+        // 页面没关，别的设备又聊了 5 轮，重新进入同一聊天
+        chat = turns(25);
+        live = sheetOf(25, addedTable);
+        listeners.get('chat_changed')();
+        await settle(400);
+        assert.deepEqual([...app.state.diffMap], ['sheet_a::row::25']);
+
+        // 本机在填表期间发消息：不重新记录基线，但进度跟上，刷新后高亮仍在
+        busy = true;
+        chat = [...chat, { is_user: true, mes: 'u25', send_date: 'd25' }];
+        listeners.get('message_sent')();
+        busy = false;
+        const callsBefore = historyCalls.length;
+        app = await open();
+        assert.deepEqual([...app.state.diffMap], ['sheet_a::row::25']);
+        assert.equal(historyCalls.length, callsBefore);
+
+        // 存储空间不足、新基线写不进去时，不能留下旧基线
+        assert.ok(persisted());
+        blockWrites = true;
+        saveContextSnapshot('chat_x::1::::', live);
+        assert.equal(persisted(), undefined);
+
+        // 末尾是用户消息时，以最新一条 AI 回复为准
+        assert.equal(getLatestHistoryFloorForBaseline().prevIndex, 49);
+    } finally {
+        apps.at(-1)?.dispose();
+        clearStorageCacheForTests();
+        globalThis.window = prevWin;
+        resetHostCacheForTests();
+    }
+});

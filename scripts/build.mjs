@@ -56,7 +56,7 @@ const MODULE_ORDER = [
 
 const VERSION_TAG = `V${SCRIPT_VERSION}`;
 const RELEASE_TAG = `v${SCRIPT_VERSION}`;
-const LATEST_CHANGELOG = '表格特化模板重做：时间线、备忘清单、人物名册、分类目录改为一行一条、分组显示、点击展开全文；更新高亮新增「整行 / 文字」两种样式，默认整行；设置页分组标题移到设置行上方，窗口收窄';
+const LATEST_CHANGELOG = '修复换设备打开聊天时整个表格都显示更新高亮：现在只标出最近一轮的更新';
 
 const SCRIPT_META = {
     type: 'script',

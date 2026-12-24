@@ -33,6 +33,12 @@ export async function readHistoricalTableSnapshot(api, messageIndex) {
         if (!payload || typeof payload !== 'object') return null;
         const hasSheet = obj => obj && typeof obj === 'object' && Object.keys(obj).some(k => k.startsWith('sheet_'));
         if (hasSheet(payload)) return payload;
+        // 数据库 2.2+ 实际返回 { success, snapshots: [{ messageIndex, data }] }：按楼层号查找，不能当作数组下标
+        if (payload.success === false) return null;
+        if (Array.isArray(payload.snapshots)) {
+            const entry = payload.snapshots.find(s => Number(s?.messageIndex) === messageIndex);
+            return hasSheet(entry?.data) ? entry.data : null;
+        }
         const candidates = [
             payload[messageIndex],
             payload[String(messageIndex)],
@@ -363,6 +369,19 @@ export function isLikelyPoisonedBaseline(prevRaw, currentRaw, { checkAllSnapshot
         if (entry.includes('::row::')) addedRows++;
     }
     return (addedRows / currRows) >= 0.85;
+}
+
+/**
+ * 历史快照里不存在的表（如中途更换或新增的模板表）无从比较，直接沿用当前内容，避免整张表被当成新增
+ */
+export function fillMissingSheetsFromLive(histRaw, liveRaw) {
+    const names = new Set(Object.keys(histRaw).filter(k => k.startsWith('sheet_')).map(k => histRaw[k]?.name));
+    const merged = { ...histRaw };
+    for (const key of Object.keys(liveRaw || {})) {
+        if (!key.startsWith('sheet_') || merged[key] || names.has(liveRaw[key]?.name)) continue;
+        merged[key] = deepClone(liveRaw[key]);
+    }
+    return merged;
 }
 
 /**
